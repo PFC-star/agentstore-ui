@@ -1,0 +1,1118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DevKit 一期原型 - 工程总览终端界面</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #0f172a;
+      --panel-2: #111827;
+      --panel-3: #0b1220;
+      --line: rgba(148, 163, 184, 0.18);
+      --text: #e5eefc;
+      --muted: #94a3b8;
+      --green: #34d399;
+      --yellow: #fbbf24;
+      --red: #f87171;
+      --blue: #60a5fa;
+      --cyan: #22d3ee;
+      --focus: rgba(96, 165, 250, 0.12);
+      --font: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      --shadow: 0 18px 60px rgba(2, 6, 23, 0.38);
+      --radius: 16px;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(circle at top left, rgba(96, 165, 250, 0.08), transparent 24%),
+        linear-gradient(180deg, #09111f 0%, #0a1020 100%);
+      color: var(--text);
+      font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      padding: 28px;
+    }
+
+    .page {
+      max-width: 1380px;
+      margin: 0 auto;
+      display: grid;
+      gap: 18px;
+    }
+
+    .page-header {
+      display: grid;
+      gap: 10px;
+    }
+
+    .page-header h1 {
+      margin: 0;
+      font-size: 28px;
+      line-height: 1.1;
+    }
+
+    .page-header p {
+      margin: 0;
+      color: var(--muted);
+      line-height: 1.7;
+      max-width: 1050px;
+    }
+
+    .legend {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .chip {
+      padding: 7px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: rgba(15, 23, 42, 0.75);
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .anchor-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 22px;
+      height: 22px;
+      padding: 0 6px;
+      border-radius: 999px;
+      background: rgba(96, 165, 250, 0.16);
+      border: 1px solid rgba(96, 165, 250, 0.26);
+      color: #dbeafe;
+      font-family: var(--font);
+      font-size: 11px;
+      line-height: 1;
+      flex: none;
+    }
+
+    .anchor-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .anchor-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 300px;
+      gap: 18px;
+      align-items: start;
+    }
+
+    .terminal {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      overflow: hidden;
+      background: rgba(15, 23, 42, 0.92);
+      box-shadow: var(--shadow);
+    }
+
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--line);
+      font-family: var(--font);
+      font-size: 12px;
+      color: var(--muted);
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    .topbar-main,
+    .topbar-side {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .dots {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+    }
+
+    .dot.red { background: #fb7185; }
+    .dot.yellow { background: #facc15; }
+    .dot.green { background: #4ade80; }
+
+    .body {
+      display: grid;
+      grid-template-rows: auto auto minmax(0, 1fr) 220px auto auto;
+      min-height: 920px;
+      background: linear-gradient(180deg, rgba(17, 24, 39, 0.45), rgba(11, 18, 32, 0.22));
+    }
+
+    .note {
+      margin: 0;
+      padding: 10px 18px;
+      border-bottom: 1px solid var(--line);
+      background: rgba(34, 211, 238, 0.06);
+      color: #bae6fd;
+      font-family: var(--font);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    .statusbar {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--line);
+      background: rgba(7, 12, 24, 0.72);
+      font-family: var(--font);
+      font-size: 12px;
+    }
+
+    .status-group {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    .pill {
+      padding: 6px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: rgba(148, 163, 184, 0.05);
+      color: var(--muted);
+    }
+
+    .pill.primary {
+      background: rgba(96, 165, 250, 0.12);
+      border-color: rgba(96, 165, 250, 0.28);
+      color: #dbeafe;
+    }
+
+    .pill.alert {
+      background: rgba(248, 113, 113, 0.14);
+      border-color: rgba(248, 113, 113, 0.28);
+      color: #fee2e2;
+    }
+
+    .transcript {
+      overflow: auto;
+      padding: 16px;
+      display: grid;
+      gap: 12px;
+      align-content: start;
+    }
+
+    .block {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.58);
+      overflow: hidden;
+      position: relative;
+    }
+
+    .block.selected {
+      border-color: rgba(96, 165, 250, 0.52);
+      background: linear-gradient(180deg, rgba(96, 165, 250, 0.08), rgba(15, 23, 42, 0.58));
+      box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.1);
+    }
+
+    .block.selected::before {
+      content: ">";
+      position: absolute;
+      left: 10px;
+      top: 15px;
+      color: var(--blue);
+      font-family: var(--font);
+      font-weight: 700;
+      font-size: 16px;
+    }
+
+    .block-header {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 16px 14px 28px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .block-left {
+      display: flex;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .block-code,
+    .meta,
+    .caret,
+    .prompt,
+    .inline-command,
+    .kbd,
+    .block-title {
+      font-family: var(--font);
+    }
+
+    .block-code {
+      color: var(--muted);
+      font-size: 12px;
+      min-width: 54px;
+      margin-top: 2px;
+    }
+
+    .block-main {
+      min-width: 0;
+    }
+
+    .block-title {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+      font-size: 14px;
+      margin-bottom: 6px;
+    }
+
+    .summary {
+      font-size: 13px;
+      line-height: 1.65;
+      color: var(--muted);
+    }
+
+    .block-right {
+      min-width: 150px;
+      text-align: right;
+      display: flex;
+      gap: 10px;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+      font-family: var(--font);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .tag {
+      padding: 4px 8px;
+      border-radius: 999px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .pass { color: #d1fae5; background: rgba(52, 211, 153, 0.14); }
+    .warn { color: #fef3c7; background: rgba(251, 191, 36, 0.15); }
+    .fail { color: #fee2e2; background: rgba(248, 113, 113, 0.15); }
+
+    .caret {
+      color: var(--muted);
+      transition: transform 160ms ease;
+    }
+
+    .block.expanded .caret {
+      transform: rotate(90deg);
+      color: var(--blue);
+    }
+
+    .block-body {
+      display: none;
+      padding: 0 16px 16px 28px;
+      border-top: 1px solid var(--line);
+      background: rgba(7, 12, 24, 0.35);
+    }
+
+    .block.expanded .block-body {
+      display: block;
+    }
+
+    .block-detail {
+      padding-top: 14px;
+      display: grid;
+      gap: 12px;
+    }
+
+    .box {
+      border: 1px solid rgba(148, 163, 184, 0.14);
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.42);
+      padding: 12px 14px;
+    }
+
+    .box h4 {
+      margin: 0 0 10px;
+      font-size: 12px;
+      color: #cbd5e1;
+      font-family: var(--font);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+
+    .kv {
+      display: grid;
+      gap: 8px;
+    }
+
+    .kv-row {
+      display: grid;
+      grid-template-columns: 160px 1fr;
+      gap: 12px;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    .k { color: var(--muted); font-family: var(--font); }
+    .v { color: var(--text); }
+
+    .list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 8px;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    .list li {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+    }
+
+    .marker {
+      min-width: 18px;
+      text-align: center;
+      color: var(--muted);
+      font-family: var(--font);
+    }
+
+    .detail-panel {
+      border-top: 1px solid var(--line);
+      background: rgba(7, 12, 24, 0.9);
+      display: grid;
+      grid-template-rows: auto 1fr;
+      min-height: 220px;
+    }
+
+    .detail-header {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--line);
+      font-family: var(--font);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .detail-body {
+      overflow: auto;
+      padding: 14px 18px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 320px;
+      gap: 14px;
+      align-items: start;
+    }
+
+    .action-list {
+      display: grid;
+      gap: 8px;
+    }
+
+    .action {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(148, 163, 184, 0.04);
+      border: 1px solid rgba(148, 163, 184, 0.08);
+      font-size: 13px;
+    }
+
+    .action.active {
+      border-color: rgba(96, 165, 250, 0.22);
+      background: var(--focus);
+    }
+
+    .kbd {
+      display: inline-flex;
+      justify-content: center;
+      align-items: center;
+      min-width: 38px;
+      padding: 4px 7px;
+      border-radius: 8px;
+      background: rgba(96, 165, 250, 0.12);
+      border: 1px solid rgba(96, 165, 250, 0.26);
+      color: #dbeafe;
+      font-size: 12px;
+    }
+
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 12px 18px;
+      border-top: 1px solid var(--line);
+      background: rgba(7, 12, 24, 0.78);
+      color: var(--muted);
+      font-family: var(--font);
+      font-size: 12px;
+    }
+
+    .command-line {
+      display: grid;
+      gap: 8px;
+      padding: 14px 18px 16px;
+      border-top: 1px solid var(--line);
+      background: rgba(7, 12, 24, 0.94);
+    }
+
+    .prompt-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .prompt {
+      color: var(--green);
+      font-weight: 700;
+    }
+
+    .input-shell {
+      flex: 1;
+      padding: 11px 14px;
+      border-radius: 12px;
+      border: 1px solid rgba(96, 165, 250, 0.22);
+      background: rgba(15, 23, 42, 0.88);
+      color: var(--text);
+      font-family: var(--font);
+      outline: none;
+    }
+
+    .helper {
+      color: var(--muted);
+      font-family: var(--font);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    .side {
+      display: grid;
+      gap: 18px;
+      position: sticky;
+      top: 28px;
+    }
+
+    .card {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      overflow: hidden;
+      background: rgba(15, 23, 42, 0.88);
+      box-shadow: var(--shadow);
+    }
+
+    .card h3 {
+      margin: 0;
+      padding: 14px 16px 12px;
+      border-bottom: 1px solid var(--line);
+      font-size: 15px;
+    }
+
+    .card-body {
+      display: grid;
+      gap: 10px;
+      padding: 14px 16px 16px;
+    }
+
+    .mini-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    .mini-row span:last-child {
+      color: var(--text);
+      text-align: right;
+    }
+
+    .muted-note {
+      font-size: 12px;
+      line-height: 1.6;
+      color: var(--muted);
+    }
+
+    .annotation-list {
+      display: grid;
+      gap: 10px;
+    }
+
+    .annotation-item {
+      display: grid;
+      grid-template-columns: 28px 1fr;
+      gap: 10px;
+      align-items: start;
+      padding: 10px 0;
+      border-bottom: 1px dashed rgba(148, 163, 184, 0.14);
+    }
+
+    .annotation-item:last-child {
+      border-bottom: 0;
+      padding-bottom: 0;
+    }
+
+    .annotation-index {
+      display: inline-flex;
+      justify-content: center;
+      align-items: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      background: rgba(96, 165, 250, 0.14);
+      border: 1px solid rgba(96, 165, 250, 0.22);
+      color: #dbeafe;
+      font-family: var(--font);
+      font-size: 12px;
+    }
+
+    .annotation-title {
+      margin: 0 0 4px;
+      font-size: 13px;
+      color: var(--text);
+    }
+
+    .annotation-text {
+      margin: 0;
+      font-size: 12px;
+      line-height: 1.65;
+      color: var(--muted);
+    }
+
+    .flow-list {
+      display: grid;
+      gap: 10px;
+    }
+
+    .flow-item {
+      display: grid;
+      grid-template-columns: 24px 1fr;
+      gap: 10px;
+      align-items: start;
+    }
+
+    .flow-step {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      border-radius: 999px;
+      background: rgba(52, 211, 153, 0.12);
+      border: 1px solid rgba(52, 211, 153, 0.22);
+      color: #d1fae5;
+      font-family: var(--font);
+      font-size: 11px;
+    }
+
+    .inline-command {
+      color: var(--cyan);
+    }
+
+    @media (max-width: 1220px) {
+      .layout { grid-template-columns: 1fr; }
+      .side { position: static; }
+    }
+
+    @media (max-width: 900px) {
+      .detail-body { grid-template-columns: 1fr; }
+      .body { grid-template-rows: auto auto minmax(0, 1fr) 280px auto auto; }
+      body { padding: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="page-header">
+      <h1>第一个页面：工程总览终端界面</h1>
+      <p>
+        页面作用：作为开发者进入项目后的第一张总览页，集中查看工程健康状态、当前阻塞项、下一步动作和报告入口。使用逻辑：先扫摘要块，再切换焦点块，最后在底部 detail panel 里查看当前块的细节与动作。
+      </p>
+      <div class="legend">
+        <span class="chip">单列 Transcript</span>
+        <span class="chip">Cursor Mode</span>
+        <span class="chip">底部 Detail Panel</span>
+        <span class="chip">终端可实现优先</span>
+      </div>
+    </div>
+
+    <div class="layout">
+      <section class="terminal" aria-label="工程总览终端界面原型">
+        <div class="topbar">
+          <div class="topbar-main">
+            <span class="anchor-badge">1</span>
+            <div class="dots">
+            <span class="dot red"></span>
+            <span class="dot yellow"></span>
+            <span class="dot green"></span>
+            <span style="margin-left: 10px;">DevKit Terminal Prototype · Project Overview</span>
+            </div>
+          </div>
+          <div class="topbar-side">terminal=vscode · mode=cursor-first · layout=single-column</div>
+        </div>
+
+        <div class="body">
+          <p class="note">布局：上方状态条 + 中间可滚动 transcript + 底部 detail panel。选中块变化时，底部区域同步切换内容与动作。</p>
+
+          <div class="statusbar">
+            <div class="status-group">
+              <span class="anchor-badge">2</span>
+              <span class="pill primary">meeting-assistant</span>
+              <span class="pill">command=agent doctor</span>
+              <span class="pill">mode=local-dev</span>
+              <span class="pill">cursor=ON</span>
+            </div>
+            <div class="status-group">
+              <span class="pill">selection=[04]</span>
+              <span class="pill alert">blockers=2</span>
+            </div>
+          </div>
+
+          <div class="transcript" id="transcript">
+            <div class="anchor-row"><span class="anchor-badge">3</span><span class="muted-note">Transcript：按块浏览结果；通过光标移动主阅读焦点。</span></div>
+            <article class="block" data-title="[01] Command" data-summary="agent doctor 是工程入口检查命令，用于建立当前会话的最小健康视图。" data-actions="查看命令摘要|查看启动参数|查看原始 JSON|返回" tabindex="0">
+              <div class="block-header">
+                <div class="block-left">
+                  <div class="block-code">[01]</div>
+                  <div class="block-main">
+                    <div class="block-title">
+                      <span class="tag pass">PASS</span>
+                      <span>Command</span>
+                      <span class="summary inline-command" style="font-size: 12px;">agent doctor</span>
+                    </div>
+                    <div class="summary">当前正在进行工程健康检查。该命令是开发者进入项目后的第一入口，用于检查项目结构、依赖、凭证、工作区与治理前置项。</div>
+                  </div>
+                </div>
+                <div class="block-right">
+                  <span>started 14:32:18</span>
+                  <span class="caret">▶</span>
+                </div>
+              </div>
+              <div class="block-body">
+                <div class="block-detail">
+                  <div class="box">
+                    <h4>Command Meta</h4>
+                    <div class="kv">
+                      <div class="kv-row"><div class="k">command</div><div class="v">agent doctor</div></div>
+                      <div class="kv-row"><div class="k">project</div><div class="v">meeting-assistant</div></div>
+                      <div class="kv-row"><div class="k">started_at</div><div class="v">2026-04-10 14:32:18</div></div>
+                      <div class="kv-row"><div class="k">output mode</div><div class="v">summary + report file</div></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <article class="block" data-title="[02] Context" data-summary="展示项目根、环境、workspace 模式与当前运行边界。" data-actions="查看项目上下文|查看环境详情|查看工作区模式|打开项目根目录|返回" tabindex="0">
+              <div class="block-header">
+                <div class="block-left">
+                  <div class="block-code">[02]</div>
+                  <div class="block-main">
+                    <div class="block-title">
+                      <span class="tag pass">PASS</span>
+                      <span>Context</span>
+                    </div>
+                    <div class="summary">project=meeting-assistant · env=uv/python3.12 · root=/workspace/my-agent · workspace=copy-in/out · runtime=L1 local semantic debug</div>
+                  </div>
+                </div>
+                <div class="block-right">
+                  <span>4 context items</span>
+                  <span class="caret">▶</span>
+                </div>
+              </div>
+              <div class="block-body">
+                <div class="block-detail">
+                  <div class="box">
+                    <h4>Project Context</h4>
+                    <div class="kv">
+                      <div class="kv-row"><div class="k">root</div><div class="v">/workspace/my-agent</div></div>
+                      <div class="kv-row"><div class="k">environment</div><div class="v">uv-managed / Python 3.12</div></div>
+                      <div class="kv-row"><div class="k">workspace mode</div><div class="v">copy-in / copy-out（安全默认）</div></div>
+                      <div class="kv-row"><div class="k">network</div><div class="v">disabled until model credential is valid</div></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <article class="block" data-title="[03] Checks" data-summary="检查结果块默认展示摘要，详细项仅在展开或底部 detail panel 中查看。" data-actions="查看完整检查项|查看 fail 项|查看 warn 项|查看结构化 JSON|返回" tabindex="0">
+              <div class="block-header">
+                <div class="block-left">
+                  <div class="block-code">[03]</div>
+                  <div class="block-main">
+                    <div class="block-title">
+                      <span class="tag fail">FAIL</span>
+                      <span>Checks</span>
+                    </div>
+                    <div class="summary">共 6 项检查：PASS 3 · WARN 1 · FAIL 2。主列表保持紧凑，只把最重要的摘要放在上层。</div>
+                  </div>
+                </div>
+                <div class="block-right">
+                  <span>6 checks</span>
+                  <span class="caret">▶</span>
+                </div>
+              </div>
+              <div class="block-body">
+                <div class="block-detail">
+                  <div class="box">
+                    <h4>Check List</h4>
+                    <ul class="list">
+                      <li><span class="marker">✓</span><span><strong>project_root</strong> — Agent project root detected</span></li>
+                      <li><span class="marker">✓</span><span><strong>manifest</strong> — agent.yaml exists</span></li>
+                      <li><span class="marker" style="color: var(--red);">✕</span><span><strong>tdc_boundary</strong> — missing <span class="inline-command">tdc/boundary.yaml</span></span></li>
+                      <li><span class="marker" style="color: var(--yellow);">!</span><span><strong>deps_lock</strong> — uv.lock differs from pyproject.toml</span></li>
+                      <li><span class="marker">✓</span><span><strong>workspace_access</strong> — workspace is readable</span></li>
+                      <li><span class="marker" style="color: var(--red);">✕</span><span><strong>model_credential</strong> — OPENAI_API_KEY not configured</span></li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <article class="block selected expanded" data-title="[04] Failures" data-summary="两个 blocker：tdc boundary 缺失与模型凭证未配置。高优先级失败项自动成为当前焦点。" data-actions="查看 blocker 详情|打开 boundary 文件位置|查看凭证配置说明|跳到下一步动作|返回" tabindex="0">
+              <div class="block-header">
+                <div class="block-left">
+                  <div class="block-code">[04]</div>
+                  <div class="block-main">
+                    <div class="block-title">
+                      <span class="anchor-badge">4</span>
+                      <span class="tag fail">FAIL</span>
+                      <span>Failures</span>
+                    </div>
+                    <div class="summary">两个 blocker：<strong>tdc boundary 缺失</strong> 与 <strong>模型凭证未配置</strong>。当前块为光标焦点块，自动展开关键原因。</div>
+                  </div>
+                </div>
+                <div class="block-right">
+                  <span>2 blockers</span>
+                  <span class="caret">▶</span>
+                </div>
+              </div>
+              <div class="block-body">
+                <div class="block-detail">
+                  <div class="box">
+                    <h4>Blocker A</h4>
+                    <div class="kv">
+                      <div class="kv-row"><div class="k">issue</div><div class="v">缺失任务交付边界文件</div></div>
+                      <div class="kv-row"><div class="k">path</div><div class="v">tdc/boundary.yaml</div></div>
+                      <div class="kv-row"><div class="k">impact</div><div class="v">阻塞 TDC、preflight、package 与治理测试对齐</div></div>
+                    </div>
+                  </div>
+                  <div class="box">
+                    <h4>Blocker B</h4>
+                    <div class="kv">
+                      <div class="kv-row"><div class="k">issue</div><div class="v">模型凭证未配置</div></div>
+                      <div class="kv-row"><div class="k">missing</div><div class="v">OPENAI_API_KEY</div></div>
+                      <div class="kv-row"><div class="k">fail-safe</div><div class="v">不自动放行，不隐式联网</div></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <article class="block" data-title="[05] Next Actions" data-summary="给出终端里可直接继续执行的修复顺序。" data-actions="查看建议修复顺序|打开相关文件|复制下一步命令|返回" tabindex="0">
+              <div class="block-header">
+                <div class="block-left">
+                  <div class="block-code">[05]</div>
+                  <div class="block-main">
+                    <div class="block-title">
+                      <span class="tag pass">PASS</span>
+                      <span>Next Actions</span>
+                    </div>
+                    <div class="summary">create tdc/boundary.yaml → configure model credentials → run agent deps resolve → run agent validate</div>
+                  </div>
+                </div>
+                <div class="block-right">
+                  <span>4 actions</span>
+                  <span class="caret">▶</span>
+                </div>
+              </div>
+              <div class="block-body">
+                <div class="block-detail">
+                  <div class="box">
+                    <h4>Recommended Sequence</h4>
+                    <ul class="list">
+                      <li><span class="marker">1</span><span>创建 <span class="inline-command">tdc/boundary.yaml</span></span></li>
+                      <li><span class="marker">2</span><span>配置模型访问凭证</span></li>
+                      <li><span class="marker">3</span><span>执行 <span class="inline-command">agent deps resolve</span></span></li>
+                      <li><span class="marker">4</span><span>执行 <span class="inline-command">agent validate</span></span></li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <article class="block" data-title="[06] Reports & Paths" data-summary="报告文件、退出码与后续修复入口。" data-actions="打开报告目录|打开 doctor summary|查看退出码语义|返回" tabindex="0">
+              <div class="block-header">
+                <div class="block-left">
+                  <div class="block-code">[06]</div>
+                  <div class="block-main">
+                    <div class="block-title">
+                      <span class="tag pass">PASS</span>
+                      <span>Reports & Paths</span>
+                    </div>
+                    <div class="summary">build/reports/doctor-summary.json · exit code = 3 · 可以继续从报告文件与对应源码文件继续修复</div>
+                  </div>
+                </div>
+                <div class="block-right">
+                  <span>1 report</span>
+                  <span class="caret">▶</span>
+                </div>
+              </div>
+              <div class="block-body">
+                <div class="block-detail">
+                  <div class="box">
+                    <h4>Artifacts</h4>
+                    <ul class="list">
+                      <li><span class="marker">↳</span><span>build/reports/doctor-summary.json</span></li>
+                      <li><span class="marker">↳</span><span>source target: tdc/boundary.yaml</span></li>
+                      <li><span class="marker">↳</span><span>env target: local credential store / .env / gateway config</span></li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </article>
+          </div>
+
+          <section class="detail-panel" aria-label="底部详情面板">
+            <div class="detail-header">
+              <span class="anchor-inline"><span class="anchor-badge">5</span><span>Detail Panel · 当前选中块的详细信息在这里查看</span></span>
+              <span id="detailMeta">focus=[04] · mode=summary+actions</span>
+            </div>
+            <div class="detail-body">
+              <div class="box">
+                <h4 id="detailTitle">[04] Failures</h4>
+                <div class="muted-note" id="detailSummary">两个 blocker：tdc boundary 缺失与模型凭证未配置。高优先级失败项自动成为当前焦点。</div>
+                <div class="kv" style="margin-top: 12px;">
+                  <div class="kv-row"><div class="k">display mode</div><div class="v">bottom panel / sticky detail zone</div></div>
+                  <div class="kv-row"><div class="k">panel source</div><div class="v">current selected block</div></div>
+                  <div class="kv-row"><div class="k">panel update</div><div class="v">follow selection / refresh action list</div></div>
+                </div>
+              </div>
+
+              <div class="box">
+                <h4><span class="anchor-inline"><span class="anchor-badge">6</span><span>Action Sheet</span></span></h4>
+                <div class="action-list" id="actionMenu">
+                  <div class="action active"><span class="kbd">1</span><span>查看 blocker 详情</span></div>
+                  <div class="action"><span class="kbd">2</span><span>打开 boundary 文件位置</span></div>
+                  <div class="action"><span class="kbd">3</span><span>查看凭证配置说明</span></div>
+                  <div class="action"><span class="kbd">4</span><span>跳到下一步动作</span></div>
+                  <div class="action"><span class="kbd">5</span><span>返回</span></div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <div class="footer">
+            <span class="anchor-inline"><span class="anchor-badge">7</span><span>hints: <strong>Tab</strong> 进入/退出 Cursor Mode · <strong>↑ ↓</strong> 移动块 · <strong>Enter</strong> 展开 · <strong>a</strong> 打开动作菜单 · <strong>j/k</strong> 快速移动</span></span>
+            <span>当前处于 Cursor Mode，底部面板跟随当前选中块变化</span>
+          </div>
+
+          <div class="command-line">
+            <div class="prompt-row">
+              <span class="anchor-badge">8</span>
+              <span class="prompt">&gt;</span>
+              <input class="input-shell" value="/focus blockers" readonly aria-label="终端命令输入" />
+            </div>
+            <div class="helper">命令行用于输入全局命令；块内详细信息和动作不在这里展开，而是通过当前选中块同步到底部 panel。</div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="side">
+        <section class="card">
+          <h3>页面作用</h3>
+          <div class="card-body">
+            <div class="muted-note">该页面用于让开发者在进入工程后，先快速看到当前工程是否可继续开发、有哪些阻塞、接下来该修什么，以及可以从哪里进入更深一层的验证或修复动作。</div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>开发者使用逻辑</h3>
+          <div class="card-body">
+            <div class="flow-list">
+              <div class="flow-item"><span class="flow-step">1</span><div class="annotation-text">先看全局状态条，确认当前命令、模式和 blocker 数量。</div></div>
+              <div class="flow-item"><span class="flow-step">2</span><div class="annotation-text">在 transcript 中上下移动，浏览各个 block 的摘要。</div></div>
+              <div class="flow-item"><span class="flow-step">3</span><div class="annotation-text">把焦点停在当前最需要处理的块上，例如失败块或治理阻塞块。</div></div>
+              <div class="flow-item"><span class="flow-step">4</span><div class="annotation-text">在底部 detail panel 查看当前块的详细信息和可执行动作。</div></div>
+              <div class="flow-item"><span class="flow-step">5</span><div class="annotation-text">决定是继续展开块内详情，还是直接执行下一步命令或打开目标文件。</div></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>页面逻辑标注</h3>
+          <div class="card-body">
+            <div class="annotation-list">
+              <div class="annotation-item">
+                <span class="annotation-index">1</span>
+                <div>
+                  <p class="annotation-title">Topbar</p>
+                  <p class="annotation-text">页面名称、终端宿主、布局模式。左侧对应编号 <strong>1</strong>。</p>
+                </div>
+              </div>
+              <div class="annotation-item">
+                <span class="annotation-index">2</span>
+                <div>
+                  <p class="annotation-title">Statusbar</p>
+                  <p class="annotation-text">全局运行状态总览。左侧对应编号 <strong>2</strong>。</p>
+                </div>
+              </div>
+              <div class="annotation-item">
+                <span class="annotation-index">3</span>
+                <div>
+                  <p class="annotation-title">Transcript 区</p>
+                  <p class="annotation-text">主阅读流区域。左侧对应编号 <strong>3</strong>。</p>
+                </div>
+              </div>
+              <div class="annotation-item">
+                <span class="annotation-index">4</span>
+                <div>
+                  <p class="annotation-title">当前焦点块</p>
+                  <p class="annotation-text">当前正在处理的 block。左侧对应编号 <strong>4</strong>。</p>
+                </div>
+              </div>
+              <div class="annotation-item">
+                <span class="annotation-index">5</span>
+                <div>
+                  <p class="annotation-title">Detail Panel</p>
+                  <p class="annotation-text">当前块的详细上下文。左侧对应编号 <strong>5</strong>。</p>
+                </div>
+              </div>
+              <div class="annotation-item">
+                <span class="annotation-index">6</span>
+                <div>
+                  <p class="annotation-title">Action Sheet</p>
+                  <p class="annotation-text">当前块的动作列表。左侧对应编号 <strong>6</strong>。</p>
+                </div>
+              </div>
+              <div class="annotation-item">
+                <span class="annotation-index">7</span>
+                <div>
+                  <p class="annotation-title">快捷键提示</p>
+                  <p class="annotation-text">当前页交互提示。左侧对应编号 <strong>7</strong>。</p>
+                </div>
+              </div>
+              <div class="annotation-item">
+                <span class="annotation-index">8</span>
+                <div>
+                  <p class="annotation-title">命令输入区</p>
+                  <p class="annotation-text">全局命令输入入口。左侧对应编号 <strong>8</strong>。</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    const blocks = Array.from(document.querySelectorAll('.block'));
+    const actionMenu = document.getElementById('actionMenu');
+    const detailTitle = document.getElementById('detailTitle');
+    const detailSummary = document.getElementById('detailSummary');
+    const detailMeta = document.getElementById('detailMeta');
+    let selectedIndex = 3;
+    let cursorMode = true;
+
+    function getActions(block) {
+      return (block.dataset.actions || '查看摘要|返回').split('|');
+    }
+
+    function renderDetail(block) {
+      detailTitle.textContent = block.dataset.title || 'Current Block';
+      detailSummary.textContent = block.dataset.summary || '无摘要';
+      detailMeta.textContent = `focus=${block.dataset.title || 'current'} · mode=summary+actions`;
+
+      actionMenu.innerHTML = '';
+      getActions(block).forEach((label, index) => {
+        const row = document.createElement('div');
+        row.className = 'action' + (index === 0 ? ' active' : '');
+        row.innerHTML = `<span class="kbd">${index + 1}</span><span>${label}</span>`;
+        actionMenu.appendChild(row);
+      });
+    }
+
+    function renderSelection() {
+      blocks.forEach((block, index) => {
+        block.classList.toggle('selected', cursorMode && index === selectedIndex);
+      });
+      renderDetail(blocks[selectedIndex]);
+    }
+
+    function toggleBlock(block) {
+      block.classList.toggle('expanded');
+    }
+
+    blocks.forEach((block, index) => {
+      block.querySelector('.block-header').addEventListener('click', () => {
+        selectedIndex = index;
+        cursorMode = true;
+        toggleBlock(block);
+        renderSelection();
+      });
+    });
+
+    window.addEventListener('keydown', (event) => {
+      if (event.key === 'Tab') {
+        event.preventDefault();
+        cursorMode = !cursorMode;
+        renderSelection();
+        return;
+      }
+      if (!cursorMode) return;
+
+      if (event.key === 'ArrowDown' || event.key === 'j') {
+        event.preventDefault();
+        selectedIndex = (selectedIndex + 1) % blocks.length;
+        renderSelection();
+      }
+
+      if (event.key === 'ArrowUp' || event.key === 'k') {
+        event.preventDefault();
+        selectedIndex = (selectedIndex - 1 + blocks.length) % blocks.length;
+        renderSelection();
+      }
+
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        toggleBlock(blocks[selectedIndex]);
+      }
+    });
+
+    renderSelection();
+  </script>
+</body>
+</html>
