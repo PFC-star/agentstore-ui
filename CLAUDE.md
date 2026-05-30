@@ -1,52 +1,77 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+本文件定义 Claude Code 在本仓库执行任务时的**最高优先级工作约束**。
 
-## Repository Overview
+## 1) 仓库定位
 
-This is a **documentation-only repository** for the Agent Store platform — a distributed AI Agent application platform (not a simple prompt shop or chatbot collection). It contains no source code.
+本仓库为 Agent Store 的**文档型仓库**（以 PRD/架构/实施方案为主），不是业务源码仓库。
 
-## Key Documents
+## 2) 核心参考文档与优先级（已切换到 PRD2）
 
-- **`Agent_Store_产品需求.md`** — Product Requirements Document (PRD) in Chinese. Defines the V2 product scope, user roles, core features, acceptance criteria, and governance model.
-- **`Agent Store 技术架构 v 1.3.pdf`** — Technical Architecture v1.3 in Chinese. Contains system design, component specs, and implementation details.
-- **`项目管理/`** — Project management folder (currently empty).
+出现冲突时，按以下顺序决策（越靠前优先级越高）：
 
-## Platform Architecture (from PRD/Architecture docs)
+1. **P0（最高）**：`项目管理/agent-store-overall-pdr(2).md`（PRD2）
+2. **P1**：`项目管理/devkit产品设计文档总纲V2.md`、`项目管理/09_DevKit总纲修订策略.md`
+3. **P2**：`Agent Store 系统组件规格说明（Component Spec） V1.2.md`、`Agent Store技术架构v1.3.md`、`Agent 核心组件架构.md`
+4. **P3（历史参考）**：`Agent_Store_产品需求.md`、其他早期草案
 
-Agent Store has two execution environments with a unified product semantic:
-- **Web (cloud)**: Store discovery + cloud-hosted agent runtime; files exchanged via upload/download
-- **Desktop (macOS/Windows)**: Local agent runtime; workspace = authorized local directories
+### 冲突处理规则
 
-### Core Concepts
+- 若 PRD2 与旧 PRD 或旧总纲冲突：**以 PRD2 为准**。
+- 若同层文档冲突：优先采用**更新时间更晚**且与 PRD2 一致者。
+- 若缺少明确约束：采用最小可行实现（MVP），并在产出中显式写明假设。
 
-| Concept | Definition |
-|---|---|
-| **Agent** | A packaged "task-oriented intelligent application" with metadata, prompt/mode config, tool declarations, optional knowledge base, and result boundary declarations |
-| **Session** | Container for a continuous user interaction; configures model, timeout/budget, workspace, and optional knowledge base |
-| **Thread** | A single task execution instance; tracks tool call history, authorization decisions, progress, and delivery |
-| **Mode** | Execution mode (Default / Plan / Auto / developer-defined); controls tool authorization behavior |
-| **Workspace** | Authorized file scope — local directories on desktop, upload/download on cloud; semantics are unified across platforms |
-| **TDC (Task Delivery Contract)** | Three-party (platform + developer + user) dynamic agreement defining what an agent is allowed to deliver; enforces semantic constraints on outputs |
+## 3) Agent Store 核心语义（执行时必须保持一致）
 
-### Permission Governance
+- 双运行环境统一语义：Web（云端）+ Desktop（本地）。
+- 核心对象：Agent / Session / Thread / Mode / Workspace / TDC。
+- 权限治理：工作区、网络、HTTP、系统调用、文件读写、高风险工具均需治理。
+- TDC 四维约束：DoD、角色约束、事实一致性、红线语义约束。
 
-Permissions gate agent capabilities across: workspace access, external network, HTTP calls, OS/system calls, file read/write, and high-risk tools. High-risk tool calls require an explicit approval flow before execution.
+## 4) 长任务默认执行协议（重点）
 
-### TDC Semantic Constraints
+当用户给出“长任务 / 复杂任务 / 端到端交付”时，默认进入以下流程，不做一次性浅尝辄止：
 
-The TDC enforces four constraint dimensions on agent deliverables:
-1. **DoD (Definition of Done)** — output must substantively address the original prompt
-2. **Persona/role constraints** — tone and depth must match the agent's declared persona
-3. **Factual/hallucination constraints** — content referencing external sources must stay semantically consistent with those sources
-4. **Red-line semantic constraints** — blocks substantively harmful advice at semantic level, not just keyword level
+1. **Plan 阶段**（先收敛范围）
+	- 使用 `plan-with-files` 建立任务目录与计划文档。
+	- 必须拆成可验证子目标，包含输入、输出、验收标准。
 
-### Supply-Side (Developer) Flow
+2. **Execute 阶段**（持续推进）
+	- 使用 `executing-plans` 按计划顺序执行并逐项打勾。
+	- 每完成一个子目标即更新进度与证据。
 
-Developer submits Agent package → declares metadata, tools, result boundaries, knowledge base config → platform human review → approved → published → users install/run → developer iterates versions via review.
+3. **Autonomous Loop 阶段**（防中途停机）
+	- 对多轮依赖任务使用 `ralph-wiggum` 持续循环，直到满足 DoD。
+	- 未完成前不以“分析建议”结束，优先给可落地结果。
 
-## V2 MVP Scope
+4. **Review 阶段**（质量收口）
+	- 设计相关任务调用 `frontend-design` / `product-designer` 做质量校正。
+	- 文档重构、格式转换等调用 `markdown-converter`。
+	- 复杂代码或方案变更可调用 `github-deep-review`（如适用）。
 
-In scope: Agent discovery/purchase/install/run, local + cloud execution, workspace authorization, visual task progress, developer submission + review, TDC result constraints.
+## 5) 已安装 Skills（项目级）
 
-Out of scope for V2: open third-party runtime extensions, user-defined MCP Servers as a formal feature, developer monetization settlement, exhaustive file format/tool coverage.
+位于 `.claude/skills/`：
+
+- `plan-with-files`
+- `writing-plans`
+- `executing-plans`
+- `ralph-wiggum`
+- `frontend-design`
+- `product-designer`
+- `browser-use`
+- `codex-debugging`
+- `github-deep-review`
+- `markdown-converter`
+
+## 6) 产出要求（面向长任务）
+
+- 结果必须可追溯到文档依据（优先引用 PRD2 语义）。
+- 每阶段产出需包含：完成项、未完成项、风险与下一步。
+- 若因权限/环境受限无法完成，给出可直接执行的替代步骤与命令。
+
+## 7) 禁止事项
+
+- 不得将过时文档当作最终规范覆盖 PRD2。
+- 不得跳过权限治理与高风险操作确认。
+- 不得在未达到 DoD 的情况下提前宣告“已完成”。

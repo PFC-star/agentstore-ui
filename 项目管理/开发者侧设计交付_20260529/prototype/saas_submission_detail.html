@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>提交审核详情</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="side">
+      <div class="brand">Submission Detail</div>
+      <nav class="nav">
+        <a href="index.html">原型首页</a>
+        <a href="saas_dashboard.html">SaaS 工作台</a>
+        <a href="saas_submission_detail.html">审核详情</a>
+        <a href="saas_feedback_inbox.html">审核备注</a>
+        <a href="devkit_terminal.html">DevKit 终端</a>
+      </nav>
+    </aside>
+    <main class="main">
+      <div class="top">
+        <div>
+          <div class="title">审核详情：sub_20260531_001</div>
+          <div class="sub">状态流转：queued → in_review → needs_changes / approved</div>
+        </div>
+        <a class="btn" href="saas_feedback_inbox.html">查看审核备注</a>
+      </div>
+
+      <div class="card">
+        <h3>审核时间线</h3>
+        <table class="list">
+          <thead><tr><th>时间</th><th>状态</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr><td>10:13</td><td class="mid">queued</td><td>提交已进入审核队列</td></tr>
+            <tr><td>10:18</td><td class="mid">in_review</td><td>平台开始自动验证与人工查看</td></tr>
+            <tr><td>10:28</td><td class="bad">needs_changes</td><td>需要补充 MCP scope 说明</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card" style="margin-top:12px">
+        <h3>可执行建议</h3>
+        <div class="block">1) 在 MCP 声明中补充 scope 说明；2) 本地运行 /test --failed；3) 使用 /update --version 0.1.2 --note "补充 MCP scope 说明" 提交新版本。</div>
+        <div class="flow">
+          <a class="btn" href="devkit_terminal.html">去 DevKit 更新</a>
+          <a class="btn primary" href="saas_dashboard.html">回工作台</a>
+        </div>
+      </div>
+
+      <div class="footer-nav">
+        <a class="btn" href="devkit_submit_result.html">返回提交回执</a>
+        <a class="btn primary" href="saas_feedback_inbox.html">下一步：审核备注</a>
+      </div>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

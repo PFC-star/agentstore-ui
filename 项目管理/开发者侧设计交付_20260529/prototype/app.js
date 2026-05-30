@@ -1,0 +1,1 @@
+function markActive(){const p=location.pathname.split('/').pop();document.querySelectorAll('.nav a').forEach(a=>{if(a.getAttribute('href')===p){a.classList.add('active')}})}document.addEventListener('DOMContentLoaded',markActive);

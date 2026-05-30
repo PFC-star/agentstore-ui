@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Submit 结果</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="side">
+      <div class="brand">Submit</div>
+      <nav class="nav">
+        <a href="index.html">原型首页</a>
+        <a href="devkit_terminal.html">DevKit 终端</a>
+        <a href="devkit_check_report.html">Test 报告</a>
+        <a href="devkit_submit_result.html">Submit 结果</a>
+        <a href="saas_submission_detail.html">审核详情</a>
+      </nav>
+    </aside>
+    <main class="main">
+      <div class="top">
+        <div>
+          <div class="title">Submit 结果</div>
+          <div class="sub">展示提交版本、note、test 状态与 review status 入口。</div>
+        </div>
+        <a class="btn primary" href="saas_submission_detail.html">查看审核详情</a>
+      </div>
+
+      <div class="row">
+        <div class="card w6">
+          <h3>提交元数据</h3>
+          <ul>
+            <li>agent: `market-research-agent`</li>
+            <li>current_version: `0.1.0`</li>
+            <li>submit_version: `0.1.1`</li>
+            <li>version_source: AI suggested, developer confirmed</li>
+            <li>note: 修复引用覆盖率并补充 artifact rule 样例</li>
+          </ul>
+        </div>
+        <div class="card w6">
+          <h3>Submit 回执</h3>
+          <ul>
+            <li>submission_id: `sub_20260531_001`</li>
+            <li>status: <span class="mid">queued</span></li>
+            <li>tests: <span class="bad">12 passed, 2 failed</span></li>
+            <li>mode: online</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:12px">
+        <h3>可执行后续</h3>
+        <div class="flow">
+          <a class="btn" href="saas_submission_detail.html">去 SaaS 看审核状态</a>
+          <a class="btn" href="devkit_terminal.html">返回终端</a>
+          <a class="btn primary" href="saas_submission_detail.html">/review status</a>
+        </div>
+      </div>
+
+      <div class="footer-nav">
+        <a class="btn" href="devkit_check_report.html">上一步：Test</a>
+        <a class="btn primary" href="saas_submission_detail.html">下一步：审核详情</a>
+      </div>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

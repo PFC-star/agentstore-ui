@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>错误态集合</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="side">
+      <div class="brand">状态示例</div>
+      <nav class="nav">
+        <a href="index.html">原型首页</a>
+        <a href="state_empty.html">空态</a>
+        <a href="state_error.html">错误态</a>
+        <a href="state_permission_blocked.html">权限拦截态</a>
+      </nav>
+    </aside>
+    <main class="main">
+      <div class="top">
+        <div>
+          <div class="title">错误态集合</div>
+          <div class="sub">用于评审“失败是否可恢复”以及命令不可用时的解释。</div>
+        </div>
+        <a class="btn" href="devkit_terminal.html">回 DevKit</a>
+      </div>
+
+      <div class="row">
+        <div class="state w6">
+          <h3>命令不存在 / 当前不可用</h3>
+          <p>`/submit` 在离线模式下不高亮；执行后提示：submit requires online login。</p>
+          <div class="flow"><a class="btn" href="devkit_terminal.html">返回终端</a><a class="btn primary" href="devkit_terminal.html">输入 /login</a></div>
+        </div>
+        <div class="state w6">
+          <h3>Test 失败但可继续</h3>
+          <p>citation_coverage 失败；不阻断 submit，但提交摘要中必须记录失败状态。</p>
+          <div class="flow"><a class="btn" href="devkit_check_report.html">查看 Test 报告</a><a class="btn" href="devkit_submit_result.html">仍然提交</a></div>
+        </div>
+      </div>
+
+      <div class="footer-nav"><a class="btn" href="state_empty.html">上一页：空态</a><a class="btn danger" href="state_permission_blocked.html">下一页：权限拦截态</a></div>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

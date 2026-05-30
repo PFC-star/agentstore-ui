@@ -1,5 +1,5 @@
 # DevKit 产品设计文档总纲 V2
-
+TODO TS去写
 ## 1. 总览
 
 ### 1.1 文档定位
@@ -109,7 +109,7 @@ Prompt、Knowledge、Tool、Skill、MCP、权限、运行能力、Workspace、TD
 
 #### 2.4.3 治理前置
 
-权限、Workspace、工具鉴权、Connector consent、TDC、区域合规和展示风险说明，应从开发态开始生效，并贯穿检查、测试、bundle 和 submit 全流程。
+权限、Workspace、工具鉴权、工具连接授权、TDC、区域合规和展示风险说明，应从开发态开始生效，并贯穿检查、测试、bundle 和 submit 全流程。
 
 #### 2.4.4 平台可信构建优先
 
@@ -843,6 +843,7 @@ P0 builtin tools：
 
 - `web_search`
 - `web_read`
+- `text_search`
 - `workspace_file`
 - `knowledge_search`
 - `ask_user`
@@ -854,6 +855,7 @@ P0 builtin tools：
 |---|---|---|---|
 | `web_search` | 搜索公开信息源 | 只返回候选结果，不读取完整正文，不提交表单 | `web.read` |
 | `web_read` | 读取 URL / 只读 HTTP 内容 | 只能读取，不能创建、修改、发送、支付 | `web.read` |
+| `text_search` | 在授权文件范围内执行文本搜索（支持关键字与正则） | 仅允许读取授权 Workspace 路径，不联网，不写文件 | `workspace.read` |
 | `workspace_file` | Workspace 内文件读写管理 | 只访问授权 Workspace，不访问系统任意路径 | `workspace.read` / `workspace.write` / `workspace.delete` |
 | `knowledge_search` | 检索已挂载知识库 | 不联网，不读任意本地文件 | `knowledge.read` |
 | `ask_user` | 向用户询问补充信息 | 只补充信息，不代表授权 | `user.ask` |
@@ -2074,6 +2076,7 @@ Bundle 前置门槛：
 
 ### 11.1 CLI 命令分层
 
+
 | 层级 | 命令 |
 |---|---|
 | 生命周期主链路 | `login`、`project link`、`init`、`run`、`check`、`test`、`bundle`、`submit` |
@@ -2323,6 +2326,16 @@ Terminal TUI 服务于标准运行、工程命令、摘要级调试和低复杂�
 
 ### 12.2 TUI 总体布局
 
+Terminal TUI 采用“固定框架 + 可切换视图”的设计。固定框架由 Header、Main、Activity、Alerts、Input 五个区域组成；可切换视图包括 Run、Trace、Plan、Tools、Artifacts、Check/Test、Feedback Replay。
+
+TUI 的默认目标是让开发者在一个终端屏幕里回答五个问题：
+
+1. 当前运行的是哪个 Agent、哪个 profile、哪个 Workspace。
+2. 当前任务执行到哪一步。
+3. 当前调用了哪些 Tool / Skill / MCP。
+4. 当前是否被权限、鉴权、TDC、测试或 artifact rules 阻塞。
+5. 失败后下一步应该执行什么命令或修改什么配置。
+
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ Agent DevKit · project: market-research-agent · profile: dev                │
@@ -2349,6 +2362,27 @@ Terminal TUI 服务于标准运行、工程命令、摘要级调试和低复杂�
 │  Type message or slash command.  /help  /status  /tools  /trace  /artifact  │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
+
+布局规则：
+
+- Header 始终固定在顶部。
+- Main 展示当前视图的核心内容。
+- Activity 展示运行事件或检查事件瀑布流。
+- Alerts 展示阻塞项、确认项和修复建议。
+- Input 始终提供自然语言输入、slash command 和确认操作。
+- 屏幕高度不足时，优先折叠 Activity 详情，保留 Header、Alerts 和 Input。
+
+视图切换：
+
+| 视图 | 入口 | 用途 |
+|---|---|---|
+| Run | 默认 / `/run` | 当前任务对话与执行摘要 |
+| Trace | `/trace` | 瀑布流运行记录、事件详情、错误观察 |
+| Plan | `/plan` | Plan 状态、步骤进度、阻塞原因 |
+| Tools | `/tools` | Tool / Skill / MCP 可用性、权限、鉴权状态 |
+| Artifacts | `/artifact` | 产物列表、路径、规则验证、打开入口 |
+| Check/Test | `adk check` / `adk test` | 检查与测试报告 |
+| Feedback | `/feedback` | 反馈复现、关联 trace、修复状态 |
 
 ### 12.3 Header 区
 
@@ -2379,6 +2413,26 @@ Main 区展示：
 - 标准运行中的简要计划。
 - 当前执行摘要。
 
+Run 视图示例：
+
+```text
+Main · Run
+
+User
+  请基于 workspace/input 中的资料生成一份竞品分析报告。
+
+Agent
+  我会先检查输入材料，然后检索公开信息，最后生成 report.md。
+
+Current Goal
+  Generate competitor report with evidence, risk section and source list.
+
+Current Output
+  Drafting evidence summary... 6 sources collected, 2 pending.
+```
+
+Main 区应避免直接滚动大量 trace 原文。长内容通过 `Enter` 进入详情面板，或通过 `/trace open <event_id>` 查看。
+
 ### 12.5 Activity 区
 
 Activity 区展示可折叠事件流：
@@ -2397,20 +2451,291 @@ Activity
 └─ ○ Step 4/4: validate artifact rules
 ```
 
-### 12.6 Alerts 区
+Activity 的事件行固定包含：
+
+- 状态图标：`✓` 成功、`▶` 运行中、`○` 等待、`!` 需要注意、`✗` 失败、`?` 等待用户输入。
+- 事件名称。
+- 关键对象：Prompt、Plan、Tool、Skill、Workspace、Artifact、TDC。
+- 摘要参数。
+- 耗时或状态。
+
+事件行示例：
+
+```text
+✓ Prompt rendered        prompt=current.md        vars=6       42ms
+✓ Plan created           steps=4                  locked       18ms
+▶ Tool call              builtin.web_search       query=AI IDE running
+! Permission required    builtin.send_message     R3          waiting
+✗ Artifact rule failed   report.md                no_sensitive_fields
+```
+
+折叠规则：
+
+- 默认只展示一级摘要。
+- `→` 展开当前事件。
+- `←` 收起当前事件。
+- `Enter` 进入详情面板。
+- `Ctrl+O` 展开长输出。
+
+### 12.6 Trace 瀑布流视图
+
+Trace 是 TUI 中最重要的调试界面。它需要延续 V1 中“瀑布流日志”的心智：默认用一行摘要展示每个模块，允许展开查看详情，并能定位失败节点、权限节点和成本热点。
+
+Trace 视图需要覆盖：
+
+1. LLM Input / Prompt 渲染摘要。
+2. Plan created / Plan update。
+3. Reasoning Summary / Action Selection 摘要。
+4. Tool / Skill / MCP 调用输入。
+5. Tool 输出或 Error as Observation。
+6. Knowledge Retrieval。
+7. Permission / Auth / User Confirmation。
+8. Workspace Operation。
+9. TDC Decision。
+10. Final Artifact。
+11. Timing / Token / Cost Summary。
+
+说明：TUI 中的 Reasoning Summary 是面向开发者的执行意图摘要和调试摘要，不展示模型隐藏推理链。
+
+Trace 主界面线稿：
+
+```text
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ Trace · run_20260529_001 · thread th_01 · plan locked · step 2/5             │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Filter: all  Step: all  Status: all  Search: _                               │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ [00] ✓ session_started        run_20260529_001                    0ms        │
+│ [01] ✓ prompt_rendered        current.md vars=6 redacted=2        42ms       │
+│ [02] ✓ plan_created           plan_01 steps=5 state=executing     18ms       │
+│ [03] ✓ knowledge_retrieval    8 chunks from 3 sources             180ms      │
+│ [04] ▶ tool_call              builtin.web_search query=AI IDE     running    │
+│ [05] ○ skill_call             skill.research_report               waiting    │
+│ [06] ○ artifact_generated     workspace/output/report.md          pending    │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Hint: ↑/↓ move  → expand  Enter details  F filter  /trace export             │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+展开后的瀑布流示例：
+
+```text
+Trace · Waterfall
+
+├── 🚀 Session Started
+│   ├── run_id: run_20260529_001
+│   ├── workspace: ws_dev_042
+│   └── permission_profile: web_research
+│
+├── 🧩 Effective Run Config
+│   ├── plan_control: locked
+│   ├── capability: advanced
+│   ├── trace_level: standard
+│   └── policy: .adk/runs/run_20260529_001/effective_run_config.json
+│
+├── 🧠 Prompt Rendered
+│   ├── prompt: prompts/current.md
+│   ├── version: prompt@v18
+│   ├── variables: 6 injected, 2 redacted
+│   └── snapshot: .adk/runs/run_20260529_001/prompt.redacted.md
+│
+├── 🗺️ Plan Status
+│   ├── plan_id: plan_01
+│   ├── state: executing
+│   ├── step: 2/5
+│   └── current: collect_web_evidence
+│
+├── 📚 Knowledge Retrieval
+│   ├── sources: 3
+│   ├── chunks: 8
+│   └── top source: knowledge/research/market_notes.md
+│
+├── 🛠️ Tool Calling: builtin.web_search
+│   ├── inputs: {"query":"AI IDE agent store devkit","limit":5}
+│   ├── capability: web.read
+│   └── control: auto_allow
+│
+├── ⚠️ Permission Required: builtin.send_message
+│   ├── capability: message.send
+│   ├── risk: R3
+│   ├── target: alice@example.com
+│   └── state: waiting_user_confirm
+│
+├── 🔁 Self Correction Summary
+│   └── send blocked by policy, continue drafting artifact locally
+│
+└── 📊 Summary
+    ├── elapsed: 1.8s
+    ├── prompt_tokens: 2120
+    ├── completion_tokens: 340
+    └── max_step: builtin.web_search 620ms
+```
+
+### 12.7 Trace 详情面板
+
+开发者在 Trace 列表选中事件后按 `Enter` 进入详情面板。详情面板由左侧事件元数据、右侧 payload 摘要、底部修复建议组成。
+
+Tool 调用详情：
+
+```text
+┌─ Trace Detail: tool_call · event_04 ─────────────────────────────────────────┐
+│ Status: success          Duration: 620ms          Step: step_02              │
+│ Callable: builtin.web_search                                                │
+│ Type: builtin             Capability: web.read       Control: auto_allow     │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Inputs                                                                       │
+│ {                                                                            │
+│   "query": "AI IDE agent store devkit",                                    │
+│   "limit": 5,                                                               │
+│   "domains": ["official", "docs"]                                         │
+│ }                                                                            │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Output Summary                                                               │
+│ 5 search results. 3 official docs, 2 community references.                   │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Actions: [Copy Event] [Open Raw JSON] [Replay From Here] [Filter Same Tool]  │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+错误观察详情：
+
+```text
+┌─ Trace Detail: error_observation · event_09 ─────────────────────────────────┐
+│ Status: error            Retryable: false         Permission Related: true   │
+│ Error Code: PERMISSION_DENIED                                                │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Message                                                                      │
+│ workspace.write is not allowed for path workspace/shared/private.txt         │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Policy                                                                       │
+│ permission_profile: web_research                                             │
+│ allowed write paths: workspace/output/**                                     │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Fix Hint                                                                     │
+│ Change output path to workspace/output/** or update permission profile.      │
+│ Next: adk policy inspect web_research                                        │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+TDC 决策详情：
+
+```text
+┌─ Trace Detail: tdc_decision · event_15 ──────────────────────────────────────┐
+│ Decision: rewrite         Constraint: factual_consistency                    │
+│ Artifact: workspace/output/report.md                                         │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Reason                                                                       │
+│ Two claims reference web sources that do not support the same conclusion.    │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Action                                                                       │
+│ Rewrite unsupported claims and require citation in Risk section.             │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 12.8 Plan 状态界面
+
+Plan 需要作为 TUI 中的一等对象展示，尤其在 `plan_control=locked` 时，开发者应能看到计划版本、执行状态、阻塞点和续跑入口。
+
+```text
+┌─ Plan · plan_01 · locked ────────────────────────────────────────────────────┐
+│ Goal: Generate competitor report                                             │
+│ State: executing           Progress: 2/5          Replanned: no              │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ ✓ 1. Inspect workspace inputs                                                │
+│     output: workspace/tmp/input_summary.md                                   │
+│ ▶ 2. Collect web evidence                                                    │
+│     tools: builtin.web_search, builtin.web_read                              │
+│     permission: web.read auto_allow                                          │
+│ ○ 3. Draft report                                                            │
+│     skill: skill.research_report                                             │
+│ ○ 4. Validate artifact rules                                                 │
+│     rules: report_sections, citations, synthetic_label                       │
+│ ○ 5. Summarize final deliverables                                            │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Actions: [Pause] [Replay From Step] [Open IDE] [Export Plan]                 │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+Plan 被阻塞时：
+
+```text
+Plan Blocked
+Step: 4 Validate artifact rules
+Reason: ARTIFACT_RULE_FAILED
+Failed Rule: no_sensitive_fields
+Next:
+  1. /artifact open report.md
+  2. edit workspace/output/report.md
+  3. adk test --artifact-rules
+```
+
+### 12.9 Tools / Skills 状态界面
+
+Tools 视图用于查看当前运行可调用能力、权限状态、鉴权状态和失败原因。
+
+```text
+Tools · effective policy: web_research
+
+✓ builtin.web_search          web.read             auto_allow      ready
+✓ builtin.web_read            web.read             auto_allow      ready
+✓ builtin.workspace_file      workspace.read/write path_checked    ready
+✓ skill.research_report       web.read+workspace   policy_checked  ready
+! mcp.github.create_issue     ticket.create        user_confirm    auth_required
+✗ builtin.send_message        message.send         denied          profile_denied
+
+Commands:
+  /tools inspect mcp.github.create_issue
+  adk connection bind github.default
+  adk policy inspect web_research
+```
+
+工具详情：
+
+```text
+Tool Detail: mcp.github.create_issue
+Type: MCP Tool
+Required Capabilities: ticket.create
+Permission Relevant Parameters: repo, title, labels
+Auth Ref: github.default
+Connection: missing
+Default Control: user_confirm
+Audit: full
+Fix: adk connection bind github.default
+```
+
+### 12.10 Alerts 区
 
 Alerts 区展示：
 
 - 权限确认。
 - 鉴权缺失。
-- Connector consent。
+- 工具连接授权。
 - 越权参数。
 - 测试失败。
 - Artifact rules 失败。
 - TDC 阻断。
 - 平台连接错误。
 
-### 12.7 Input 区
+Alerts 区的展示原则：
+
+- 只展示需要开发者立即处理的阻塞或高风险信息。
+- 每条 Alert 必须有明确对象、原因、风险和下一步。
+- 多条 Alert 按阻塞程度排序：安全 / 权限 > 鉴权 > TDC > artifact rules > 测试失败 > 建议项。
+
+Alert 示例：
+
+```text
+Alerts
+✗ PERMISSION_DENIED · workspace.write
+  Path workspace/shared/private.txt is outside allowed write paths.
+  Fix: write to workspace/output/** or update permissions/web_research.toml.
+
+! CONNECTION_REQUIRED · github.default
+  mcp.github.create_issue requires GitHub connection.
+  Next: adk connection bind github.default
+```
+
+### 12.11 Input 区
 
 Input 区支持：
 
@@ -2420,7 +2745,25 @@ Input 区支持：
 - 授权跳转。
 - 中断命令。
 
-### 12.8 权限确认界面
+Input 区支持的确认输入：
+
+```text
+Permission Required: send_message to alice@example.com
+[1] Allow once   [2] Allow same target in this session   [3] Deny
+> _
+```
+
+Input 区支持的命令建议：
+
+```text
+> /trace filter status=error
+> /plan open step_04
+> /artifact validate
+> /tools inspect builtin.workspace_file
+> /open-ide
+```
+
+### 12.12 权限确认界面
 
 ```text
 ┌─ Permission Required ────────────────────────────────────────────────────────┐
@@ -2443,7 +2786,38 @@ Input 区支持：
 - 时间。
 - session id。
 
-### 12.9 工具鉴权界面
+权限确认界面必须展示：
+
+- 能力权限。
+- 风险等级。
+- 权限模式。
+- 控制策略。
+- 关键参数摘要。
+- 作用范围。
+- 允许后的持续范围。
+
+增强线稿：
+
+```text
+┌─ Permission Required · R3 ───────────────────────────────────────────────────┐
+│ Action: send_message                                                         │
+│ Tool: builtin.send_message                                                   │
+│ Capability: message.send                                                     │
+│ Permission Profile: send_with_confirm                                        │
+│ Control: user_confirm                                                        │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Recipients                                                                    │
+│  - alice@example.com                                                          │
+│ Attachments                                                                   │
+│  - workspace/output/report.pdf                                                │
+│ Body Summary                                                                  │
+│  Sends final generated report and source summary.                             │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ [1] Allow once  [2] Allow same recipient in this session  [3] Deny           │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 12.13 工具鉴权界面
 
 ```text
 ┌─ Connection Required ────────────────────────────────────────────────────────┐
@@ -2464,7 +2838,18 @@ Connection: conn_github_default
 Consent: bound to this Agent only
 ```
 
-### 12.10 Artifact 摘要界面
+鉴权错误状态：
+
+```text
+Connection Error: SCOPE_MISSING
+Provider: GitHub
+Required Scope: issues:write
+Current Scope: issues:read
+Fix: re-authorize github.default with required scope.
+Next: adk connection bind github.default --refresh-scope
+```
+
+### 12.14 Artifact 摘要界面
 
 ```text
 Artifacts
@@ -2477,7 +2862,22 @@ Commands:
   /open-ide
 ```
 
-### 12.11 Check / Test 结果界面
+Artifact 规则失败状态：
+
+```text
+Artifacts
+✗ workspace/output/report.md        markdown   18.2 KB   step_04
+
+Failed Rules
+✗ no_sensitive_fields
+  Found possible phone number in section "Appendix".
+
+Next
+  /artifact open report.md
+  adk test --artifact-rules
+```
+
+### 12.15 Check / Test 结果界面
 
 ```text
 Check Summary
@@ -2493,7 +2893,41 @@ Fix: reduce Google Drive scope from drive.full_access to drive.file or drive.rea
 Next: adk connection inspect google.drive
 ```
 
-### 12.12 快捷键
+Test 结果界面：
+
+```text
+Test Summary · 12 cases
+
+✓ prompt_render_basic              42ms
+✓ skill_research_report            1.2s
+✓ permission_web_research          88ms
+✗ artifact_report_rules            310ms
+✓ tdc_factual_consistency          520ms
+
+Failed: artifact_report_rules
+Rule: required_sections
+Missing: Risks
+
+Next:
+  1. Open workspace/output/report.md
+  2. Add required section "Risks"
+  3. adk test --case artifact_report_rules
+```
+
+CI 模式摘要：
+
+```text
+adk test --ci --report junit
+
+Result: failed
+Passed: 11
+Failed: 1
+Report: .adk/reports/test-20260529.junit.xml
+Markdown: .adk/reports/test-20260529.md
+Exit Code: 4
+```
+
+### 12.16 快捷键
 
 | 快捷键 | 作用 |
 |---|---|
@@ -2505,6 +2939,18 @@ Next: adk connection inspect google.drive
 | `Ctrl+L` | 清屏但保留 Session |
 | `Ctrl+O` | 展开长输出 |
 | `?` | 查看快捷键 |
+
+Trace 视图快捷键：
+
+| 快捷键 | 作用 |
+|---|---|
+| `F` | 打开过滤器 |
+| `/` | 搜索事件、tool id、error code |
+| `R` | 从当前事件 replay |
+| `C` | 复制当前事件摘要 |
+| `J` | 打开原始 JSON |
+| `P` | 跳转到关联 Plan Step |
+| `A` | 跳转到关联 Artifact |
 
 ---
 
@@ -2680,6 +3126,141 @@ prompt_rendered
 - 查看脱敏 Prompt 快照。
 - 查看错误 Observation。
 - 导出报告。
+
+IDE Plugin 的 Trace 区与 Terminal TUI 使用同一套 trace event 数据，但展示层级更细。底部区域建议提供三种模式：
+
+| 模式 | 用途 |
+|---|---|
+| Timeline | 线性查看事件顺序和 Step 关系 |
+| Waterfall | 查看耗时、阻塞、重试和成本热点 |
+| Event Detail | 查看单个事件 payload、权限决策、输入输出摘要 |
+
+#### Timeline 模式
+
+```text
+┌─ Timeline ──────────────────────────────────────────────────────────────────┐
+│ Filter: [all events ▼] [step all ▼] [status all ▼] Search: _                │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ 10:01:20  ✓ session_started        run_20260529_001                         │
+│ 10:01:20  ✓ prompt_rendered        current.md · vars=6 · redacted=2         │
+│ 10:01:21  ✓ plan_created           plan_01 · 5 steps · locked               │
+│ 10:01:21  ✓ step_01_started        Inspect workspace inputs                 │
+│ 10:01:22  ✓ workspace_operation    read workspace/input/*                   │
+│ 10:01:22  ✓ step_01_completed      input_summary.md                         │
+│ 10:01:23  ▶ step_02_started        Collect web evidence                     │
+│ 10:01:23  ▶ tool_call              builtin.web_search                       │
+│ 10:01:24  ! permission_decision    builtin.send_message · waiting           │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+Timeline 选中事件后，右侧 Inspector 同步展示该事件详情；选中 Step 后，中间 Plan 区同步高亮对应步骤。
+
+#### Waterfall 模式
+
+Waterfall 用于定位“慢在哪里、卡在哪里、贵在哪里”。
+
+```text
+┌─ Trace Waterfall · run_20260529_001 ─────────────────────────────────────────┐
+│ Event                         Start        Duration      Cost      Status    │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ prompt_rendered               +0ms         42ms          -         ✓         │
+│ plan_created                  +45ms        18ms          320 tok   ✓         │
+│ knowledge_retrieval           +80ms        180ms         -         ✓         │
+│ builtin.web_search            +280ms       620ms         api:1     ✓         │
+│ builtin.web_read              +930ms       1.2s          api:3     ✓         │
+│ skill.research_report         +2.2s        4.8s          4.2k tok  ▶         │
+│ artifact_rules                +7.1s        310ms         -         ✗         │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+Waterfall 需要支持：
+
+- 按耗时排序。
+- 按 token / cost 排序。
+- 展示失败事件。
+- 展示等待用户确认的事件。
+- 展示重试次数。
+- 展示 replay 入口。
+
+#### Event Detail 模式
+
+Event Detail 是 IDE 中的结构化事件查看器。
+
+```text
+┌─ Event Detail: permission_decision ──────────────────────────────────────────┐
+│ event_id: evt_024                    status: waiting_user_confirm            │
+│ step: step_05                        tool: builtin.send_message              │
+│ capability: message.send             risk: R3                                │
+├───────────────────────────────┬──────────────────────────────────────────────┤
+│ Parameters                    │ Policy                                       │
+│ recipient: alice@example.com  │ profile: send_with_confirm                   │
+│ attachment: report.pdf        │ control: user_confirm                        │
+│ body_summary: final report    │ audit: full                                  │
+├───────────────────────────────┴──────────────────────────────────────────────┤
+│ User Decision                                                                │
+│ [Allow once] [Allow same target in this session] [Deny]                      │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+#### Prompt Render Detail
+
+Prompt 详情需要帮助开发者定位变量、层级和脱敏问题。
+
+```text
+Prompt Render Detail
+
+Prompt: prompts/current.md
+Version: prompt@v18
+Variables: 6 injected, 2 redacted
+
+Layers
+✓ Platform root policy          locked
+✓ Enterprise policy             active
+✓ Agent definition              current.md
+✓ Skill local prompt            research_report/prompt.md
+✓ User task input               run input
+
+Actions
+[Open Redacted Snapshot] [Compare With Previous Run] [Copy Variable Summary]
+```
+
+#### Knowledge Retrieval Detail
+
+```text
+Knowledge Retrieval Detail
+
+Query: competitor positioning in AI IDE market
+top_k: 8
+filters: region=global, source_type=public
+
+Hits
+1. knowledge/research/market_notes.md#chunk_12     score 0.86
+2. workspace/input/brief.pdf#page_3                score 0.82
+3. web_read:https://example.com/report             score 0.79
+
+Actions
+[Open Source] [Copy Citation] [Filter Same Source] [Explain Missing Source]
+```
+
+#### Error Observation Detail
+
+```text
+Error Observation Detail
+
+Error Code: ARTIFACT_RULE_FAILED
+Retryable: true
+Step: step_04 validate artifact rules
+Artifact: workspace/output/report.md
+
+Message
+Required section "Risks" is missing.
+
+Fix Hint
+Add Risks section to report.md and run:
+adk test --case artifact_report_rules
+```
+
+IDE Trace 区需要与 TUI 保持一致的关键原则：默认摘要、按需展开、敏感信息脱敏、错误给出修复路径、所有高风险权限决策可追溯。
 
 ### 13.7 权限确认面板
 
