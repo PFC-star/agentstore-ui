@@ -75,28 +75,32 @@
 
 ## 执行阶段
 
-### 阶段1：P0 修复（立即做）
-- [x] 1.1 /rewind 命令实现
-- [x] 1.2 cwd 显示（无项目时 banner 显示当前目录）
-- [x] 1.3 /update → /submit 迁移提示
-- [x] 1.4 /submit guard（需登录+在线）
-- [x] 1.5 /run --new session/workspace picker
-- [ ] 1.6 cwd agent.yaml 自动检测（§4.1 启动识别）
+### 阶段1：P0 修复（已完成）
+- [x] 1.1 /rewind 命令实现 ✓
+- [x] 1.2 cwd 显示（无项目时 banner 显示当前目录）✓
+- [x] 1.3 /update → /submit 迁移提示 ✓
+- [x] 1.4 /submit guard（需登录+在线）✓
+- [x] 1.5 /fork 实现 ✓
+- [x] 1.6 cwd agent.yaml 自动检测（§4.1 启动识别）✓
+- [x] 1.7 /quit 命令别名 ✓
+- [x] 1.8 /version 命令 ✓
+- [x] 1.9 /test --failed / --watch 参数 ✓
 
-### 阶段2：P1 修复
-- [ ] 2.1 Statusbar 格式（ctx%/cost）
-- [ ] 2.2 后续启动 banner 完善
-- [ ] 2.3 /new 目录冲突处理
-- [ ] 2.4 /run 无参沿用确认
-- [ ] 2.5 /test --failed 参数
-- [ ] 2.6 /quit 命令注册
-- [ ] 2.7 /version 命令
+### 阶段2：P1 修复（已完成）
+- [x] 2.1 Statusbar 格式（ctx%/cost）✓
+- [x] 2.2 有项目 banner（ctx + 三个建议命令）✓
+- [x] 2.3 无项目 banner（cwd 显示）✓
+- [x] 2.4 /new 目录冲突提示 ✓
+- [x] 2.5 /run 无参沿用确认 ✓
 
-### 阶段3：P2 修复
-- [ ] 3.1 NORMAL 模式 /pattern 搜索
-- [ ] 3.2 run_end/session_start 展开 sections
-- [ ] 3.3 /search 分类输出
-- [ ] 3.4 /review --watch
+### 阶段3：P2 修复（已完成）
+- [x] 3.1 NORMAL 模式 /pattern 增量搜索 + n/N 跳转 ✓
+- [x] 3.2 run_end/session_start 展开 sections 增强 ✓
+- [x] 3.3 /search 分类输出（Agents/Sessions/Artifacts）✓
+
+### Git 提交
+- f583d28: fix(gap-analysis): P0+P1 全面比对修复（已推送）
+- f264212: feat(P2): NORMAL 搜索、session/run_end 展开增强、/search 分类（已推送）
 
 ---
 
