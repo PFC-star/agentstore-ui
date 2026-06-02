@@ -63,6 +63,12 @@ class DevKitApp:
         self.ex_active = False
         self.ex_buffer = ""
 
+        # NORMAL 模式搜索（/pattern）
+        self.search_active = False
+        self.search_buffer = ""
+        self.search_matches: list = []   # 匹配的 msg 索引列表
+        self.search_match_idx = 0         # 当前匹配位置
+
         # 模式切换动画帧（0=无；1/2/3 过渡帧）
         self.mode_anim_frame = 0
         self.mode_anim_target = ""
@@ -375,6 +381,11 @@ class DevKitApp:
             # NORMAL 模式 ex 命令行
             print(f"{Color.blue()}{Style.BOLD}:{Style.RESET}{self.ex_buffer}", end="")
             sys.stdout.flush()
+        elif self.search_active:
+            # NORMAL 模式搜索输入行（§3.4）
+            match_hint = f"  {Style.DIM}({len(self.search_matches)} matches){Style.RESET}" if self.search_matches else ""
+            print(f"{Color.cyan()}/{self.search_buffer}{Style.RESET}{match_hint}", end="")
+            sys.stdout.flush()
 
     def _render_inputbar(self):
         # user_interaction 待答提示（§13.4）
@@ -519,6 +530,11 @@ class DevKitApp:
             self._ex_input(readchar)
             return
 
+        # 搜索模式激活时，先处理搜索输入
+        if self.search_active:
+            self._search_input(readchar)
+            return
+
         key = readchar.readkey()
         nav = self.stream.navigable_ops()
 
@@ -551,6 +567,21 @@ class DevKitApp:
             # 进入 ex 命令行
             self.ex_active = True
             self.ex_buffer = ""
+        elif key == "/":
+            # 进入 /pattern 搜索（§3.4）
+            self.search_active = True
+            self.search_buffer = ""
+            self.search_matches = []
+        elif key == "n":
+            # 下一个匹配
+            if self.search_matches:
+                self.search_match_idx = (self.search_match_idx + 1) % len(self.search_matches)
+                self.cursor_msg_idx = self.search_matches[self.search_match_idx]
+        elif key == "N":
+            # 上一个匹配
+            if self.search_matches:
+                self.search_match_idx = (self.search_match_idx - 1) % len(self.search_matches)
+                self.cursor_msg_idx = self.search_matches[self.search_match_idx]
         elif key == "?":
             self._show_cheatsheet()
         elif key == "q":
@@ -581,6 +612,54 @@ class DevKitApp:
                 self.ex_active = False
         elif len(key) == 1 and key.isprintable():
             self.ex_buffer += key
+
+    def _search_input(self, readchar):
+        """NORMAL 模式 /pattern 搜索的逐字符输入（§3.4）。"""
+        raw = readchar.readkey()
+        key = le.normalize_readchar_key(raw)
+        if key in (le.KEY_ENTER, "\n"):
+            self.search_active = False
+            # 执行搜索
+            pattern = self.search_buffer.strip()
+            if pattern:
+                self._do_search(pattern)
+        elif key == le.KEY_ESC:
+            self.search_active = False
+            self.search_buffer = ""
+        elif key == le.KEY_BACKSPACE:
+            if self.search_buffer:
+                self.search_buffer = self.search_buffer[:-1]
+                # 实时搜索（每次退格重新搜索）
+                if self.search_buffer:
+                    self._do_search(self.search_buffer, quiet=True)
+            else:
+                self.search_active = False
+        elif len(key) == 1 and key.isprintable():
+            self.search_buffer += key
+            # 实时增量搜索
+            self._do_search(self.search_buffer, quiet=True)
+
+    def _do_search(self, pattern: str, quiet: bool = False):
+        """在 stream 消息中搜索 pattern（§3.4 / §18.2）。"""
+        from .style import strip_ansi
+        pattern_lower = pattern.lower()
+        self.search_matches = []
+        for i, m in enumerate(self.stream.messages):
+            text = ""
+            if m.op:
+                text = f"{m.op.label} {m.op.summary} {m.op.op_type}"
+            elif m.text:
+                text = m.text
+            if pattern_lower in strip_ansi(text).lower():
+                self.search_matches.append(i)
+        if self.search_matches:
+            self.search_match_idx = 0
+            self.cursor_msg_idx = self.search_matches[0]
+            if not quiet:
+                self.handler.msg(
+                    f"{Style.DIM}/{pattern}  ({len(self.search_matches)} matches)  n/N 跳转{Style.RESET}")
+        elif not quiet:
+            self.handler.msg(f"{Style.DIM}/{pattern}  No matches{Style.RESET}")
 
     def _move_cursor(self, nav, delta):
         if not nav:

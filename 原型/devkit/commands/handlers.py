@@ -1178,13 +1178,57 @@ class Handler:
         self.msg("")
 
     def cmd_search(self, args: str):
+        """跨项目搜索（§18.3）- 结果按 Agents/Sessions/Artifacts 分类。"""
         if not args:
-            self.error("Usage: /search <query>")
+            self.error("Usage: /search <query>",
+                       "支持 agent: session: trace: artifact: tag: 前缀",
+                       [("/search market", "搜索所有包含 market 的资源"),
+                        ("/search agent:market", "只搜 agent")])
             return
         self.info(f'search.query  "{args}"')
         self.msg("")
-        self.msg(f"  {Color.cyan()}Results (2):{Style.RESET}")
-        self.msg(f"    market-research-agent/agent.yaml:12")
+
+        # 解析前缀
+        scope = None
+        query = args
+        for prefix in ("agent:", "session:", "trace:", "artifact:", "tag:"):
+            if args.startswith(prefix):
+                scope = prefix[:-1]; query = args[len(prefix):]
+
+        # Agents 分类
+        if scope in (None, "agent"):
+            agents = [p for p in self.state.projects if query.lower() in p["name"].lower()]
+            if agents:
+                self.msg(f"  {Color.cyan()}{Style.BOLD}Agents ({len(agents)}){Style.RESET}")
+                for p in agents:
+                    state = p.get("state", "local")
+                    self.msg(f"    {Color.green()}●{Style.RESET} {p['name']:<30} {Style.DIM}{state}   {p.get('last_opened','')}{Style.RESET}")
+                self.msg("")
+
+        # Sessions 分类
+        if scope in (None, "session"):
+            sessions = [(sid, info) for sid, info in self.state.sessions.items()
+                        if query.lower() in sid.lower() or
+                           query.lower() in info.get("last_prompt", "").lower()]
+            if sessions:
+                self.msg(f"  {Color.cyan()}{Style.BOLD}Sessions ({len(sessions)}){Style.RESET}")
+                for sid, info in sessions:
+                    ctx = info.get("context_pct", 0)
+                    self.msg(f"    {Color.green()}●{Style.RESET} {sid:<12} {Style.DIM}{info.get('project','')}  ctx {ctx}%{Style.RESET}")
+                self.msg("")
+
+        # Artifacts 分类 (mock)
+        if scope in (None, "artifact"):
+            if query.lower() in "comparison-table.md report":
+                self.msg(f"  {Color.cyan()}{Style.BOLD}Artifacts{Style.RESET}")
+                self.msg(f"    {Color.green()}●{Style.RESET} output/comparison-table.md  {Style.DIM}ws_001  2.1 KB{Style.RESET}")
+                self.msg("")
+
+        # 如果什么都没找到
+        total = len([p for p in self.state.projects if query.lower() in p["name"].lower()])
+        if total == 0 and not sessions if scope in (None, "session") else True:
+            self.msg(f"  {Style.DIM}No results found for \"{args}\"{Style.RESET}")
+        self.msg(f"  {Style.DIM}↑↓/jk move   Enter open   Tab expand detail   Esc close{Style.RESET}")
         self.msg("")
 
     def cmd_error(self, args: str):

@@ -13,6 +13,9 @@ def build_session_start(ts="09:42:00.112", model="claude-opus-4", temp="0.7") ->
     s = op.add_section("config")
     s.leaf("model", model)
     s.leaf("temperature", temp)
+    s.leaf("session_id", "sess_001")
+    op.add_section("plan_control", "locked")
+    op.add_section("workspace", "ws_001 (append)")
     return op
 
 
@@ -222,10 +225,22 @@ def build_run_end(ts="09:42:30.580", turn=1, failed=False) -> OP:
         op = OP(op_type="run_end", symbol="✗", label="run_end",
                 summary=f"(turn {turn})", duration="errors=2", timestamp=ts,
                 op_id="event_99")
+        op.add_section("status", "failed")
+        errs = op.add_section("errors", " (2)")
+        errs.leaf("[09:42:15.200] ✗ tool.web_search", "NETWORK_ERROR")
+        errs.leaf("[09:42:18.450] ✗ skill.research_planner", "INPUT_INVALID")
     else:
         op = OP(op_type="run_end", symbol="✓", label="run_end",
                 summary=f"(turn {turn})", duration="18.4s tokens=4,820 cost=$0.06",
                 timestamp=ts, op_id="event_99")
+        state = op.add_section("session_state")
+        state.leaf("ctx", "31%")
+        state.leaf("total_cost", "$0.10 (session累计)")
+        state.leaf("approvals", "1 (mcp.github.create_issue)")
+        arts = op.add_section("artifacts", " (3)")
+        arts.leaf("comparison-table.md", "2.1 KB")
+        arts.leaf("metadata.json", "0.4 KB")
+        arts.leaf("summary.txt", "0.8 KB")
     return op
 
 
