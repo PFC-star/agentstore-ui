@@ -1,0 +1,275 @@
+"""命令补全引擎（§5）。
+
+  fuzzy_match  模糊匹配 + score 排序
+  levenshtein  拼写纠错（距离 ≤ 2）
+  CommandRegistry  命令表 + 上下文可用性
+  render_dropdown  下拉框渲染（纯函数）
+"""
+
+from typing import List, Tuple, Dict, Optional, Callable
+from ..models import Completion
+from ..style import Style, Color, visible_width
+
+
+# ============================================================================
+# 模糊匹配（§5.1）
+# ============================================================================
+
+def fuzzy_match(query: str, target: str) -> Tuple[bool, int]:
+    """模糊匹配，返回 (是否匹配, 分数)。分数越高越好。
+
+    规则（§5.1）：
+      连续字符匹配 100 / 前缀 95 / 子串 80 / 首字母 70 / 分散 55
+    """
+    q = query.lower()
+    t = target.lower()
+    if not q:
+        return True, 0
+    if q == t:
+        return True, 110
+    if t.startswith(q):
+        return True, 100
+    if q in t:
+        return True, 80
+    # 单词首字母（按 _ 或空格分词）
+    import re
+    words = re.split(r"[_\s\-]+", t)
+    initials = "".join(w[0] for w in words if w)
+    if q in initials:
+        return True, 70
+    # 分散字符匹配
+    qi = 0
+    for ch in t:
+        if qi < len(q) and ch == q[qi]:
+            qi += 1
+    if qi == len(q):
+        return True, 55
+    return False, 0
+
+
+def levenshtein(a: str, b: str) -> int:
+    """编辑距离。"""
+    if a == b:
+        return 0
+    if not a:
+        return len(b)
+    if not b:
+        return len(a)
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cost = 0 if ca == cb else 1
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost))
+        prev = cur
+    return prev[-1]
+
+
+# ============================================================================
+# 命令表
+# ============================================================================
+
+# (command, description) —— 完整命令清单见 §20
+ALL_COMMANDS: List[Tuple[str, str]] = [
+    ("/login", "Login to developer center"),
+    ("/register", "Register new account"),
+    ("/logout", "Logout current account"),
+    ("/status", "Show current status"),
+    ("/usage", "Show quota and usage"),
+    ("/quota", "Show quota & limits"),
+    ("/cost", "Show cost summary"),
+    ("/doctor", "Environment diagnostics"),
+    ("/upgrade", "Check for updates"),
+    ("/ide", "Connect IDE"),
+    ("/search", "Search across projects"),
+    ("/help", "Show all commands"),
+    ("/theme", "Theme settings"),
+    ("/config", "Configuration"),
+    ("/new", "Create new project"),
+    ("/open", "Open existing project"),
+    ("/delete", "Delete project"),
+    ("/init", "Initialize/repair project files"),
+    ("/edit", "Edit file in IDE/$EDITOR"),
+    ("/build", "Build project"),
+    ("/run", "Run agent"),
+    ("/test", "Run tests"),
+    ("/submit", "Submit for review"),
+    ("/review", "Review status"),
+    ("/skill", "Manage skills"),
+    ("/tool", "Manage tools"),
+    ("/prompt", "Manage prompts"),
+    ("/mcp", "Manage MCP servers"),
+    ("/plan", "Plan control (none/locked/editable)"),
+    ("/approve", "Approve execution plan"),
+    ("/reject", "Reject execution plan"),
+    ("/env", "Manage environment variables"),
+    ("/resume", "Resume interrupted session"),
+    ("/rewind", "Rewind changes"),
+    ("/clear", "Clear stream"),
+    ("/compact", "Compact session context"),
+    ("/context", "Show context usage"),
+    ("/copy", "Copy last message"),
+    ("/diff", "Show file diff"),
+    ("/export", "Export session as markdown"),
+    ("/fork", "Fork new session"),
+    ("/artifacts", "List workspace artifacts"),
+    ("/error", "Jump to errors"),
+    ("/skip", "Skip current interaction"),
+    ("/offline", "Offline status"),
+    ("/retry", "Retry after network recovery"),
+    ("/exit", "Exit DevKit"),
+    ("/quit", "Exit DevKit"),
+]
+
+# 参数提示（§5.1）
+PARAM_SPECS: Dict[str, List[Tuple[str, str]]] = {
+    "submit": [
+        ("--bump <level>", "patch | minor | major"),
+        ("--version <v>", "explicit version (e.g. 0.2.0)"),
+        ("--note <text>", "release note (or press 'e')"),
+    ],
+    "run": [
+        ("--new", "new session + new workspace"),
+        ("--session <id>", "use specific session"),
+        ("--workspace <id>", "use specific workspace"),
+        ("--plan <mode>", "none | locked | editable"),
+        ("--end", "end the current run"),
+        ("--retry", "retry failed run"),
+    ],
+    "plan": [
+        ("none", "no plan, execute directly"),
+        ("locked", "read-only plan"),
+        ("editable", "editable plan, requires /approve"),
+    ],
+    "test": [
+        ("--case <id>", "run specific case"),
+        ("--failed", "rerun failed only"),
+        ("--watch", "auto rerun on change"),
+        ("new <name>", "create case from last run"),
+    ],
+    "mcp": [
+        ("add <name>", "add MCP server"),
+        ("auth <name>", "authenticate MCP"),
+        ("list", "list installed MCP"),
+        ("status <name>", "MCP status"),
+    ],
+}
+
+
+class CommandRegistry:
+    """命令补全引擎，含上下文可用性判断。"""
+
+    def __init__(self, availability_fn: Optional[Callable[[str], Tuple[bool, str]]] = None):
+        # availability_fn(cmd_name) -> (available, reason)
+        self.availability_fn = availability_fn or (lambda c: (True, ""))
+
+    def suggest(self, input_text: str) -> List[Completion]:
+        """根据输入返回补全候选。"""
+        if not input_text.startswith("/"):
+            return []
+
+        # 参数提示：有空格且命令完整
+        if " " in input_text:
+            return self._param_suggest(input_text)
+
+        query = input_text[1:]
+        results: List[Completion] = []
+        for cmd, desc in ALL_COMMANDS:
+            matched, score = fuzzy_match(query, cmd[1:])
+            if matched:
+                avail, reason = self.availability_fn(cmd[1:])
+                results.append(Completion(
+                    text=cmd, description=desc, score=score,
+                    available=avail, reason=reason, kind="command"))
+        results.sort(key=lambda c: (-c.score, c.text))
+        return results[:8]
+
+    def _param_suggest(self, input_text: str) -> List[Completion]:
+        parts = input_text[1:].split()
+        cmd = parts[0] if parts else ""
+        specs = PARAM_SPECS.get(cmd, [])
+        if not specs:
+            return []
+        last = "" if input_text.endswith(" ") else parts[-1]
+        results = []
+        for name, desc in specs:
+            if not last or name.startswith(last) or last in name:
+                results.append(Completion(
+                    text=name, description=desc, kind="param", score=80))
+        return results
+
+    def did_you_mean(self, input_text: str) -> Optional[str]:
+        """拼写纠错（§5.2）：Levenshtein 距离 ≤ 2。"""
+        if not input_text.startswith("/") or " " in input_text:
+            return None
+        query = input_text[1:]
+        best = None
+        best_dist = 3
+        for cmd, _ in ALL_COMMANDS:
+            d = levenshtein(query, cmd[1:])
+            if d < best_dist:
+                best_dist = d
+                best = cmd
+        return best
+
+
+# ============================================================================
+# 下拉框渲染（§5.1 / §5.3）
+# ============================================================================
+
+def render_dropdown(completions: List[Completion], selected: int,
+                    max_width: int = 60, max_rows: int = 8,
+                    indent: str = "        ") -> str:
+    """渲染补全下拉框。纯函数。
+
+    高亮规则（§5.3）：
+      有效命令 绿 / 不可用 黄+删除线+原因 / 参数名 青
+    """
+    if not completions:
+        return ""
+
+    rows = completions[:max_rows]
+    inner = max_width - 2
+
+    lines = [indent + "┌" + "─" * inner + "┐"]
+    for i, comp in enumerate(rows):
+        is_sel = (i == selected)
+        marker = "▸" if is_sel else " "
+
+        # 文本主体
+        name = comp.text
+        desc = comp.description or comp.extra or ""
+
+        if comp.kind == "command":
+            if comp.available:
+                name_c = Color.green() + name + Style.RESET
+            else:
+                name_c = Color.yellow() + Style.STRIKE + name + Style.RESET
+                if comp.reason:
+                    desc = f"{desc} ({comp.reason})"
+        elif comp.kind == "param":
+            name_c = Color.cyan() + name + Style.RESET
+        elif comp.kind == "file":
+            name_c = Color.green() + name + Style.RESET
+        elif comp.kind == "bash":
+            name_c = name
+        else:
+            name_c = name
+
+        # 计算填充（基于可见宽度）
+        left = f" {marker} {name}"
+        gap = max(2, 22 - visible_width(name))
+        plain = f" {marker} {name}{' ' * gap}{desc}"
+        pad = max(1, inner - visible_width(plain))
+
+        # 重新拼接带色版本
+        colored = f" {marker} {name_c}{' ' * gap}{Style.DIM}{desc}{Style.RESET}"
+        line = f"{indent}│{colored}{' ' * pad}│"
+        if is_sel:
+            line = f"{indent}│{Color.green()}{colored}{Style.RESET}{' ' * pad}│"
+        lines.append(line)
+
+    if len(completions) > max_rows:
+        lines.append(indent + "│" + f" ↓ {len(completions) - max_rows} more".ljust(inner) + "│")
+    lines.append(indent + "└" + "─" * inner + "┘")
+    return "\n".join(lines)

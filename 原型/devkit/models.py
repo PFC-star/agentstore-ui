@@ -126,6 +126,9 @@ class PlanStep:
     note: str = ""     # 显示用补充说明，如 "(top_k=6)" / "×3"
     modified: bool = False  # editable 档下是否被改过
 
+    def clone(self) -> "PlanStep":
+        return PlanStep(self.id, self.type, self.target, self.note, self.modified)
+
 
 @dataclass
 class ExecutionPlan:
@@ -133,6 +136,24 @@ class ExecutionPlan:
     control: str = "locked"   # none / locked / editable
     modified: bool = False    # 整体是否被编辑过
     run_id: str = ""
+    # 原始提案快照（/plan reset 恢复用）
+    original: List[PlanStep] = field(default_factory=list)
+
+    def snapshot(self):
+        """记录当前 steps 为原始提案（首次产出时调用）。"""
+        self.original = [s.clone() for s in self.steps]
+
+    def reset(self):
+        """恢复到原始提案。"""
+        self.steps = [s.clone() for s in self.original]
+        for s in self.steps:
+            s.modified = False
+        self.modified = False
+
+    def renumber(self):
+        """重排 step id 为连续 1..N。"""
+        for i, s in enumerate(self.steps, 1):
+            s.id = i
 
 
 # ============================================================================

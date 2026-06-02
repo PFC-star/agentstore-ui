@@ -9,11 +9,11 @@ from ..style import Style, Color, status_symbol_color, visible_width
 from ..models import OP, Node
 
 
-# 树状连接符
+# 树状连接符（对齐：├─ 占 3 列宽，延续前缀也必须 3 列）
 TEE = "├─"      # 中间节点
 ELBOW = "└─"    # 最后节点
-PIPE = "│ "     # 竖线延续
-SPACE = "  "    # 空白延续
+PIPE = "│  "    # 竖线延续（│ + 2 空格 = 3 列，对齐 ├─ ）
+SPACE = "   "   # 空白延续（3 空格）
 
 # OP label 列对齐宽度（折叠态）
 LABEL_WIDTH = 18
@@ -21,57 +21,58 @@ LABEL_WIDTH = 18
 KEY_WIDTH = 16
 
 
-def render_collapsed(op: OP, is_cursor: bool = False) -> str:
-    """渲染折叠态 OP（一行摘要 + 可选 inline_hint）。
+def _render_head(op: OP, is_cursor: bool = False) -> str:
+    """渲染 OP 首行（折叠/展开共用）。
 
-    格式：[09:42:00.158] ✓ prompt_rendered    scope=agent layers=7   46ms
+    格式：[cursor] [ts] SYMBOL label<pad> summary   duration
+    - 折叠态：SYMBOL = 状态符号（✓/✗/⏸/⚠/▸）
+    - 展开态：SYMBOL = ▾（替换状态符号位，§13.1 约定）
+    展开指示符就是状态符号位本身，不另起一列。
     """
-    lines = []
     indent = "  " * op.depth
 
     # 时间戳
     ts = f"{Color.gray()}[{op.timestamp}]{Style.RESET}" if op.timestamp else ""
 
-    # 展开/折叠指示符（仅当有 sections 时显示三角）
-    if op.sections:
-        tri = "▾" if op.expanded else "▸"
-        tri_str = f"{Style.DIM}{tri}{Style.RESET} "
+    # 符号：展开时用 ▾，否则用状态符号
+    if op.expanded and op.sections:
+        sym = f"{Color.blue()}▾{Style.RESET}"
     else:
-        tri_str = "  "
-
-    # 状态符号
-    sym_color = status_symbol_color(op.symbol)
-    sym = f"{sym_color}{op.symbol}{Style.RESET}"
+        sym_color = status_symbol_color(op.symbol)
+        sym = f"{sym_color}{op.symbol}{Style.RESET}"
 
     # label（左对齐填充）
     label = op.label
     pad = max(1, LABEL_WIDTH - visible_width(label))
     label_str = f"{label}{' ' * pad}"
 
-    # summary
+    # summary / duration
     summary = f"{Style.DIM}{op.summary}{Style.RESET}" if op.summary else ""
-
-    # duration（右侧）
     dur = f"{Style.DIM}{op.duration}{Style.RESET}" if op.duration else ""
 
-    # 光标指示
-    cursor = f"{Color.green()}▸{Style.RESET}" if is_cursor else " "
+    # 光标 gutter（2 列）
+    gutter = f"{Color.green()}▸{Style.RESET} " if is_cursor else "  "
 
     parts = [p for p in [ts, sym, label_str, summary] if p]
-    line = f"{cursor} {indent}{tri_str}{' '.join(parts)}"
+    line = f"{gutter}{indent}{' '.join(parts)}"
     if dur:
         line += f"   {dur}"
+    return line
 
-    if is_cursor:
-        # 反色高亮整行（去掉已有色彩冲突，简化为加底色标记）
-        pass  # 光标已用 ▸ 标记，避免 CJK 对齐问题不再加 BG
 
-    lines.append(line)
-
-    # inline_hint（错误的 fix_hint / 警告的部分结果，折叠态也显示）
+def _render_inline_hints(op: OP) -> List[str]:
+    """渲染折叠态也显示的 inline_hint（错误 fix_hint / 警告部分结果）。"""
+    indent = "  " * op.depth
+    lines = []
     for hint in op.inline_hint:
         lines.append(f"  {indent}               {Style.DIM}└─ {hint}{Style.RESET}")
+    return lines
 
+
+def render_collapsed(op: OP, is_cursor: bool = False) -> str:
+    """渲染折叠态 OP（首行 + inline_hint）。"""
+    lines = [_render_head(op, is_cursor)]
+    lines.extend(_render_inline_hints(op))
     return "\n".join(lines)
 
 
@@ -108,12 +109,11 @@ def render_tree(nodes: List[Node], prefix: str = "") -> List[str]:
 
 
 def render_expanded(op: OP, is_cursor: bool = False) -> str:
-    """渲染展开态 OP：折叠态首行（▾）+ 树状 sections。"""
-    # 首行（强制 expanded 三角）
-    head = render_collapsed_head(op, is_cursor)
+    """渲染展开态 OP：首行（▾）+ 树状 sections。"""
+    head = _render_head(op, is_cursor)
 
-    # 树状 sections
-    indent = "  " * op.depth + "  "  # section 整体相对 OP 缩进
+    # 树状 sections（整体相对 OP 缩进：光标 gutter 2 列 + depth）
+    indent = "  " + "  " * op.depth
     tree_lines = render_tree(op.sections, prefix="")
     tree = "\n".join(f"{indent}{Style.DIM}{ln}{Style.RESET}" for ln in tree_lines)
 
@@ -122,35 +122,12 @@ def render_expanded(op: OP, is_cursor: bool = False) -> str:
     return head
 
 
-def render_collapsed_head(op: OP, is_cursor: bool = False) -> str:
-    """只渲染 OP 的首行（不含 inline_hint），用于展开态首行。"""
-    indent = "  " * op.depth
-    ts = f"{Color.gray()}[{op.timestamp}]{Style.RESET}" if op.timestamp else ""
-    tri = "▾" if op.expanded else "▸"
-    tri_str = f"{Style.DIM}{tri}{Style.RESET} " if op.sections else "  "
-    sym_color = status_symbol_color(op.symbol)
-    sym = f"{sym_color}{op.symbol}{Style.RESET}"
-    label = op.label
-    pad = max(1, LABEL_WIDTH - visible_width(label))
-    label_str = f"{label}{' ' * pad}"
-    summary = f"{Style.DIM}{op.summary}{Style.RESET}" if op.summary else ""
-    dur = f"{Style.DIM}{op.duration}{Style.RESET}" if op.duration else ""
-    cursor = f"{Color.green()}▸{Style.RESET}" if is_cursor else " "
-    parts = [p for p in [ts, sym, label_str, summary] if p]
-    line = f"{cursor} {indent}{tri_str}{' '.join(parts)}"
-    if dur:
-        line += f"   {dur}"
-    return line
-
-
 def render_op(op: OP, is_cursor: bool = False) -> str:
     """渲染一个 OP（根据 expanded 状态自动选择折叠/展开）。"""
     if op.expanded and op.sections:
         result = render_expanded(op, is_cursor)
-        # 展开态也要带 inline_hint
-        if op.inline_hint:
-            indent = "  " * op.depth
-            for hint in op.inline_hint:
-                result += f"\n  {indent}               {Style.DIM}└─ {hint}{Style.RESET}"
+        hints = _render_inline_hints(op)
+        if hints:
+            result += "\n" + "\n".join(hints)
         return result
     return render_collapsed(op, is_cursor)

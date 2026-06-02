@@ -100,6 +100,10 @@ class Color:
     def gray() -> str:
         return _truecolor(0x94, 0xa3, 0xb8) or Style.BRIGHT_BLACK
 
+    @staticmethod
+    def magenta() -> str:
+        return _truecolor(0xc0, 0x84, 0xfc) or Style.MAGENTA
+
 
 def ctx_color(pct: int) -> str:
     """ctx% 色彩阈值（§2.1 精确定义）。"""

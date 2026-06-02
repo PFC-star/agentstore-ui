@@ -1,0 +1,132 @@
+"""全局应用状态（§2.1 Topbar 字段 + session/workspace 模型）。"""
+
+import json
+import time
+from dataclasses import dataclass, field, asdict
+from typing import Optional, List, Dict, Any
+from pathlib import Path
+
+STATE_FILE = Path.home() / ".devkit_v04_state.json"
+
+
+@dataclass
+class AppState:
+    # 账号
+    logged_in: bool = False
+    account: str = ""
+    online: bool = True
+
+    # 项目
+    current_project: Optional[str] = None
+    project_path: Optional[str] = None
+    projects: List[Dict[str, Any]] = field(default_factory=list)
+
+    # Session / Workspace
+    current_session: Optional[str] = None
+    current_workspace: Optional[str] = None
+    workspace_mode: str = "append"   # append / write
+    sessions: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+
+    # 资源
+    skills: List[str] = field(default_factory=list)
+    tools: List[str] = field(default_factory=list)
+    prompts: List[str] = field(default_factory=list)
+    mcps: List[Dict[str, Any]] = field(default_factory=list)
+    env_vars: Dict[str, str] = field(default_factory=dict)
+
+    # 版本与提交
+    current_version: str = "0.1.0"
+    submissions: List[Dict[str, Any]] = field(default_factory=list)
+    review_status: Optional[str] = None   # pending / in_queue / changes_requested / approved
+
+    # 模式与运行
+    edit_mode: str = "INSERT"             # INSERT / NORMAL
+    plan_control: str = "locked"          # none / locked / editable
+    run_state: str = "idle"               # idle / running / waiting / plan_review
+    run_turn: int = 0
+    auto_approved: List[str] = field(default_factory=list)  # 本会话自动放行的工具
+
+    # IDE
+    ide_name: Optional[str] = None
+    ide_port: Optional[int] = None
+
+    # NORMAL 导航
+    cursor_line: int = 0
+
+    # 配置
+    bell_on: bool = True
+    notify_on: bool = True
+
+    # session memo（# 前缀写入）
+    session_memo: List[str] = field(default_factory=list)
+
+    # bash 历史（! 前缀）
+    bash_history: List[str] = field(default_factory=list)
+
+    # 最近编辑文件（@ 补全用）
+    recent_files: List[List[str]] = field(default_factory=list)  # [[path, when], ...]
+
+    def save(self):
+        try:
+            STATE_FILE.write_text(json.dumps(asdict(self), indent=2, ensure_ascii=False))
+        except Exception:
+            pass
+
+    @classmethod
+    def load(cls):
+        if STATE_FILE.exists():
+            try:
+                data = json.loads(STATE_FILE.read_text())
+                allowed = {f.name for f in cls.__dataclass_fields__.values()}
+                data = {k: v for k, v in data.items() if k in allowed}
+                return cls(**data)
+            except Exception:
+                pass
+        return cls()
+
+    # ---- helpers ----
+    def get_project(self, name: str) -> Optional[Dict[str, Any]]:
+        for p in self.projects:
+            if p["name"] == name:
+                return p
+        return None
+
+    def add_project(self, name: str, path: str, template: str = "minimal"):
+        p = self.get_project(name)
+        now = time.strftime("%Y-%m-%d %H:%M")
+        if p:
+            p.update(path=path, last_opened=now, template=template)
+        else:
+            self.projects.append({
+                "name": name, "path": path, "template": template,
+                "state": "local", "last_opened": now,
+            })
+
+    @property
+    def session_ctx(self) -> int:
+        if self.current_session:
+            return self.sessions.get(self.current_session, {}).get("context_pct", 0)
+        return 0
+
+    @property
+    def session_cost(self) -> float:
+        if self.current_session:
+            return self.sessions.get(self.current_session, {}).get("cost", 0.0)
+        return 0.0
+
+    def new_session(self) -> str:
+        n = len(self.sessions) + 1
+        sess_id = f"sess_{n:03d}"
+        ws_id = f"ws_{n:03d}"
+        self.current_session = sess_id
+        self.current_workspace = ws_id
+        self.workspace_mode = "append"
+        self.sessions[sess_id] = {
+            "project": self.current_project,
+            "workspace": ws_id,
+            "context_pct": 2,
+            "cost": 0.0,
+            "status": "fresh",
+            "last_prompt": "",
+        }
+        return sess_id
