@@ -24,6 +24,8 @@ KEY_CTRL_P = "\x10"
 KEY_CTRL_U = "\x15"   # 清空到行首
 KEY_CTRL_A = "\x01"   # 行首
 KEY_CTRL_E = "\x05"   # 行尾
+KEY_CTRL_W = "\x17"   # 删除上一个单词（新增）
+KEY_CTRL_L = "\x0c"   # 清屏重绘（新增）
 KEY_LEFT = "LEFT"
 KEY_RIGHT = "RIGHT"
 KEY_UP = "UP"
@@ -44,16 +46,17 @@ class Action:
     kind: str                # see below
     text: str = ""           # submit 时的内容
     # kind 取值：
-    #   none       仅更新了 buffer/cursor，重绘即可
-    #   submit     用户按 Enter，text=当前 buffer
-    #   complete   用户按 Tab，请求补全
-    #   nav_up     补全下拉上移 / 历史上翻
-    #   nav_down   补全下拉下移
-    #   cancel     Esc（单击）：清空输入或关闭补全
-    #   to_normal  Esc（输入已空）：切到 NORMAL 模式
-    #   recall     Esc Esc：倒回上一条用户消息
-    #   interrupt  Ctrl+C
-    #   eof        Ctrl+D（buffer 空时）
+    #   none          仅更新了 buffer/cursor，重绘即可
+    #   submit        用户按 Enter，text=当前 buffer
+    #   complete      用户按 Tab，请求补全
+    #   nav_up        补全下拉上移 / 历史上翻
+    #   nav_down      补全下拉下移
+    #   cancel        Esc（单击）：清空输入或关闭补全
+    #   to_normal     Esc（输入已空）：切到 NORMAL 模式
+    #   recall        Esc Esc：倒回上一条用户消息
+    #   interrupt     Ctrl+C
+    #   eof           Ctrl+D（buffer 空时）
+    #   clear_screen  Ctrl+L：清屏重绘
 
 
 def process_key(state: EditorState, key: str, now: float = 0.0,
@@ -89,7 +92,7 @@ def process_key(state: EditorState, key: str, now: float = 0.0,
         state.cursor = 0
         return Action(kind="cancel")
 
-    # ---- Ctrl+C / Ctrl+D ----
+    # ---- Ctrl+C / Ctrl+D / Ctrl+L ----
     if key == KEY_CTRL_C:
         return Action(kind="interrupt")
     if key == KEY_CTRL_D:
@@ -99,6 +102,8 @@ def process_key(state: EditorState, key: str, now: float = 0.0,
         if c < len(b):
             state.buffer = b[:c] + b[c + 1:]
         return Action(kind="none")
+    if key == KEY_CTRL_L:
+        return Action(kind="clear_screen")
 
     # ---- 补全导航 / 历史 ----
     if key in (KEY_UP, KEY_CTRL_P):
@@ -131,6 +136,19 @@ def process_key(state: EditorState, key: str, now: float = 0.0,
         state.buffer = b[c:]
         state.cursor = 0
         return Action(kind="none")
+    if key == KEY_CTRL_W:
+        # 删除光标前一个单词（word = 非空白字符序列）
+        if c > 0:
+            # 先跳过光标前的空白
+            i = c - 1
+            while i > 0 and b[i] == " ":
+                i -= 1
+            # 再跳过单词字符
+            while i > 0 and b[i - 1] != " ":
+                i -= 1
+            state.buffer = b[:i] + b[c:]
+            state.cursor = i
+        return Action(kind="none")
 
     # ---- 普通可打印字符 ----
     if len(key) == 1 and (key.isprintable() or ord(key) >= 0x20):
@@ -159,6 +177,11 @@ def normalize_readchar_key(key: str) -> str:
     # 多种 ESC 变体检测（不同终端返回不同）
     if key == "\x1b" or (len(key) == 1 and ord(key) == 27):
         return KEY_ESC
+    # Ctrl+W / Ctrl+L — raw bytes, pass through directly (already correct)
+    if key == "\x17":
+        return KEY_CTRL_W
+    if key == "\x0c":
+        return KEY_CTRL_L
     try:
         import readchar
         rk = readchar.key

@@ -1,13 +1,16 @@
-"""Stream（消息流）模型与渲染。
+"""Stream（消息流）模型与渲染 — 升级版
 
-Stream 持有 Message 列表（普通文本 / command 回显 / waterfall OP / plan 块）。
-渲染时普通消息直接输出，OP 走 waterfall 渲染器。
+改进：
+- Phase 标题使用 render_phase_header（横线分隔，有视觉重量）
+- NORMAL 模式光标整行高亮
+- 终端宽度自适应
+- 错误/警告 OP 有左边框视觉
 """
 
 from typing import List, Optional
 from ..models import Message, OP, ExecutionPlan
 from ..style import Style, Color
-from .waterfall import render_op
+from .waterfall import render_op, render_phase_header
 
 
 class Stream:
@@ -61,50 +64,70 @@ class Stream:
             actual_idx = start + i
             is_cursor = normal_mode and (actual_idx == cursor_msg_idx)
             if m.msg_type == "phase":
-                # Phase 标题（三层结构第1层，不可导航）
-                out.append(f"{Color.cyan()}{Style.BOLD}▸ Phase: {m.phase_name}{Style.RESET}")
+                out.append(render_phase_header(m.phase_name))
             elif m.msg_type == "waterfall" and m.op:
                 out.append(render_op(m.op, is_cursor=is_cursor))
             elif m.msg_type == "plan" and m.plan:
                 out.append(render_plan(m.plan))
             else:
-                prefix = f"{Color.green()}▸{Style.RESET} " if is_cursor else ""
-                out.append(prefix + m.text)
+                if is_cursor:
+                    # Cursor on a text line: green arrow prefix
+                    out.append(f"{Color.green()}{Style.BOLD}▶{Style.RESET} {m.text}")
+                else:
+                    out.append(m.text)
         return "\n".join(out)
 
 
 def render_plan(plan: ExecutionPlan) -> str:
     """渲染 Plan 审阅块（§13.2）。"""
+    import os
+    try:
+        w = min(os.get_terminal_size().columns - 4, 72)
+    except Exception:
+        w = 68
+
     lines = []
     ctrl = plan.control
     if ctrl == "editable":
-        title = "Execution plan (editable" + (", modified" if plan.modified else "") + ")"
-        head = f"{Color.yellow()}⏸ plan_control = editable    waiting for review{Style.RESET}"
+        title = "Execution plan (editable" + (", modified ✎" if plan.modified else "") + ")"
+        head = f"{Color.yellow()}⏸  plan_control = editable    waiting for /approve{Style.RESET}"
     else:
         title = "Execution plan"
-        head = f"{Color.blue()}▸ plan_control = locked{Style.RESET}"
+        head = f"{Color.blue()}▸  plan_control = locked  →  auto-executing{Style.RESET}"
+
     lines.append(head)
     lines.append("")
 
-    width = 64
-    lines.append("┌─ " + title + " " + "─" * (width - len(title) - 4) + "┐")
+    top = "┌─ " + title + " " + "─" * max(2, w - len(title) - 3) + "┐"
+    lines.append(top)
     for st in plan.steps:
-        mark = " ← 改了" if st.modified else ""
-        body = f"{st.id}. {st.type:<9} {st.target}"
+        mark = f"  {Color.yellow()}← modified{Style.RESET}" if st.modified else ""
+        mark_visible_len = 12 if st.modified else 0
+        # Build visible-width body
+        body_plain = f"{st.id}. {st.type:<9} {st.target}"
         if st.note:
-            body += f"  {st.note}"
-        body += mark
-        pad = max(1, width - 2 - len(body))
-        lines.append(f"│ {body}{' ' * pad}│")
-    lines.append("└" + "─" * width + "┘")
+            body_plain += f"  {st.note}"
+        # Truncate to fit box width (leave space for borders and mark)
+        max_body = w - 2 - mark_visible_len
+        if len(body_plain) > max_body:
+            body_plain = body_plain[:max_body - 1] + "…"
+        pad = max(1, w - 2 - len(body_plain) - mark_visible_len)
+        # Colored body
+        body_colored = f"{Color.gray()}{st.id}.{Style.RESET} {Color.cyan()}{st.type:<9}{Style.RESET} {st.target}"
+        if st.note:
+            body_colored += f"  {Style.DIM}{st.note}{Style.RESET}"
+        lines.append(f"│ {body_colored}{' ' * pad}│{mark}")
+    lines.append("└" + "─" * w + "┘")
 
-    if ctrl == "locked":
-        lines.append(f"{Style.DIM}plan_control = locked  →  自动开始执行（不可改）{Style.RESET}")
-    elif ctrl == "editable":
+    if ctrl == "editable":
         lines.append("")
-        lines.append(f"  {Color.green()}/approve{Style.RESET}              批准并执行")
-        lines.append(f"  {Color.green()}/plan edit{Style.RESET}            打开 $EDITOR 编辑该 plan")
-        lines.append(f"  {Color.green()}/plan add <step>{Style.RESET}      末尾追加一步")
-        lines.append(f"  {Color.green()}/plan del <n>{Style.RESET}         删除第 n 步")
-        lines.append(f"  {Color.green()}/reject{Style.RESET}               放弃本次 run")
+        cmds = [
+            ("/approve", "批准并执行"),
+            ("/plan edit", "打开 $EDITOR 编辑 plan.yaml"),
+            ("/plan del <n>", "删除第 n 步"),
+            ("/plan add <type> <target>", "追加一步"),
+            ("/reject", "放弃本次 run"),
+        ]
+        for cmd, desc in cmds:
+            lines.append(f"  {Color.green()}{cmd:<28}{Style.RESET}  {Style.DIM}{desc}{Style.RESET}")
     return "\n".join(lines)

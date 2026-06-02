@@ -5,6 +5,7 @@
 """
 
 import os
+import sys
 import time
 import subprocess
 from pathlib import Path
@@ -231,26 +232,98 @@ class Handler:
                 f"skills: []\ntools: []\nprompts: {{}}\n")
 
     def cmd_open(self, args: str):
-        if not self.state.projects:
-            self.error("No projects found", "", [("/new", "create one")])
-            return
-        if args:
-            p = self.state.get_project(args.strip())
-            if not p:
-                self.error(f"Project not found: {args}", "",
-                           [("/open", "list recent projects")])
+        """打开项目或文件（§24.3）。
+
+        无参数：显示项目选择器
+        有参数且是项目名：打开该项目
+        有参数且是文件路径：在 IDE/$EDITOR 预览文件
+        """
+        if not args:
+            # 无参：打开项目选择器（同 §8.2）
+            if not self.state.projects:
+                self.error("No projects found", "", [("/new", "create one")])
                 return
+            from .interactive import Selector
+            opts = [(p["name"], p["name"],
+                     f"{p['path']} · {p.get('last_opened','never')}")
+                    for p in self.state.projects]
+            sel = Selector(opts, "Recent projects")
+            chosen = sel.run()
+            if chosen is None:
+                self.msg(f"{Style.DIM}Cancelled{Style.RESET}\n")
+                return
+            self._activate(self.state.get_project(chosen))
+            return
+
+        # 有参数：先判断是项目名还是文件路径
+        # 如果当前在项目里，且参数看起来像文件路径
+        if self.state.current_project and (args.startswith(".") or args.startswith("/") or
+                                            args.startswith("~") or "/" in args or
+                                            "." in args):
+            # 当文件路径处理
+            self._open_file(args)
+            return
+
+        # 否则作为项目名
+        p = self.state.get_project(args.strip())
+        if p:
             self._activate(p)
+        else:
+            # 可能是文件路径（项目内）
+            if self.state.current_project:
+                self._open_file(args)
+            else:
+                self.error(f"Project not found: {args}", "",
+                           [("/new", "create a project"), ("/open", "list recent projects")])
+
+    def _open_file(self, file_path: str):
+        """在 IDE/$EDITOR 中打开并预览文件。"""
+        import os
+        # 解析路径
+        if os.path.isabs(file_path):
+            full = file_path
+        elif file_path.startswith("~"):
+            full = os.path.expanduser(file_path)
+        elif self.state.project_path:
+            full = os.path.join(self.state.project_path, file_path)
+        else:
+            full = os.path.abspath(file_path)
+
+        if not os.path.exists(full):
+            self.error(f"File not found: {file_path}", f"Looked at: {full}",
+                       [("/doctor", "check project structure")])
             return
-        from .interactive import Selector
-        opts = [(p["name"], p["name"], f"{p['path']} · {p.get('last_opened','never')}")
-                for p in self.state.projects]
-        sel = Selector(opts, "Recent projects")
-        chosen = sel.run()
-        if chosen is None:
-            self.msg(f"{Style.DIM}Cancelled{Style.RESET}\n")
+
+        self.info(f"open  {file_path}")
+        if self.state.ide_name:
+            self.msg(f"            target  IDE: {self.state.ide_name}")
+        else:
+            editor = os.environ.get("EDITOR", "vim")
+            self.msg(f"            target  {editor}")
+        self.msg("")
+
+        # 如果是文本文件，显示前几行作为预览
+        try:
+            if os.path.getsize(full) < 50000:  # <50KB 直接预览
+                with open(full, 'r', encoding='utf-8', errors='ignore') as f:
+                    lines = f.readlines()[:20]
+                self.msg(f"  {Style.DIM}preview (first {min(20, len(lines))} lines):{Style.RESET}")
+                for line in lines:
+                    self.msg(f"  {line.rstrip()}")
+                self.msg("")
+                if not self.state.ide_name and sys.stdin.isatty():
+                    # 打开编辑器（仅在真实 TTY 下）
+                    import subprocess
+                    subprocess.run([os.environ.get("EDITOR", "vim"), full])
+            else:
+                self.msg(f"  {Style.DIM}(file too large for preview, opening in editor){Style.RESET}")
+                if not self.state.ide_name and sys.stdin.isatty():
+                    import subprocess
+                    subprocess.run([os.environ.get("EDITOR", "vim"), full])
+        except Exception as e:
+            self.error(f"Failed to open: {e}")
             return
-        self._activate(self.state.get_project(chosen))
+        self.ok(f"opened {file_path}")
 
     def _activate(self, p):
         self.state.current_project = p["name"]
@@ -363,30 +436,48 @@ class Handler:
     def cmd_run(self, args: str):
         if not self.need_project():
             return
-        # §12.1 无参时显示沿用确认
-        if not args.strip() and self.state.current_session:
-            sess = self.state.sessions.get(self.state.current_session, {})
-            ws = self.state.current_workspace
-            self.info(f"Resuming {self.state.current_session} + {ws} ({self.state.workspace_mode}) + plan:{self.state.plan_control}")
-            self.msg(f"  {Style.DIM}Last run: {sess.get('last_prompt', '(no prompt)')[:40]}{Style.RESET}")
-            # 在原型里直接继续（不做交互式 [Y/n/c]，因为没有 TTY 输入）
-            self.msg("")
-        # 解析 --plan 临时档
+
+        # Parse flags first
         plan_ctrl = self.state.plan_control
-        prompt = args
-        if "--plan" in args:
-            toks = args.split()
-            for i, t in enumerate(toks):
-                if t == "--plan" and i + 1 < len(toks):
-                    plan_ctrl = toks[i + 1]
-            prompt = " ".join(t for t in toks if not t.startswith("--") and t not in ("none", "locked", "editable"))
-        prompt = prompt.strip().strip('"').strip("'")
+        toks = args.split() if args.strip() else []
+        prompt_toks = []
+        i = 0
+        skip_new = False
+        force_new = False
+        while i < len(toks):
+            if toks[i] == "--plan" and i + 1 < len(toks):
+                plan_ctrl = toks[i + 1]; i += 2
+            elif toks[i] == "--new":
+                force_new = True; i += 1
+            elif toks[i] == "--end":
+                # End current run
+                self.state.run_state = "idle"; self.state.save()
+                self.ok("Run ended"); return
+            elif not toks[i].startswith("--"):
+                prompt_toks.append(toks[i]); i += 1
+            else:
+                i += 1
+        prompt = " ".join(prompt_toks).strip().strip('"').strip("'")
+
+        # §12.1 / §24.5: No args + has session → show session/workspace picker
+        if not args.strip() and self.state.sessions and sys.stdin.isatty():
+            selected = self._run_session_picker(force_new)
+            if selected is None:
+                self.msg(f"{Style.DIM}Cancelled{Style.RESET}\n")
+                return
+            # selected = (session_id, workspace_id, mode)
+            sess_id, ws_id, ws_mode = selected
+            self.state.current_session = sess_id
+            self.state.current_workspace = ws_id
+            self.state.workspace_mode = ws_mode
+            self.state.save()
 
         self.info("run.start")
-        self.msg(f"            session    {self.state.current_session}")
-        self.msg(f"            workspace  {self.state.current_workspace} ({self.state.workspace_mode})")
+        self.msg(f"            session    {Color.cyan()}{self.state.current_session}{Style.RESET}")
+        self.msg(f"            workspace  {Color.cyan()}{self.state.current_workspace}{Style.RESET} "
+                 f"{Style.DIM}({self.state.workspace_mode}){Style.RESET}")
         if prompt:
-            self.msg(f"            {Style.DIM}input      {prompt[:60]}{Style.RESET}")
+            self.msg(f"            input      {Style.DIM}{prompt[:80]}{Style.RESET}")
         self.msg("")
 
         # plan_control = locked/editable → 先出 plan 块
@@ -397,9 +488,93 @@ class Handler:
             if plan_ctrl == "editable":
                 self.state.run_state = "plan_review"
                 self.msg("")
-                return  # 等待 /approve
+                return
 
         self._execute_run(prompt)
+
+    def _run_session_picker(self, force_new: bool = False):
+        """交互式 session + workspace 选择器（§24.5）。
+
+        返回 (session_id, workspace_id, mode) 或 None（取消）。
+        """
+        from .interactive import Selector
+        import time as _time
+
+        # Build session options with metadata
+        def _time_ago(ts_str: str) -> str:
+            # ts_str like "2026-06-02 14:30"
+            try:
+                import time
+                t = _time.mktime(_time.strptime(ts_str, "%Y-%m-%d %H:%M"))
+                diff = _time.time() - t
+                if diff < 60: return "just now"
+                if diff < 3600: return f"{int(diff/60)}m ago"
+                if diff < 86400: return f"{int(diff/3600)}h ago"
+                return f"{int(diff/86400)}d ago"
+            except Exception:
+                return ts_str or "unknown"
+
+        sess_opts = []
+        current = self.state.current_session
+        sessions = list(self.state.sessions.items())
+        # Put current session first
+        sessions.sort(key=lambda x: (x[0] != current, x[0]))
+
+        for sid, info in sessions:
+            prompt_preview = (info.get("last_prompt") or "(no prompt)")[:35]
+            ctx = info.get("context_pct", 0)
+            ws = info.get("workspace", "?")
+            last = _time_ago(info.get("last_opened", ""))
+            marker = " ←" if sid == current else ""
+            label = f"{sid}   \"{prompt_preview}\"   ctx {ctx}%   {ws}   {last}{marker}"
+            sess_opts.append((label, sid, ""))
+
+        sess_opts.append(("+ New session (fresh start)", "__new__", ""))
+
+        print()  # blank line before picker
+        selector_s = Selector(sess_opts, "Select session  (↑↓/jk · Enter=confirm · Esc=cancel)")
+        chosen_sess = selector_s.run()
+        if chosen_sess is None:
+            return None
+
+        if chosen_sess == "__new__":
+            # Create new session
+            new_sess = self.state.new_session()
+            self.state.save()
+            chosen_sess = new_sess
+            # Also new workspace
+            return (chosen_sess, self.state.current_workspace, "append")
+
+        # Workspace picker
+        ws_opts = []
+        if self.state.current_workspace:
+            ws_opts.append((
+                f"{self.state.current_workspace}   {self.state.workspace_mode}   (current)",
+                (self.state.current_workspace, self.state.workspace_mode), ""
+            ))
+        # Add other workspaces from session info
+        sess_ws = self.state.sessions.get(chosen_sess, {}).get("workspace")
+        if sess_ws and sess_ws != self.state.current_workspace:
+            ws_opts.append((
+                f"{sess_ws}   append   (from session)",
+                (sess_ws, "append"), ""
+            ))
+        ws_opts.append(("+ New workspace (append)", ("__new_append__", "append"), ""))
+        ws_opts.append(("+ New workspace (write)", ("__new_write__", "write"), ""))
+
+        print()
+        selector_w = Selector(ws_opts, "Select workspace  (Tab=切换append/write)")
+        chosen_ws_raw = selector_w.run()
+        if chosen_ws_raw is None:
+            return None
+
+        ws_id, ws_mode = chosen_ws_raw
+        if ws_id in ("__new_append__", "__new_write__"):
+            n = len(self.state.sessions) + 1
+            ws_id = f"ws_{n:03d}"
+
+        print()
+        return (chosen_sess, ws_id, ws_mode)
 
     def _make_plan(self, control: str) -> ExecutionPlan:
         steps = [
@@ -1470,7 +1645,32 @@ class Handler:
                 ["jk/↑↓ 移动 · Enter/o 展开 · c 折叠 · : ex命令 · i 回 INSERT"])
 
     def cmd_exit(self, args: str):
+        """退出当前层级（§24.2）。"""
+        run_state = self.state.run_state
+        # 运行层：中断 run，回到项目层
+        if run_state in ("running", "waiting", "plan_review", "interrupt_choice"):
+            self.app._handle_run_interrupt()
+            return
+        # 项目层：保存并关闭项目，回到全局层
+        if self.state.current_project:
+            self.cmd_close("")
+            return
+        # 全局层：退出整个程序
         raise SystemExit(0)
+
+    def cmd_close(self, args: str):
+        """关闭当前项目，回到全局层（§24.2）。"""
+        if not self.state.current_project:
+            self.error("No project open")
+            return
+        proj_name = self.state.current_project
+        # 清除当前项目上下文
+        self.state.current_project = None
+        self.state.project_path = None
+        # 不清 session，保留恢复能力
+        self.state.run_state = "idle"
+        self.state.save()
+        self.ok(f"Closed project: {proj_name}", ["Session saved. Use /resume to continue."])
 
     def cmd_quit(self, args: str):
         self.cmd_exit(args)
@@ -1601,8 +1801,13 @@ class Handler:
     def _ex_open_trace(self):
         """:open-trace / T 键：打开当前 OP 的 trace（§13.7 降级链）。"""
         op = self._cursor_op()
-        if not op or not op.trace_ref:
-            self.msg(f"{Style.DIM}当前 OP 无 trace_ref{Style.RESET}")
+        if not op:
+            self.msg(f"{Style.DIM}No OP selected. Use NORMAL mode to navigate.{Style.RESET}")
+            self.msg("")
+            return
+        if not op.trace_ref:
+            self.msg(f"{Style.DIM}No trace reference for this OP ({op.label}).{Style.RESET}")
+            self.msg(f"  {Style.DIM}Trace: .trismind/runs/ (check /diff for file changes){Style.RESET}")
             self.msg("")
             return
         self.info(f"trace.open  {op.trace_ref}")

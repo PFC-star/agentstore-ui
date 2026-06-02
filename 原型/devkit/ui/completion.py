@@ -219,9 +219,9 @@ class CommandRegistry:
 # ============================================================================
 
 def render_dropdown(completions: List[Completion], selected: int,
-                    max_width: int = 60, max_rows: int = 8,
+                    max_width: int = None, max_rows: int = 8,
                     indent: str = "        ") -> str:
-    """渲染补全下拉框。纯函数。
+    """渲染补全下拉框。纯函数。终端宽度自适应。
 
     高亮规则（§5.3）：
       有效命令 绿 / 不可用 黄+删除线+原因 / 参数名 青
@@ -229,17 +229,29 @@ def render_dropdown(completions: List[Completion], selected: int,
     if not completions:
         return ""
 
+    # Terminal-width-aware sizing
+    import os
+    try:
+        tw = os.get_terminal_size().columns
+    except Exception:
+        tw = 80
+    if max_width is None:
+        max_width = min(68, tw - len(indent) - 2)
+
     rows = completions[:max_rows]
     inner = max_width - 2
 
     lines = [indent + "┌" + "─" * inner + "┐"]
     for i, comp in enumerate(rows):
         is_sel = (i == selected)
-        marker = "▸" if is_sel else " "
+        marker = f"{Color.green()}▸{Style.RESET}" if is_sel else " "
 
-        # 文本主体
         name = comp.text
         desc = comp.description or comp.extra or ""
+
+        # Extra metadata for file completions
+        if comp.kind == "file" and comp.extra:
+            desc = comp.extra
 
         if comp.kind == "command":
             if comp.available:
@@ -247,30 +259,38 @@ def render_dropdown(completions: List[Completion], selected: int,
             else:
                 name_c = Color.yellow() + Style.STRIKE + name + Style.RESET
                 if comp.reason:
-                    desc = f"{desc} ({comp.reason})"
+                    desc = f"({comp.reason})" + (f" {desc}" if desc else "")
         elif comp.kind == "param":
             name_c = Color.cyan() + name + Style.RESET
         elif comp.kind == "file":
-            name_c = Color.green() + name + Style.RESET
+            # Files: show name in normal color, extra (size/time) in dim
+            name_c = name + Style.RESET
         elif comp.kind == "bash":
-            name_c = name
+            name_c = Color.gray() + name + Style.RESET
         else:
             name_c = name
 
-        # 计算填充（基于可见宽度）
-        left = f" {marker} {name}"
-        gap = max(2, 22 - visible_width(name))
-        plain = f" {marker} {name}{' ' * gap}{desc}"
-        pad = max(1, inner - visible_width(plain))
+        # Layout: name (left) + desc (right-aligned if file, else left)
+        name_visible = visible_width(name)
+        if comp.kind == "file":
+            # Align desc to right side
+            desc_visible = visible_width(desc)
+            gap = max(1, inner - 3 - name_visible - desc_visible)
+            colored = f" {marker} {name_c}{' ' * gap}{Style.DIM}{desc}{Style.RESET}"
+        else:
+            gap = max(2, 26 - name_visible)
+            plain_len = 1 + 2 + name_visible + gap + visible_width(desc)
+            pad = max(0, inner - plain_len - 1)
+            colored = f" {marker} {name_c}{' ' * gap}{Style.DIM}{desc}{Style.RESET}{' ' * pad}"
 
-        # 重新拼接带色版本
-        colored = f" {marker} {name_c}{' ' * gap}{Style.DIM}{desc}{Style.RESET}"
-        line = f"{indent}│{colored}{' ' * pad}│"
         if is_sel:
-            line = f"{indent}│{Color.green()}{colored}{Style.RESET}{' ' * pad}│"
+            line = f"{indent}│{Style.BOLD}{colored}{Style.RESET}│"
+        else:
+            line = f"{indent}│{colored}│"
         lines.append(line)
 
     if len(completions) > max_rows:
-        lines.append(indent + "│" + f" ↓ {len(completions) - max_rows} more".ljust(inner) + "│")
+        remaining = len(completions) - max_rows
+        lines.append(indent + "│" + f"  {Style.DIM}↓ {remaining} more…{Style.RESET}".ljust(inner + 10) + "│")
     lines.append(indent + "└" + "─" * inner + "┘")
     return "\n".join(lines)

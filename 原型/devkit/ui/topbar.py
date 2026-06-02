@@ -1,77 +1,97 @@
-"""Topbar 渲染（§2.1）。两行 + 分隔线。
+"""Topbar 渲染（§2.1）— 终端宽度自适应版
 
-行1：项目 · session · workspace(mode)
-行2：在线状态 · 账号 · IDE · ctx% · $cost · plan:档位 [· review:状态]
+改进：
+- os.get_terminal_size() 自适应宽度
+- 分隔线精确匹配终端宽度
+- plan_control 状态颜色与设计文档对齐
+- 离线状态红色高亮
 """
 
-from ..style import Style, Color, ctx_color, visible_width
+import os
+from ..style import Style, Color, ctx_color
+
+
+def _tw() -> int:
+    try:
+        return os.get_terminal_size().columns
+    except Exception:
+        return 80
 
 
 def _dim(s):
     return f"{Style.DIM}{s}{Style.RESET}"
 
 
-def render_topbar(state, width: int = 80) -> str:
-    # ---- 行1 ----
+def render_topbar(state, width: int = None) -> str:
+    w = width or _tw()
+
+    # ── Line 1: identity ──────────────────────────────────────────
     p1 = f"{Color.cyan()}{Style.BOLD}TrisMind DevKit{Style.RESET}"
+
     if state.current_project:
-        p1 += f" · {state.current_project}"
+        p1 += f" {Color.gray()}·{Style.RESET} {Style.BOLD}{state.current_project}{Style.RESET}"
     else:
-        p1 += f" · {_dim('(no project)')}"
+        p1 += f" {Color.gray()}·{Style.RESET} {_dim('no project')}"
+
     if state.current_session:
-        p1 += f" · {state.current_session}"
-    else:
-        p1 += f" · {_dim('(no session)')}"
+        p1 += f" {Color.gray()}·{Style.RESET} {_dim(state.current_session)}"
+
     if state.current_workspace:
-        p1 += f" · {state.current_workspace}({state.workspace_mode})"
-    else:
-        p1 += f" · {_dim('(no workspace)')}"
+        p1 += f" {Color.gray()}·{Style.RESET} {_dim(state.current_workspace)}{_dim('(' + state.workspace_mode + ')')}"
 
-    # ---- 行2 ----
+    # ── Line 2: status ────────────────────────────────────────────
+    parts2 = []
+
+    # Online/Offline
     if state.online:
-        p2 = f"{Color.green()}Online{Style.RESET}"
+        parts2.append(f"{Color.green()}Online{Style.RESET}")
     else:
-        p2 = f"{Color.red()}Offline{Style.RESET}"
+        parts2.append(f"{Color.red()}{Style.BOLD}Offline{Style.RESET}")
 
+    # Account
     if state.account:
         acct = state.account if state.online else f"{state.account} (cached)"
-        p2 += f" · {acct}"
+        parts2.append(acct)
     else:
-        p2 += f" · {_dim('(not logged in)')}"
+        parts2.append(_dim("not logged in"))
 
     # IDE
-    if state.ide_name:
-        p2 += f" · {Color.cyan()}IDE: {state.ide_name} ✓{Style.RESET}"
+    if getattr(state, 'ide_name', None):
+        parts2.append(f"{Color.cyan()}IDE: {state.ide_name} ✓{Style.RESET}")
     else:
-        p2 += f" · {_dim('IDE: not connected')}"
+        parts2.append(_dim("IDE: —"))
 
     # ctx%
     ctx = state.session_ctx
-    p2 += f" · {ctx_color(ctx)}ctx {ctx}%{Style.RESET}"
+    parts2.append(f"{ctx_color(ctx)}ctx {ctx}%{Style.RESET}")
 
     # cost
-    p2 += f" · ${state.session_cost:.2f}"
+    cost = state.session_cost
+    parts2.append(f"{_dim('$')}{cost:.2f}")
 
     # plan_control
     plan_colors = {
-        "none": Color.gray(),
-        "locked": Color.blue(),
+        "none":     Color.gray(),
+        "locked":   Color.blue(),
         "editable": Color.yellow(),
     }
-    pc = plan_colors.get(state.plan_control, Color.gray())
-    p2 += f" · {pc}plan:{state.plan_control}{Style.RESET}"
+    pc_color = plan_colors.get(state.plan_control, Color.gray())
+    parts2.append(f"{pc_color}plan:{state.plan_control}{Style.RESET}")
 
-    # review badge
-    if state.review_status:
-        rc = {
+    # review badge (if any)
+    if getattr(state, 'review_status', None):
+        badge_colors = {
             "pending_review": Color.yellow(),
-            "pending": Color.yellow(),
-            "in_queue": Color.yellow(),
-            "in_review": Color.cyan(),
+            "pending":        Color.yellow(),
+            "in_queue":       Color.yellow(),
+            "in_review":      Color.cyan(),
             "changes_requested": Color.red(),
-            "approved": Color.green(),
-        }.get(state.review_status, Color.gray())
-        p2 += f" · {rc}review:{state.review_status}{Style.RESET}"
+            "approved":       Color.green(),
+        }
+        bc = badge_colors.get(state.review_status, Color.gray())
+        parts2.append(f"{bc}review:{state.review_status}{Style.RESET}")
 
-    sep = Color.gray() + "─" * width + Style.RESET
+    p2 = f"  {Color.gray()}·{Style.RESET}  ".join(parts2)
+
+    sep = f"{Color.gray()}{'─' * w}{Style.RESET}"
     return f"{p1}\n{p2}\n{sep}"

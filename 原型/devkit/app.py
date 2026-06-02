@@ -77,17 +77,35 @@ class DevKitApp:
     # 命令可用性（补全下拉标记用）
     # ================================================================
     def _cmd_available(self, cmd: str):
-        login_required = {"submit", "review", "usage", "quota", "cost", "register"}
-        online_required = {"submit", "review", "register", "login"}
-        project_required = {"edit", "skill", "tool", "prompt", "run", "test",
-                            "build", "submit", "doctor", "init", "env", "plan",
-                            "diff", "artifacts", "context"}
+        """命令可用性检查（§24.1 三层作用域）。"""
+        # 全局层命令（始终可用）
+        global_cmds = {
+            "login", "register", "logout", "status", "help", "version", "upgrade",
+            "config", "theme", "search", "alias", "new", "open", "exit", "quit",
+            "page", "offline", "retry",
+        }
+        # 项目层命令（需要项目才可用）
+        project_cmds = {
+            "run", "test", "build", "edit", "init", "doctor", "env",
+            "skill", "tool", "prompt", "mcp", "plan", "diff", "submit", "review",
+            "resume", "fork", "rewind", "compact", "context", "artifacts", "export",
+            "delete", "ide", "close", "usage", "quota", "cost",
+        }
+        # 运行层禁用命令（run 进行中不可用）
+        run_disabled = {"submit", "build", "test", "edit", "doctor", "diff"}
+
+        # 登录检查
+        login_required = {"submit", "review", "usage", "quota", "cost"}
+        online_required = {"submit", "review"}
+
         if cmd in login_required and not self.state.logged_in:
             return False, "needs login"
         if cmd in online_required and not self.state.online:
             return False, "offline"
-        if cmd in project_required and not self.state.current_project:
+        if cmd in project_cmds and not self.state.current_project:
             return False, "no project"
+        if cmd in run_disabled and self.state.run_state == "running":
+            return False, "run in progress"
         return True, ""
 
     # ================================================================
@@ -205,6 +223,37 @@ class DevKitApp:
         args = parts[1] if len(parts) > 1 else ""
         method = getattr(self.handler, f"cmd_{name}", None)
         if method:
+            # 作用域检查（§24.1 三层作用域）：在分发前拦截不可用命令
+            ok, reason = self._cmd_available(name)
+            if not ok:
+                from .style import Style as _S, Color as _C
+                ts = self.handler.ts()
+                if reason == "no project":
+                    self.stream.add(
+                        f"{_C.gray()}{ts}{_S.RESET} {_C.red()}✗{_S.RESET} "
+                        f"No project open  /{name} requires a project  "
+                        f"{_S.DIM}→ /new · /open{_S.RESET}")
+                elif reason == "needs login":
+                    self.stream.add(
+                        f"{_C.gray()}{ts}{_S.RESET} {_C.red()}✗{_S.RESET} "
+                        f"Not signed in  /{name} requires login  "
+                        f"{_S.DIM}→ /login{_S.RESET}")
+                elif reason == "offline":
+                    self.stream.add(
+                        f"{_C.gray()}{ts}{_S.RESET} {_C.red()}✗{_S.RESET} "
+                        f"Offline  /{name} requires network  "
+                        f"{_S.DIM}→ /retry{_S.RESET}")
+                elif reason == "run in progress":
+                    self.stream.add(
+                        f"{_C.gray()}{ts}{_S.RESET} {_C.red()}✗{_S.RESET} "
+                        f"Run in progress  /{name} not available during run  "
+                        f"{_S.DIM}→ /exit{_S.RESET}")
+                else:
+                    self.stream.add(
+                        f"{_C.gray()}{ts}{_S.RESET} {_C.red()}✗{_S.RESET} "
+                        f"/{name}: {reason}")
+                self.stream.add("", navigable=False)
+                return
             try:
                 method(args)
             except Exception as e:
@@ -358,27 +407,36 @@ class DevKitApp:
     # ================================================================
     def render(self):
         sys.stdout.write(Style.CLEAR_SCREEN)
+        # Topbar (2 lines + separator)
         print(render_topbar(self.state))
         print()
+        # Stream — dynamically size to terminal height
+        try:
+            term_h = os.get_terminal_size().lines
+        except Exception:
+            term_h = 40
+        # Reserve: topbar(3) + blank(1) + statusbar(2) + inputbar(2) + hint(1) = 9
+        reserved = 9
         normal = self.state.edit_mode == "NORMAL"
-        # NORMAL 模式显示更多行（支持完整瀑布流查看）
-        max_lines = 50 if normal else 20
+        max_lines = max(10, term_h - reserved)
+        if normal:
+            max_lines = min(80, max_lines + 20)  # NORMAL gets more lines
+
         print(self.stream.render(max_lines=max_lines,
                                  cursor_msg_idx=self.cursor_msg_idx,
                                  normal_mode=normal))
         print()
-        # 闪烁
+        # Statusbar
         flash = ""
         if self.flash and time.time() < self.flash_until:
             flash = self.flash
         else:
             self.flash = ""
         print(render_statusbar(self.state, flash=flash, flash_kind=self.flash_kind))
-        # Inputbar
+        # Inputbar / ex / search prompt
         if self.state.edit_mode == "INSERT":
             self._render_inputbar()
         elif self.ex_active:
-            # NORMAL 模式 ex 命令行
             print(f"{Color.blue()}{Style.BOLD}:{Style.RESET}{self.ex_buffer}", end="")
             sys.stdout.flush()
         elif self.search_active:
@@ -388,16 +446,25 @@ class DevKitApp:
             sys.stdout.flush()
 
     def _render_inputbar(self):
-        # user_interaction 待答提示（§13.4）
-        if self.pending_interaction:
-            print(f"{Color.yellow()}⏸ waiting for answer{Style.RESET}  "
-                  f"{Style.DIM}y=Allow once  n=Deny  a=Always  d=payload  ·  /skip{Style.RESET}")
-        elif self.state.run_state == "running":
-            print(f"{Style.DIM}▸ run 进行中：输入纯文本追加 prompt（多轮），或 /run --end 结束{Style.RESET}")
-        prompt = f"{Color.green()}{Style.BOLD}devkit ▸{Style.RESET} "
+        """Input bar with context-sensitive prompt prefix."""
+        # The statusbar hint line already shows context, so keep this minimal
+        run_state = self.state.run_state
+
+        # Prompt prefix varies by state
+        if run_state == "waiting" and self.pending_interaction:
+            prompt_sym = f"{Color.yellow()}⏸ devkit ▸{Style.RESET} "
+        elif run_state == "plan_review":
+            prompt_sym = f"{Color.yellow()}⏸ devkit ▸{Style.RESET} "
+        elif run_state == "interrupt_choice":
+            prompt_sym = f"{Color.red()}⚡ devkit ▸{Style.RESET} "
+        elif run_state == "running":
+            prompt_sym = f"{Color.blue()}▸ devkit ▸{Style.RESET} "
+        else:
+            prompt_sym = f"{Color.green()}{Style.BOLD}devkit ▸{Style.RESET} "
+
         buf = self.editor.buffer
-        print(f"{prompt}{buf}", end="")
-        # 补全下拉（渲染在输入行下方）
+        print(f"{prompt_sym}{buf}", end="")
+        # Completion dropdown
         if self.comp_open and self.completions:
             print()
             print(comp.render_dropdown(self.completions, self.comp_index))
@@ -410,6 +477,26 @@ class DevKitApp:
         text = self.editor.buffer
         prefix = px.detect_prefix(text)
         if prefix == "slash":
+            # Check if after space (parameter mode) — also handle path args
+            if " " in text:
+                parts = text.split(maxsplit=1)
+                cmd = parts[0][1:] if parts[0].startswith("/") else ""
+                arg = parts[1] if len(parts) > 1 else ""
+                # Path-completing commands
+                path_cmds = {"edit", "open", "export"}
+                if cmd in path_cmds and arg and not arg.startswith("--"):
+                    # Trigger file path completion on the argument
+                    root = self.state.project_path or os.getcwd()
+                    self.completions = px.complete_at_file(
+                        arg, root,
+                        [tuple(rf) for rf in self.state.recent_files])
+                    # Adjust completion to be full command prefix + path
+                    from devkit.models import Completion  # type: ignore
+                    for c in self.completions:
+                        c.text = f"/{cmd} {c.text.lstrip('@')}"
+                    self.comp_open = bool(self.completions)
+                    self.comp_index = 0
+                    return
             self.completions = self.registry.suggest(text)
         elif prefix == "at":
             self.completions = px.complete_at_file(
@@ -506,6 +593,9 @@ class DevKitApp:
                 self.comp_open = False
         elif act.kind == "eof":
             self.running = False
+        elif act.kind == "clear_screen":
+            # Ctrl+L: 清屏重绘
+            self.render()
         else:
             # 普通编辑：刷新补全
             self._refresh_completions()
@@ -541,9 +631,9 @@ class DevKitApp:
         if key == "i" or key == "a":
             self._switch_mode("INSERT")
         elif key in ("j", readchar.key.DOWN):
-            self._move_cursor(nav, +1)
-        elif key in ("k", readchar.key.UP):
             self._move_cursor(nav, -1)
+        elif key in ("k", readchar.key.UP):
+            self._move_cursor(nav, +1)
         elif key == "g":
             # gg：顶部（简化为单 g）
             if nav:
@@ -689,16 +779,71 @@ class DevKitApp:
 
     def _jump(self, indices, direction):
         if not indices:
+            self.handler.msg(f"{Style.DIM}No matches found{Style.RESET}")
             return
         if direction > 0:
             nxt = next((i for i in indices if i > self.cursor_msg_idx), indices[0])
         else:
             nxt = next((i for i in reversed(indices) if i < self.cursor_msg_idx), indices[-1])
         self.cursor_msg_idx = nxt
+        # 自动展开当前错误/警告 OP
+        if 0 <= nxt < len(self.stream.messages):
+            m = self.stream.messages[nxt]
+            if m.op and m.op.sections:
+                m.op.expanded = True
+                self.render()
 
     def _show_cheatsheet(self):
-        self.stream.add(f"{Color.cyan()}{Style.BOLD}NORMAL 模式键位{Style.RESET}", navigable=False)
-        self.stream.add(f"{Style.DIM}j/k 移动 · gg/G 顶底 · Enter/o 展开 · c 折叠 · E 错误 · W 警告 · i INSERT · q 退出{Style.RESET}", navigable=False)
+        """§3.4 键位 cheat-sheet — 完整版。"""
+        tw = 60
+        sep = f"{Color.gray()}{'─' * tw}{Style.RESET}"
+        items = [
+            (f"{Color.cyan()}{Style.BOLD}NORMAL 模式键位{Style.RESET}", None),
+            ("", None),
+            ("移动", [
+                ("j / ↑", "上一项（更旧的 OP）"),
+                ("k / ↓", "下一项（更新的 OP）"),
+                ("gg / G", "顶部 / 底部"),
+            ]),
+            ("展开折叠", [
+                ("Enter / o", "展开当前 OP（有 sections 时）"),
+                ("c", "折叠当前 OP"),
+                ("Esc", "折叠 + 回 INSERT"),
+            ]),
+            ("跳转", [
+                ("E", "下一个 ✗ 错误 OP（自动展开）"),
+                ("W", "下一个 ⚠ 警告 OP"),
+                ("T", "打开当前 OP 的 trace 引用"),
+            ]),
+            ("搜索", [
+                ("/pattern", "增量搜索 stream"),
+                ("n / N", "下 / 上一个匹配"),
+            ]),
+            ("ex 命令（: 前缀）", [
+                (":w <path>", "导出 trace 为 JSON"),
+                (":diff", "显示文件 diff"),
+                (":q", "回到 INSERT 模式"),
+                (":next-error", "= E 键"),
+                (":open-trace", "= T 键"),
+            ]),
+            ("其他", [
+                ("?", "显示本帮助"),
+                ("i / a", "回到 INSERT 模式"),
+            ]),
+        ]
+        self.stream.add(sep, navigable=False)
+        for section, keys in items:
+            if keys is None:
+                self.stream.add(f"  {section}", navigable=False)
+                continue
+            if section:
+                self.stream.add(f"  {Color.cyan()}{section}{Style.RESET}", navigable=False)
+            for key, desc in keys:
+                k_w = 16
+                self.stream.add(
+                    f"    {Color.green()}{key:<{k_w}}{Style.RESET}  {Style.DIM}{desc}{Style.RESET}",
+                    navigable=False)
+        self.stream.add(sep, navigable=False)
         self.stream.add("", navigable=False)
 
 
