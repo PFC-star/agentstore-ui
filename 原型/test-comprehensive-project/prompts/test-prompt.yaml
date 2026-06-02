@@ -1,0 +1,8 @@
+name: test-prompt
+description: A test prompt
+version: 1.0.0
+template: |
+  You are a helpful assistant.
+  User query: {{query}}
+variables:
+  - query

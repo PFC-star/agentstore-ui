@@ -1,0 +1,814 @@
+#!/usr/bin/env python3
+"""
+DevKit Interactive Prototype
+A production-grade Textual TUI with full command support and state management.
+
+Design Philosophy: Terminal-native precision
+- Near-black background with single-color highlights
+- Monospace typography throughout
+- Vim-inspired modal editing
+- Real state persistence
+- Interactive flows for all commands
+
+Run: python devkit_prototype.py
+"""
+
+import json
+import os
+import time
+from dataclasses import dataclass, field, asdict
+from typing import Optional, List, Dict, Any
+from pathlib import Path
+
+from textual.app import App, ComposeResult
+from textual.containers import ScrollableContainer, Horizontal
+from textual.widgets import Static, Input, Label
+from textual.reactive import reactive
+from textual.binding import Binding
+from rich.text import Text
+
+# ============================================================================
+# DESIGN SYSTEM
+# ============================================================================
+
+COLORS = {
+    "bg": "#0a1020",
+    "panel": "#0f172a",
+    "line": "#1e293b",
+    "text": "#e5eefc",
+    "muted": "#94a3b8",
+    "green": "#34d399",
+    "blue": "#60a5fa",
+    "yellow": "#fbbf24",
+    "red": "#f87171",
+    "cyan": "#22d3ee",
+}
+
+STATE_FILE = Path.home() / ".devkit_prototype_state.json"
+
+# ============================================================================
+# STATE MANAGEMENT
+# ============================================================================
+
+@dataclass
+class AppState:
+    """Global application state with JSON persistence"""
+    logged_in: bool = False
+    account: str = ""
+    online: bool = True
+    current_project: Optional[str] = None
+    project_path: Optional[str] = None
+    projects: List[Dict[str, Any]] = field(default_factory=list)
+    current_session: Optional[str] = None
+    current_workspace: Optional[str] = None
+    workspace_mode: str = "append"
+    sessions: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    ai_mode: str = "review"
+    edit_mode: str = "INSERT"
+    plan_mode_active: bool = False
+    skills: List[str] = field(default_factory=list)
+    tools: List[str] = field(default_factory=list)
+    mcps: List[str] = field(default_factory=list)
+    current_version: str = "0.0.0"
+    submissions: List[Dict[str, Any]] = field(default_factory=list)
+
+    def save(self):
+        try:
+            with open(STATE_FILE, 'w') as f:
+                json.dump(asdict(self), f, indent=2)
+        except Exception:
+            pass
+
+    @classmethod
+    def load(cls):
+        if STATE_FILE.exists():
+            try:
+                with open(STATE_FILE) as f:
+                    return cls(**json.load(f))
+            except Exception:
+                pass
+        return cls()
+
+    def get_project(self, name: str):
+        for p in self.projects:
+            if p['name'] == name:
+                return p
+        return None
+
+    def add_project(self, name: str, path: str):
+        existing = self.get_project(name)
+        if existing:
+            existing['path'] = path
+            existing['last_opened'] = time.strftime("%Y-%m-%d %H:%M")
+        else:
+            self.projects.append({
+                'name': name,
+                'path': path,
+                'state': 'local',
+                'last_opened': time.strftime("%Y-%m-%d %H:%M")
+            })
+
+# ============================================================================
+# UI COMPONENTS
+# ============================================================================
+
+class Topbar(Static):
+    """Status bar showing project, session, account"""
+
+    def __init__(self, state: AppState):
+        super().__init__()
+        self.state = state
+
+    def render(self):
+        parts = ["TrisMind DevKit"]
+        if self.state.current_project:
+            parts.append(f"· {self.state.current_project}")
+        if self.state.current_session:
+            parts.append(f"· {self.state.current_session}")
+        if self.state.current_workspace:
+            parts.append(f"· {self.state.current_workspace}({self.state.workspace_mode})")
+
+        line1 = " ".join(parts)
+
+        status = []
+        status.append("Online" if self.state.online else "Offline")
+        if self.state.account:
+            status.append(f"· {self.state.account}")
+        status.append("· IDE: not connected")
+
+        if self.state.current_session:
+            session = self.state.sessions.get(self.state.current_session, {})
+            status.append(f"· ctx {session.get('context_pct', 0)}%")
+            status.append(f"· ${session.get('cost', 0):.2f}")
+
+        ai_mode = "plan" if self.state.plan_mode_active else self.state.ai_mode
+        status.append(f"· AI: {ai_mode}")
+
+        line2 = " ".join(status)
+
+        text = Text()
+        text.append(line1 + "\n", style=f"color({COLORS['text']})")
+        if not self.state.online:
+            text.append("Offline", style=f"bold color({COLORS['red']})")
+            text.append(line2[7:], style=f"color({COLORS['muted']})")
+        else:
+            text.append(line2, style=f"color({COLORS['muted']})")
+        return text
+
+class StreamMessage(Static):
+    """Single message in stream"""
+
+    def __init__(self, lines: List[tuple]):
+        super().__init__()
+        self.lines = lines
+
+    def render(self):
+        text = Text()
+        for style_name, content in self.lines:
+            if style_name in COLORS:
+                text.append(content, style=f"bold color({COLORS[style_name]})")
+            else:
+                text.append(content + "\n", style=f"color({COLORS['text']})")
+        return text
+
+class Stream(ScrollableContainer):
+    """Scrolling message log"""
+
+    def add(self, lines: List[tuple]):
+        self.mount(StreamMessage(lines))
+        self.scroll_end(animate=False)
+
+class Statusbar(Static):
+    """Mode indicator and hints"""
+
+    def __init__(self, state: AppState):
+        super().__init__()
+        self.state = state
+        self.hint = ""
+
+    def render(self):
+        mode = "PLAN" if self.state.plan_mode_active else self.state.edit_mode
+        colors = {"INSERT": COLORS["green"], "NORMAL": COLORS["blue"], "PLAN": COLORS["yellow"]}
+        hints = {
+            "INSERT": "Type prompt, /cmd, @file, !bash · Esc for NORMAL",
+            "NORMAL": "j/k move · Enter expand · i for INSERT",
+            "PLAN": "AI read-only · Shift+Tab to exit"
+        }
+
+        text = Text()
+        text.append(f"-- {mode} --", style=f"bold color({colors[mode]})")
+        text.append("   " + hints[mode], style=f"color({COLORS['muted']})")
+        if self.hint:
+            text.append("\n" + self.hint, style=f"color({COLORS['cyan']})")
+        return text
+
+    def set_hint(self, hint: str):
+        self.hint = hint
+        self.refresh()
+
+# ============================================================================
+# COMMAND HANDLERS
+# ============================================================================
+
+class Handlers:
+    """Command handler methods"""
+
+    def __init__(self, app):
+        self.app = app
+        self.state = app.state
+        self.stream = app.stream
+
+    def msg(self, lines: List[tuple]):
+        self.stream.add(lines)
+
+    def error(self, text: str, suggested: List[str] = None):
+        lines = [("red", "✗ "), ("", text), ("", "")]
+        if suggested:
+            lines.append(("muted", "Suggested:"))
+            for s in suggested:
+                lines.append(("green", f"  {s.split()[0]}  "))
+                lines.append(("muted", " ".join(s.split()[1:])))
+            lines.append(("", ""))
+        self.msg(lines)
+
+    def success(self, text: str, details: List[str] = None):
+        lines = [("green", "✓ "), ("", text), ("", "")]
+        if details:
+            for d in details:
+                lines.append(("muted", f"  {d}"))
+            lines.append(("", ""))
+        self.msg(lines)
+
+    # Auth
+    def login(self):
+        if self.state.logged_in:
+            self.error("Already logged in", ["/logout to sign out"])
+            return
+
+        self.msg([
+            ("blue", "▸ "), ("", "Opening Developer Center login page..."),
+            ("muted", "  http://localhost:53127/login?state=..."),
+            ("", ""),
+            ("blue", "▸ "), ("", "Waiting for authentication..."),
+            ("", "")
+        ])
+
+        self.state.logged_in = True
+        self.state.account = "alice@example.com"
+        self.state.save()
+
+        self.success("Login successful", ["Account: alice@example.com", "Mode: Online"])
+        self.app.topbar.refresh()
+        self.app.statusbar.set_hint("Try: /new")
+
+    def logout(self):
+        self.state.logged_in = False
+        self.state.account = ""
+        self.state.save()
+        self.success("Logged out")
+        self.app.topbar.refresh()
+
+    # Projects
+    def new(self):
+        if not self.state.logged_in:
+            self.error("Login required", ["/login to sign in"])
+            return
+
+        self.app.prompt_input("Project name", self._new_step2)
+
+    def _new_step2(self, name: str):
+        if not name:
+            return
+
+        default_path = str(Path.home() / "agents" / name)
+        self.app.prompt_input(f"Project path (default: {default_path})",
+                             lambda p: self._new_step3(name, p or default_path))
+
+    def _new_step3(self, name: str, path: str):
+        self.msg([
+            ("cyan", "Initialize with:"),
+            ("green", "> ● "), ("", "Full template (+ skills/ + tools/ + prompts/)"),
+            ("muted", "  ○ Minimal structure (agent.yaml + test/ + workspace/)"),
+            ("", ""),
+            ("muted", "  Enter confirm    Esc cancel"),
+            ("", "")
+        ])
+
+        self.state.add_project(name, path)
+        self.state.current_project = name
+        self.state.project_path = path
+        self.state.save()
+
+        self.success(f"Created project: {name}", [
+            path,
+            "  agent.yaml",
+            "  .trismind/config.toml",
+            "  skills/",
+            "  tools/",
+            "  test/cases/",
+            "  workspace/"
+        ])
+
+        self.app.topbar.refresh()
+        self.app.statusbar.set_hint("Try: /ai \"design agent\"")
+
+    def open(self):
+        if not self.state.projects:
+            self.error("No projects found", ["/new to create one"])
+            return
+
+        self.msg([("cyan", "Recent projects:"), ("", "")])
+        for i, p in enumerate(self.state.projects[:5]):
+            marker = "●" if i == 0 else "○"
+            self.msg([
+                ("green" if i == 0 else "muted", f"  {marker} "),
+                ("", f"{p['name']}"),
+                ("muted", f"  {p['state']}  {p['path']}")
+            ])
+
+        self.msg([("", ""), ("muted", "  Enter open first    /open <name> for specific"), ("", "")])
+
+        if self.state.projects:
+            first = self.state.projects[0]
+            self.state.current_project = first['name']
+            self.state.project_path = first['path']
+            first['last_opened'] = time.strftime("%Y-%m-%d %H:%M")
+            self.state.save()
+
+            self.success(f"Opened: {first['name']}")
+            self.app.topbar.refresh()
+
+    def delete(self):
+        if not self.state.current_project:
+            self.error("No project open", ["/open to select one"])
+            return
+
+        self.msg([
+            ("yellow", "⚠ "), ("", f"Delete: {self.state.current_project}"),
+            ("", ""),
+            ("green", "> ● "), ("", "Remove from recent list only"),
+            ("muted", "  ○ Delete local files (irreversible)"),
+            ("muted", "  ○ Cancel"),
+            ("", ""),
+            ("muted", "  Enter confirm"),
+            ("", "")
+        ])
+
+        # For demo, just remove from list
+        name = self.state.current_project
+        self.state.projects = [p for p in self.state.projects if p['name'] != name]
+        self.state.current_project = None
+        self.state.project_path = None
+        self.state.save()
+
+        self.success(f"Removed {name} from recent list")
+        self.app.topbar.refresh()
+
+    def init(self):
+        if not self.state.current_project:
+            self.error("No project open", ["/open or /new first"])
+            return
+
+        self.success("Initialized DevKit structure", [
+            "Created: agent.yaml",
+            "Created: .trismind/config.toml",
+            "Created: test/cases/",
+            "Created: workspace/"
+        ])
+
+    def doctor(self):
+        if not self.state.current_project:
+            self.error("No project open")
+            return
+
+        self.msg([
+            ("cyan", f"Project: {self.state.current_project}"),
+            ("", ""),
+            ("green", "✓ "), ("", "agent.yaml exists and is valid"),
+            ("green", "✓ "), ("", ".trismind/config.toml exists"),
+            ("yellow", "⚠ "), ("", "test/cases/ is empty"),
+            ("green", "✓ "), ("", "workspace/ exists"),
+            ("", ""),
+            ("muted", "Suggested:"),
+            ("green", "  /ai "), ("muted", "\"generate test cases\""),
+            ("", "")
+        ])
+
+    # AI
+    def ai(self, prompt: str = ""):
+        if not self.state.current_project:
+            self.error("No project open", ["/new or /open first"])
+            return
+
+        if not prompt:
+            self.error("Provide a prompt", ["/ai \"your request here\""])
+            return
+
+        self.msg([
+            ("blue", "▸ "), ("", "Analyzing project..."),
+            ("blue", "▸ "), ("", "Generating response..."),
+            ("", "")
+        ])
+
+        # Mock AI response
+        if "design" in prompt.lower() or "agent" in prompt.lower():
+            self.msg([
+                ("cyan", "✎ "), ("", "AI proposes changes:"),
+                ("", ""),
+                ("green", "  M  "), ("", "agent.yaml"), ("muted", "  +42 -3"),
+                ("", ""),
+                ("green", "> ● "), ("", "Apply"),
+                ("muted", "  ○ Show diff"),
+                ("muted", "  ○ Reject"),
+                ("", "")
+            ])
+
+            self.success("Applied changes to agent.yaml", [
+                "- name: " + self.state.current_project,
+                "- description: AI-powered agent",
+                "- skills: research_report"
+            ])
+
+            self.app.statusbar.set_hint("Try: /run")
+
+        elif "skill" in prompt.lower():
+            self.msg([
+                ("blue", "▸ "), ("", "Creating skills/research_report.py..."),
+                ("", "")
+            ])
+
+            self.state.skills.append("research_report")
+            self.state.save()
+
+            self.success("Created skill: research_report", [
+                "skills/research_report.py",
+                "skills/research_report/prompt.md"
+            ])
+
+            self.app.statusbar.set_hint("Try: /run")
+
+        else:
+            self.success("AI response generated")
+
+    # Run
+    def run(self):
+        if not self.state.current_project:
+            self.error("No project open", ["/new or /open first"])
+            return
+
+        # Create session if needed
+        if not self.state.current_session:
+            sess_id = f"sess_{len(self.state.sessions) + 1:03d}"
+            ws_id = f"ws_{len(self.state.sessions) + 1:03d}"
+
+            self.state.current_session = sess_id
+            self.state.current_workspace = ws_id
+            self.state.sessions[sess_id] = {
+                'project': self.state.current_project,
+                'workspace': ws_id,
+                'context_pct': 0,
+                'cost': 0.0
+            }
+            self.state.save()
+
+        self.msg([
+            ("blue", "▸ "), ("", "Starting run..."),
+            ("muted", f"  session: {self.state.current_session}"),
+            ("muted", f"  workspace: {self.state.current_workspace} ({self.state.workspace_mode})"),
+            ("", "")
+        ])
+
+        # Mock Waterfall trace
+        trace = [
+            ("09:42:00.112", "✓", "session_start", "7ms"),
+            ("09:42:00.158", "✓", "prompt_rendered", "46ms"),
+            ("09:42:00.347", "✓", "knowledge_retrieval", "189ms"),
+            ("09:42:11.200", "✓", "tool_call builtin.web_search", "680ms"),
+            ("09:42:12.100", "✓", "tool_call builtin.web_read", "900ms"),
+            ("09:42:13.500", "✓", "skill_call research_report", "1400ms"),
+            ("09:42:13.650", "✓", "file_write workspace/output/report.md", "150ms"),
+            ("09:42:13.680", "✓", "run_end", "total 13.5s"),
+        ]
+
+        for ts, status, op, dur in trace:
+            color = "green" if status == "✓" else "red"
+            self.msg([
+                ("muted", f"[{ts}] "),
+                (color, f"{status} "),
+                ("", op),
+                ("muted", f"  {dur}")
+            ])
+
+        self.msg([("", "")])
+
+        # Update session
+        session = self.state.sessions[self.state.current_session]
+        session['context_pct'] = 12
+        session['cost'] = 0.08
+        self.state.save()
+
+        self.success("Run completed", [
+            "Artifacts: 1",
+            "  workspace/output/report.md  (18.4 KB)"
+        ])
+
+        self.app.topbar.refresh()
+        self.app.statusbar.set_hint("Try: /artifacts or /test")
+
+    def artifacts(self):
+        if not self.state.current_workspace:
+            self.error("No workspace", ["/run first"])
+            return
+
+        self.msg([
+            ("cyan", f"Workspace: {self.state.current_workspace}"),
+            ("", ""),
+            ("green", "  ● "), ("", "output/report.md"),
+            ("muted", "  18.4 KB   13s ago"),
+            ("", ""),
+            ("muted", "  Enter open    /edit <file>"),
+            ("", "")
+        ])
+
+    # Test
+    def test(self):
+        if not self.state.current_project:
+            self.error("No project open")
+            return
+
+        self.msg([
+            ("", "Running 3 cases from test/cases/"),
+            ("", ""),
+            ("green", "  ✓ "), ("", "basic_research"), ("muted", "  2.1s"),
+            ("green", "  ✓ "), ("", "multi_dimension"), ("muted", "  3.4s"),
+            ("red", "  ✗ "), ("", "citation_coverage"), ("muted", "  2.8s"),
+            ("muted", "    └─ output/report.md has 2 claims without citation"),
+            ("", ""),
+            ("", "Summary  2 passed   1 failed   8.3s"),
+            ("", ""),
+            ("muted", "Suggested:"),
+            ("green", "  /test --failed"),
+            ("green", "  /ai "), ("muted", "\"fix citation coverage\""),
+            ("", "")
+        ])
+
+    # Submit
+    def submit(self):
+        if not self.state.current_project:
+            self.error("No project open")
+            return
+
+        self.msg([
+            ("cyan", "Submit Summary"),
+            ("", ""),
+            ("", f"Project        {self.state.current_project}"),
+            ("", f"Version        {self.state.current_version}  →  0.1.0"),
+            ("", "Mode           Online"),
+            ("", "Tests          ⚠ 2 passed, 1 failed"),
+            ("", ""),
+            ("yellow", "⚠ "), ("", "Tests not fully passing"),
+            ("", ""),
+            ("green", "> ● "), ("", "Continue submit"),
+            ("muted", "  ○ Run /test first"),
+            ("muted", "  ○ Cancel"),
+            ("", "")
+        ])
+
+        self.state.current_version = "0.1.0"
+        self.state.submissions.append({
+            'id': f"sub_{len(self.state.submissions) + 1:03d}",
+            'version': '0.1.0',
+            'status': 'queued'
+        })
+        self.state.save()
+
+        self.success("Submitted", [
+            "Submission: sub_001",
+            "Version: 0.1.0",
+            "Review: queued"
+        ])
+
+        self.app.statusbar.set_hint("Try: /review")
+
+    def review(self):
+        if not self.state.submissions:
+            self.error("No submissions", ["/submit first"])
+            return
+
+        sub = self.state.submissions[-1]
+        self.msg([
+            ("cyan", f"Review: {sub['id']}"),
+            ("", ""),
+            ("", f"Project        {self.state.current_project}"),
+            ("", f"Version        {sub['version']}"),
+            ("", f"Status         {sub['status']}"),
+            ("", "Updated        2026-05-31 16:30"),
+            ("", ""),
+            ("muted", "Suggested:"),
+            ("green", "  /review --watch"),
+            ("", "")
+        ])
+
+# ============================================================================
+# MAIN APP
+# ============================================================================
+
+class DevKitApp(App):
+    """DevKit Interactive Prototype"""
+
+    CSS = f"""
+    Screen {{
+        background: {COLORS['bg']};
+    }}
+
+    Topbar {{
+        dock: top;
+        height: 3;
+        background: {COLORS['panel']};
+        border-bottom: solid {COLORS['line']};
+        padding: 0 1;
+    }}
+
+    Stream {{
+        height: 1fr;
+        padding: 1 2;
+    }}
+
+    Statusbar {{
+        dock: bottom;
+        height: 3;
+        background: {COLORS['panel']};
+        border-top: solid {COLORS['line']};
+        padding: 0 1;
+    }}
+
+    #inputbar {{
+        dock: bottom;
+        height: 1;
+        background: {COLORS['panel']};
+        border-top: solid {COLORS['line']};
+        padding: 0 1;
+    }}
+
+    Input {{
+        width: 1fr;
+        background: {COLORS['bg']};
+        border: none;
+        color: {COLORS['text']};
+    }}
+
+    Input:focus {{
+        border: none;
+    }}
+
+    #prompt {{
+        color: {COLORS['green']};
+        width: auto;
+        margin-right: 1;
+    }}
+    """
+
+    BINDINGS = [
+        Binding("escape", "toggle_mode", "Toggle Mode", show=False),
+        Binding("shift+tab", "toggle_plan", "Toggle Plan", show=False),
+        Binding("ctrl+c", "quit", "Quit", show=False),
+    ]
+
+    def __init__(self):
+        super().__init__()
+        self.state = AppState.load()
+        self.handlers = None
+        self.input_callback = None
+
+    def compose(self) -> ComposeResult:
+        self.topbar = Topbar(self.state)
+        self.stream = Stream(id="stream")
+        self.statusbar = Statusbar(self.state)
+
+        yield self.topbar
+        yield self.stream
+        yield self.statusbar
+
+        with Horizontal(id="inputbar"):
+            yield Label("devkit ▸", id="prompt")
+            yield Input(id="input")
+
+    def on_mount(self):
+        self.handlers = Handlers(self)
+        self.input_widget = self.query_one("#input", Input)
+        self.input_widget.focus()
+
+        # Show onboarding
+        if not self.state.logged_in:
+            self.stream.add([
+                ("", "TrisMind DevKit v0.5.1"),
+                ("", ""),
+                ("muted", "DevKit 是 TrisMind Agent Store 的本地开发台。"),
+                ("", ""),
+                ("cyan", "  Agent     "), ("muted", "一个可被调用的智能体"),
+                ("cyan", "  Session   "), ("muted", "一次连续对话的上下文"),
+                ("cyan", "  Workspace "), ("muted", "一次运行的产物目录"),
+                ("", ""),
+                ("muted", "下一步："),
+                ("green", "  /login    "), ("muted", "连接到开发者中心"),
+                ("green", "  /new      "), ("muted", "新建 Agent 项目"),
+                ("", "")
+            ])
+            self.statusbar.set_hint("Try: /login")
+        else:
+            self.stream.add([
+                ("", f"TrisMind DevKit v0.5.1   {self.state.account} · Online"),
+                ("", "")
+            ])
+            if self.state.current_project:
+                self.stream.add([
+                    ("green", "✓ "), ("", f"Detected project: {self.state.current_project}"),
+                    ("", "")
+                ])
+                self.statusbar.set_hint("Try: /run or /ai")
+            else:
+                self.statusbar.set_hint("Try: /new or /open")
+
+    def on_input_submitted(self, event: Input.Submitted):
+        cmd = event.value.strip()
+        if not cmd:
+            return
+
+        # If waiting for input callback
+        if self.input_callback:
+            callback = self.input_callback
+            self.input_callback = None
+            self.input_widget.value = ""
+            callback(cmd)
+            return
+
+        # Echo command
+        self.stream.add([("cyan", "devkit ▸ "), ("", cmd), ("", "")])
+        self.input_widget.value = ""
+
+        # Parse command
+        if not cmd.startswith('/'):
+            self.handlers.error("Commands must start with /", ["? for help"])
+            return
+
+        parts = cmd[1:].split(maxsplit=1)
+        cmd_name = parts[0]
+        arg = parts[1] if len(parts) > 1 else ""
+
+        # Route command
+        routes = {
+            'login': lambda: self.handlers.login(),
+            'logout': lambda: self.handlers.logout(),
+            'new': lambda: self.handlers.new(),
+            'open': lambda: self.handlers.open(),
+            'delete': lambda: self.handlers.delete(),
+            'init': lambda: self.handlers.init(),
+            'doctor': lambda: self.handlers.doctor(),
+            'ai': lambda: self.handlers.ai(arg),
+            'run': lambda: self.handlers.run(),
+            'artifacts': lambda: self.handlers.artifacts(),
+            'test': lambda: self.handlers.test(),
+            'submit': lambda: self.handlers.submit(),
+            'review': lambda: self.handlers.review(),
+        }
+
+        handler = routes.get(cmd_name)
+        if handler:
+            handler()
+        else:
+            self.handlers.error(f"Unknown command: /{cmd_name}", [
+                "? show all commands",
+                "/help get help"
+            ])
+
+    def prompt_input(self, prompt: str, callback):
+        """Prompt user for input"""
+        self.stream.add([("cyan", f"{prompt} ▸ "), ("", "")])
+        self.input_callback = callback
+        self.input_widget.focus()
+
+    def action_toggle_mode(self):
+        if self.state.edit_mode == "INSERT":
+            self.state.edit_mode = "NORMAL"
+            self.input_widget.disabled = True
+            self.stream.add([
+                ("blue", "ℹ "), ("", "Entered NORMAL mode"),
+                ("", ""),
+                ("muted", "  i         Return to INSERT"),
+                ("", "")
+            ])
+        else:
+            self.state.edit_mode = "INSERT"
+            self.input_widget.disabled = False
+            self.input_widget.focus()
+
+        self.statusbar.refresh()
+
+    def action_toggle_plan(self):
+        self.state.plan_mode_active = not self.state.plan_mode_active
+        self.statusbar.refresh()
+        self.topbar.refresh()
+
+if __name__ == "__main__":
+    app = DevKitApp()
+    app.run()
