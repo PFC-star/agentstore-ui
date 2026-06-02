@@ -94,6 +94,23 @@ class DevKitApp:
             self.state.run_state = "idle"
             self.state.save()
 
+        # §4.1 cwd 检测：若当前目录有 agent.yaml，自动切换到该项目
+        import os as _os
+        cwd_agent = _os.path.join(_os.getcwd(), "agent.yaml")
+        if _os.path.exists(cwd_agent) and not self.state.current_project:
+            try:
+                import yaml
+                data = yaml.safe_load(open(cwd_agent).read())
+                proj_name = data.get("name", _os.path.basename(_os.getcwd()))
+            except Exception:
+                proj_name = _os.path.basename(_os.getcwd())
+            self.state.add_project(proj_name, _os.getcwd(), "full")
+            self.state.current_project = proj_name
+            self.state.project_path = _os.getcwd()
+            if not self.state.current_session:
+                self.state.new_session()
+            self.state.save()
+
         if not self.state.logged_in and not self.state.current_project:
             s.add(f"{Color.cyan()}{Style.BOLD}TrisMind DevKit v{VERSION}{Style.RESET}", navigable=False)
             s.add("", navigable=False)
@@ -103,6 +120,10 @@ class DevKitApp:
             s.add(f"  {Color.cyan()}Session{Style.RESET}    一次连续对话的上下文（可恢复）", navigable=False)
             s.add(f"  {Color.cyan()}Workspace{Style.RESET}  一次运行的产物目录（可追加或重写）", navigable=False)
             s.add("", navigable=False)
+            import os
+            cwd = os.getcwd()
+            s.add(f"  {Style.DIM}当前目录：{cwd}{Style.RESET}", navigable=False)
+            s.add("", navigable=False)
             s.add(f"{Style.DIM}下一步：{Style.RESET}", navigable=False)
             s.add(f"  {Color.green()}/login{Style.RESET}     连接到开发者中心", navigable=False)
             s.add(f"  {Color.green()}/new{Style.RESET}       新建 Agent 项目", navigable=False)
@@ -110,7 +131,13 @@ class DevKitApp:
             s.add("", navigable=False)
         elif self.state.current_project:
             s.add(f"{Color.green()}✓{Style.RESET} Detected project: {self.state.current_project}", navigable=False)
-            s.add(f"  Session: {self.state.current_session}  ·  Workspace: {self.state.current_workspace}", navigable=False)
+            ctx = self.state.session_ctx
+            ws = self.state.current_workspace or "(none)"
+            s.add(f"  Session: {self.state.current_session}  ·  ctx {ctx}%  ·  Workspace: {ws}", navigable=False)
+            s.add("", navigable=False)
+            s.add(f"{Style.DIM}  /resume        Continue last session{Style.RESET}", navigable=False)
+            s.add(f"{Style.DIM}  /run           Start a new run{Style.RESET}", navigable=False)
+            s.add(f"{Style.DIM}  /status        Show project state{Style.RESET}", navigable=False)
             s.add("", navigable=False)
 
     # ================================================================

@@ -59,6 +59,12 @@ def render_statusbar(state, width: int = 80, flash: str = "", flash_kind: str = 
         right_parts.append(state.current_session)
     if state.current_workspace:
         right_parts.append(f"{state.current_workspace}({state.workspace_mode})")
+    # 新增：ctx% 和 cost
+    ctx = state.session_ctx
+    cost = state.session_cost
+    if ctx > 0 or cost > 0:
+        right_parts.append(f"ctx {ctx}%")
+        right_parts.append(f"${cost:.2f}")
     right = f"{Style.DIM}{'  ·  '.join(right_parts)}{Style.RESET}" if right_parts else ""
 
     # 键位提示

@@ -182,6 +182,11 @@ class Handler:
         self.msg(f"            target  {path}  template={template}")
         self.msg("")
         proj = Path(path)
+        # §8.1 检测目录是否已存在且非空
+        if proj.exists() and any(proj.iterdir()):
+            self.warn(f"Directory exists and is not empty: {path}")
+            self.msg(f"  已有文件，将只创建缺失的 DevKit 文件（不覆盖现有内容）")
+            self.msg("")
         try:
             proj.mkdir(parents=True, exist_ok=True)
         except Exception as e:
@@ -358,6 +363,14 @@ class Handler:
     def cmd_run(self, args: str):
         if not self.need_project():
             return
+        # §12.1 无参时显示沿用确认
+        if not args.strip() and self.state.current_session:
+            sess = self.state.sessions.get(self.state.current_session, {})
+            ws = self.state.current_workspace
+            self.info(f"Resuming {self.state.current_session} + {ws} ({self.state.workspace_mode}) + plan:{self.state.plan_control}")
+            self.msg(f"  {Style.DIM}Last run: {sess.get('last_prompt', '(no prompt)')[:40]}{Style.RESET}")
+            # 在原型里直接继续（不做交互式 [Y/n/c]，因为没有 TTY 输入）
+            self.msg("")
         # 解析 --plan 临时档
         plan_ctrl = self.state.plan_control
         prompt = args
@@ -712,6 +725,19 @@ class Handler:
     def cmd_test(self, args: str):
         if not self.need_project():
             return
+        if "--failed" in args:
+            self.info("test.run  scope=last-failed  cases=1")
+            self.msg("")
+            self.msg(f"  {Color.green()}✓{Style.RESET} empty-keywords-should-error      1.4s")
+            self.msg("")
+            self.msg(f"  {Style.DIM}汇总：1 passed · 0 failed{Style.RESET}")
+            self.msg("")
+            return
+        if "--watch" in args:
+            self.info("test.watch  mode=enabled")
+            self.msg(f"  {Style.DIM}文件变更时自动重跑测试（Ctrl+C 停止）{Style.RESET}")
+            self.msg("")
+            return
         if args.strip().startswith("new"):
             name = args.strip()[3:].strip() or "new-case"
             self.info("test.new")
@@ -748,6 +774,8 @@ class Handler:
     # ================================================================
     def cmd_submit(self, args: str):
         if not self.need_project():
+            return
+        if not self.need_login():
             return
         if not self.need_online():
             return
@@ -800,6 +828,16 @@ class Handler:
         self.app.flash = f"SUBMITTED · v{version}"
         self.app.flash_kind = "info"
         self.app.signal_done()
+
+    def cmd_update(self, args: str):
+        self.msg(f"{Style.DIM}ℹ /update was merged into /submit in v0.4.{Style.RESET}")
+        self.msg(f"  Use:")
+        self.msg(f"    {Color.green()}/submit --bump patch{Style.RESET}              equivalent to old /update")
+        self.msg(f"    {Color.green()}/submit --version 0.1.2 --note ...{Style.RESET}")
+        self.msg("")
+        self.msg(f"{Style.DIM}Forwarding to /submit...{Style.RESET}")
+        self.msg("")
+        self.cmd_submit(args)
 
     def cmd_review(self, args: str):
         if not self.need_project():
@@ -1386,6 +1424,59 @@ class Handler:
         self.app.cursor_msg_idx = nav[-1] if nav else -1
         self.ok("Switched to NORMAL mode",
                 ["jk/↑↓ 移动 · Enter/o 展开 · c 折叠 · : ex命令 · i 回 INSERT"])
+
+    def cmd_exit(self, args: str):
+        raise SystemExit(0)
+
+    def cmd_quit(self, args: str):
+        self.cmd_exit(args)
+
+    def cmd_version(self, args: str):
+        from .. import VERSION
+        self.msg(f"DevKit v{VERSION}")
+        self.msg("")
+
+    def cmd_fork(self, args: str):
+        if not self.need_project():
+            return
+        old = self.state.current_session
+        new_id = self.state.new_session()
+        self.state.sessions[new_id]["forked_from"] = old
+        self.state.save()
+        self.ok(f"Forked session", [
+            f"From: {old}",
+            f"New:  {new_id}",
+            f"Workspace: {self.state.current_workspace}",
+        ])
+
+    def cmd_rewind(self, args: str):
+        if not self.need_project():
+            return
+        # --files 参数：只列出受影响文件
+        files_only = "--files" in args
+        self.info("rewind.list")
+        self.msg("")
+        # 列出 stream 里的变更历史（从最近的 file_write / workspace 相关 OP）
+        write_ops = [m.op for m in self.app.stream.messages
+                     if m.op and m.op.op_type in ("file_write", "workspace_snapshot")]
+        if not write_ops:
+            self.msg(f"{Style.DIM}No file changes to rewind.{Style.RESET}")
+            self.msg("")
+            self.msg(f"{Style.DIM}Suggested:{Style.RESET}")
+            self.msg(f"  {Color.green()}/diff{Style.RESET}    查看当前变更")
+            self.msg("")
+            return
+        self.msg(f"{Color.cyan()}{Style.BOLD}Rewind History{Style.RESET}")
+        self.msg("")
+        for i, op in enumerate(reversed(write_ops[-5:]), 1):
+            self.msg(f"  {i}. [{op.timestamp}] {op.label}  {op.summary}")
+        self.msg("")
+        self.msg(f"  {Style.YELLOW}⚠ 回滚仅作用于工作区文件，不影响已提交版本{Style.RESET}")
+        self.msg("")
+        self.msg(f"{Style.DIM}Suggested:{Style.RESET}")
+        self.msg(f"  {Color.green()}/rewind --files{Style.RESET}    列出受影响文件")
+        self.msg(f"  {Color.green()}/diff{Style.RESET}              查看当前变更")
+        self.msg("")
 
     # ================================================================
     # NORMAL 模式 ex 命令（: 前缀，§20.5）
