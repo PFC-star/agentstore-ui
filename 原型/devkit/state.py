@@ -55,6 +55,7 @@ class AppState:
 
     # 配置
     bell_on: bool = True
+    theme: str = "auto"  # light / dark / auto
     notify_on: bool = True
 
     # session memo（# 前缀写入）

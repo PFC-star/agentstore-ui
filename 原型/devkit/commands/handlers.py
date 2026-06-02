@@ -1173,6 +1173,116 @@ class Handler:
         self.state.save()
         self.ok("network restored, back online")
 
+    def cmd_theme(self, args: str):
+        """切换主题（P3）。/theme light | dark | auto"""
+        theme = args.strip() or "auto"
+        if theme not in ("light", "dark", "auto"):
+            self.error("Usage: /theme light | dark | auto")
+            return
+        # 原型简化：仅记录，不实际切换颜色
+        self.state.theme = theme
+        self.state.save()
+        self.ok(f"Theme set to: {theme}", ["Color scheme unchanged (prototype)"])
+
+    def cmd_config(self, args: str):
+        """配置管理（P3）。/config list / get <key> / set <key> <value>"""
+        parts = args.split(maxsplit=2)
+        if not parts or parts[0] == "list":
+            self._config_list()
+        elif parts[0] == "get" and len(parts) > 1:
+            self._config_get(parts[1])
+        elif parts[0] == "set" and len(parts) > 2:
+            self._config_set(parts[1], parts[2])
+        else:
+            self.error("Usage: /config list | get <key> | set <key> <value>")
+
+    def _config_list(self):
+        """列出所有配置。"""
+        self.msg(f"{Color.cyan()}{Style.BOLD}Configuration{Style.RESET}")
+        self.msg("")
+        config = {
+            "bell_on": self.state.bell_on,
+            "plan_control": self.state.plan_control,
+            "edit_mode": self.state.edit_mode,
+        }
+        for k, v in config.items():
+            self.msg(f"  {k:<20} {v}")
+        self.msg("")
+
+    def _config_get(self, key: str):
+        """获取配置项。"""
+        if hasattr(self.state, key):
+            self.msg(f"{key} = {getattr(self.state, key)}")
+            self.msg("")
+        else:
+            self.error(f"Unknown config key: {key}")
+
+    def _config_set(self, key: str, value: str):
+        """设置配置项。"""
+        if key == "bell_on":
+            self.state.bell_on = value.lower() in ("true", "1", "on")
+            self.state.save()
+            self.ok(f"bell_on = {self.state.bell_on}")
+        elif key == "plan_control":
+            if value in ("none", "locked", "editable"):
+                self.state.plan_control = value
+                self.state.save()
+                self.ok(f"plan_control = {value}")
+            else:
+                self.error("plan_control must be none/locked/editable")
+        else:
+            self.error(f"Config key '{key}' is read-only or unknown")
+
+    def cmd_export(self, args: str):
+        """导出 trace/session/workspace 为 JSON（P3）。"""
+        parts = args.split()
+        if not parts:
+            self.error("Usage: /export <trace|session|workspace> [id] <path>")
+            return
+
+        target = parts[0]
+        if target == "trace":
+            path = parts[1] if len(parts) > 1 else ".trismind/runs/export.json"
+            self._export_trace(path)
+        elif target == "session":
+            if len(parts) < 3:
+                self.error("Usage: /export session <id> <path>")
+                return
+            sid, path = parts[1], parts[2]
+            self._export_session(sid, path)
+        else:
+            self.error(f"Unknown target: {target}")
+
+    def _export_trace(self, path: str):
+        """导出当前 trace（OP 序列）。"""
+        import json
+        ops_data = []
+        for m in self.app.stream.messages:
+            if m.op:
+                ops_data.append({
+                    "op_type": m.op.op_type,
+                    "symbol": m.op.symbol,
+                    "label": m.op.label,
+                    "timestamp": m.op.timestamp,
+                    "duration": m.op.duration,
+                    "summary": m.op.summary,
+                })
+        full_path = os.path.join(self.state.project_path or ".", path)
+        os.makedirs(os.path.dirname(full_path), exist_ok=True)
+        with open(full_path, "w") as f:
+            json.dump({"ops": ops_data}, f, indent=2)
+        self.ok(f"Exported trace: {path}", [f"{len(ops_data)} ops"])
+
+    def _export_session(self, sid: str, path: str):
+        """导出 session 元数据。"""
+        import json
+        if sid not in self.state.sessions:
+            self.error(f"Session '{sid}' not found")
+            return
+        with open(path, "w") as f:
+            json.dump(self.state.sessions[sid], f, indent=2)
+        self.ok(f"Exported session: {sid} → {path}")
+
     def cmd_delete(self, args: str):
         """删除 session/workspace/project（P3）。"""
         parts = args.split()
