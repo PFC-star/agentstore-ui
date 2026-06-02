@@ -101,7 +101,8 @@ def main():
         from devkit.ui.waterfall import render_op
         exp = strip_ansi(render_op(sk))
         check("├─ inputs" in exp, "skill_call 展开有 inputs 树")
-        check("├─ sub_ops" in exp, "skill_call 展开有 sub_ops 树")
+        check("├─ outputs" in exp, "skill_call 展开有 outputs 树")
+        check("sub_ops" not in exp, "skill 不嵌套 sub_ops（tool 在外层）")
 
     print("\n[6] @ 文件引用")
     app.dispatch("@agent.yaml")

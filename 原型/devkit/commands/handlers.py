@@ -419,8 +419,15 @@ class Handler:
 
     def _run_plain(self, prompt: str = ""):
         """无拦截的完整 run。"""
-        for op in op_builders.build_j1_run_trace(prompt):
-            self.stream.add_op(op)
+        # 使用丰富场景的 J1 trace（三层结构 + 错误/批准/鉴权）
+        phases, ops = op_builders.build_rich_j1_trace(prompt)
+
+        # 按 Phase 分组渲染
+        for phase_name, start_idx, end_idx in phases:
+            self.stream.add_phase(phase_name)
+            for op in ops[start_idx:end_idx+1]:
+                self.stream.add_op(op)
+
         self.msg("")
         self._finish_run(prompt)
 
@@ -518,9 +525,11 @@ class Handler:
         self.msg(f"  {Color.cyan()}Artifacts (ws_001):{Style.RESET}")
         self.msg(f"    comparison-table.md      2.1 KB    /open ws_001/comparison-table.md")
         self.msg("")
-        self.msg(f"{Style.DIM}Suggested:{Style.RESET}")
+        self.msg(f"{Style.DIM}建议的下一步：{Style.RESET}")
+        self.msg(f"  {Color.green()}/normal{Style.RESET}                                 进入 NORMAL 模式查看详细 OP")
         self.msg(f"  {Color.green()}/open ws_001/comparison-table.md{Style.RESET}    查看产物")
-        self.msg(f"  {Color.green()}/test new{Style.RESET}                            为本次输入固化测试")
+        self.msg(f"  {Color.green()}/test new{Style.RESET}                             为本次输入固化测试")
+        self.msg(f"  {Color.green()}/submit --bump patch{Style.RESET}                 提交到 Agent Store")
         self.msg("")
         self.app.flash = "RUN OK · 18s · 1 artifact"
         self.app.flash_kind = "ok"
@@ -983,36 +992,77 @@ class Handler:
     # Session / Run 辅助
     # ================================================================
     def cmd_resume(self, args: str):
-        if args.strip() in ("--list", ""):
-            self.info("resume.list")
-            self.msg("")
-            if not self.state.sessions:
-                self.msg(f"{Style.DIM}No sessions to resume.{Style.RESET}\n")
-                return
-            self.msg(f"{Color.cyan()}{Style.BOLD}Available Sessions{Style.RESET}")
-            self.msg("")
-            for sid, info in self.state.sessions.items():
-                self.msg(f"  {Style.BOLD}{sid}{Style.RESET}  "
-                         f"{Style.DIM}\"{info.get('last_prompt','')}\"  "
-                         f"ctx {info.get('context_pct',0)}%  {info.get('status','')}{Style.RESET}")
-            self.msg("")
-            self.msg(f"{Style.DIM}Use /resume <id> to resume{Style.RESET}\n")
+        """恢复 session（§18.2）。支持 --list（上下文预览）、--workspace 指定 workspace。"""
+        parts = args.split()
+        if not parts or args.strip() == "--list":
+            self._resume_list()
             return
-        sid = args.split()[0]
+
+        # 解析参数
+        sid = parts[0]
+        workspace = None
+        if "--workspace" in parts:
+            idx = parts.index("--workspace")
+            if idx + 1 < len(parts):
+                workspace = parts[idx + 1]
+
         if sid not in self.state.sessions:
             self.error(f"Session '{sid}' not found", "", [("/resume --list", "list sessions")])
             return
+
         info = self.state.sessions[sid]
         self.state.current_session = sid
-        self.state.current_workspace = info.get("workspace")
+        self.state.current_workspace = workspace or info.get("workspace")
         self.state.current_project = info.get("project")
         p = self.state.get_project(self.state.current_project)
         if p:
             self.state.project_path = p["path"]
         self.state.save()
-        self.ok(f"Resumed session {sid}", [
-            f"project: {self.state.current_project}",
-            f"ctx: {info.get('context_pct',0)}%"])
+
+        details = [f"project: {self.state.current_project}",
+                   f"workspace: {self.state.current_workspace}",
+                   f"ctx: {info.get('context_pct',0)}%"]
+        if info.get("last_prompt"):
+            details.append(f'last: "{info.get("last_prompt")}"')
+        self.ok(f"Resumed session {sid}", details)
+
+    def _resume_list(self):
+        """列出可恢复 session，含上下文预览（§18.2）。"""
+        self.info("resume.list")
+        self.msg("")
+        if not self.state.sessions:
+            self.msg(f"{Style.DIM}No sessions to resume.{Style.RESET}\n")
+            return
+        self.msg(f"{Color.cyan()}{Style.BOLD}Available Sessions{Style.RESET}")
+        self.msg("")
+        for sid, info in self.state.sessions.items():
+            # 基本信息
+            status_color = {
+                "succeeded": Color.green(),
+                "failed": Color.red(),
+                "waiting": Color.yellow(),
+            }.get(info.get("status"), Color.gray())
+            status = f"{status_color}{info.get('status','unknown')}{Style.RESET}"
+
+            # 上下文预览（最后 prompt + ctx + 时间）
+            prompt = info.get("last_prompt", "(no prompt)")
+            ctx = info.get("context_pct", 0)
+            cost = info.get("cost", 0.0)
+
+            # 错误位置（如果有）
+            err_hint = ""
+            if info.get("status") == "failed":
+                err_hint = f"  {Color.red()}✗ last run failed{Style.RESET}"
+
+            self.msg(f"  {Style.BOLD}{sid}{Style.RESET}  {status}  "
+                     f"ctx {ctx}%  ${cost:.2f}")
+            self.msg(f"    {Style.DIM}\"{prompt[:40]}\"  "
+                     f"ws:{info.get('workspace','?')}{Style.RESET}{err_hint}")
+        self.msg("")
+        self.msg(f"{Style.DIM}Usage:{Style.RESET}")
+        self.msg(f"  {Color.green()}/resume <id>{Style.RESET}                恢复 session + 其原 workspace")
+        self.msg(f"  {Color.green()}/resume <id> --workspace <ws>{Style.RESET}  恢复但用指定 workspace")
+        self.msg("")
 
     def cmd_diff(self, args: str):
         if not self.need_project():
@@ -1123,6 +1173,40 @@ class Handler:
         self.state.save()
         self.ok("network restored, back online")
 
+    def cmd_delete(self, args: str):
+        """删除 session/workspace/project（P3）。"""
+        parts = args.split()
+        if not parts:
+            self.error("Usage: /delete <session|workspace|project> <id|name>")
+            return
+
+        target = parts[0]
+        if len(parts) < 2:
+            self.error(f"Usage: /delete {target} <id|name>")
+            return
+        name = parts[1]
+
+        if target == "session":
+            if name not in self.state.sessions:
+                self.error(f"Session '{name}' not found", "", [("/resume --list", "list sessions")])
+                return
+            del self.state.sessions[name]
+            self.state.save()
+            self.ok(f"Deleted session: {name}")
+        elif target == "workspace":
+            self.warn(f"Workspace deletion not implemented (would delete ws_{name})")
+        elif target == "project":
+            proj = self.state.get_project(name)
+            if not proj:
+                self.error(f"Project '{name}' not found")
+                return
+            self.state.projects = [p for p in self.state.projects if p["name"] != name]
+            self.state.save()
+            self.ok(f"Deleted project: {name}", [f"path: {proj['path']}", "Files not deleted"])
+        else:
+            self.error(f"Unknown target: {target}", "",
+                       [("/delete session <id>", ""), ("/delete project <name>", "")])
+
     def cmd_help(self, args: str):
         from ..ui.completion import ALL_COMMANDS
         self.msg(f"{Color.cyan()}{Style.BOLD}DevKit 命令清单{Style.RESET}")
@@ -1134,7 +1218,7 @@ class Handler:
             ("资源", ["/skill", "/tool", "/prompt", "/mcp"]),
             ("发布", ["/diff", "/submit", "/review"]),
             ("Session", ["/resume", "/context", "/artifacts", "/compact", "/clear", "/error"]),
-            ("其他", ["/ide", "/search", "/status", "/offline", "/retry", "/help", "/exit"]),
+            ("其他", ["/ide", "/search", "/status", "/offline", "/retry", "/normal", "/help", "/exit"]),
         ]
         desc_map = dict(ALL_COMMANDS)
         for title, cmds in groups:
@@ -1144,6 +1228,18 @@ class Handler:
             self.msg("")
         self.msg(f"  {Style.DIM}前缀：/cmd  @file  !bash  #memo   ·   Esc=NORMAL 模式{Style.RESET}")
         self.msg("")
+
+    def cmd_normal(self, args: str):
+        """手动切换到 NORMAL 模式（ESC 键的备用方案）。"""
+        if self.state.edit_mode == "NORMAL":
+            self.msg(f"{Style.DIM}Already in NORMAL mode. Press i to return to INSERT.{Style.RESET}")
+            self.msg("")
+            return
+        self.app._switch_mode("NORMAL")
+        nav = self.app.stream.navigable_ops()
+        self.app.cursor_msg_idx = nav[-1] if nav else -1
+        self.ok("Switched to NORMAL mode",
+                ["jk/↑↓ 移动 · Enter/o 展开 · c 折叠 · : ex命令 · i 回 INSERT"])
 
     # ================================================================
     # NORMAL 模式 ex 命令（: 前缀，§20.5）

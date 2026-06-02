@@ -40,10 +40,10 @@ def test_skill_call_expanded():
     check("▾ skill_call" in out, "首行显示 ▾ 展开三角")
     check("├─ inputs" in out, "有 ├─ inputs section")
     check("│  ├─ industry" in out, "inputs 下有 │  ├─ industry 嵌套")
-    check("├─ sub_ops (6)" in out, "有 sub_ops (6) section")
     check("├─ outputs" in out, "有 outputs section")
     check("└─ trace_ref" in out, "最后一项用 └─ 收尾")
-    check("tool.web_search" in out, "sub_ops 包含 tool.web_search")
+    # 修复：sub_ops 已移除，tool 在外层独立显示
+    check("sub_ops" not in out, "skill 不应嵌套 sub_ops（tool 在外层）")
 
 
 def test_skill_call_collapsed():

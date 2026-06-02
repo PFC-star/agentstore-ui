@@ -106,12 +106,15 @@ class Message:
       waterfall  一个 OP（用 op 字段承载）
       plan       Plan 审阅块（用 plan 字段承载）
       preview    artifact 预览块
+      phase      Phase 标题（三层结构第1层）
     """
     text: str = ""
     msg_type: str = "normal"
     op: Optional[OP] = None
     plan: Optional["ExecutionPlan"] = None
     is_navigable: bool = True   # NORMAL 模式下光标是否可选中
+    phase_name: str = ""        # Phase 名称（如 "Knowledge Retrieval"）
+    phase_collapsed: bool = False  # Phase 是否折叠
 
 
 # ============================================================================

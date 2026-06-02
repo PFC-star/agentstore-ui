@@ -102,3 +102,40 @@
 - P2: Ctrl+C 中断流程选项(Keep/Revert/Continue)、resume 恢复选项、错误展开完整诊断、warning OP 格式、Statusbar Run/Test/Submit 闪烁(已部分)
 - P3: /delete /export /fork /rewind /theme /config /upgrade /agent page 等剩余命令
 
+### P2 完成（2026-06-02 晚）
+全部 4 项 P2 功能完成，test_p2 全通过（10 组断言）：
+- ✓ warning OP（§13.1）：⚠ 符号，展开显示 results(部分成功) + warnings + recovered
+  - build_warning_op 已加入 op_builders，waterfall 正确渲染黄色 ⚠
+- ✓ 错误完整诊断（§13.5）：错误 OP 展开三层结构
+  - diagnosis（error_code/root_cause/impact/context）
+  - auth_event（required_scopes/bound_account/error）
+  - suggested_fix（immediate/alternative/docs）
+  - mcp_call(failed=True) 已增强，所有错误 OP 遵循此格式
+- ✓ resume 增强（§18.2）：/resume --list 上下文预览 + --workspace 指定
+  - --list 两行显示：session 状态/ctx/cost + 最后 prompt/workspace/错误提示
+  - /resume <id> --workspace <ws> 恢复但用指定 workspace
+- ✓ Ctrl+C 中断选项（§19.4）：run 进行中 Ctrl+C → K/R/C 选项
+  - K=Keep changes（保留产物结束）/ R=Revert（撤销改动）/ C=Continue（继续执行）
+  - interrupt_choice 状态 + 无效输入校验
+
+修复：
+- ESC 切换 NORMAL：增强字节检测（\x1b + chr(27) 多终端变体）
+- /normal 命令：备用切换方案（INSERT 输入 /normal 切到 NORMAL）
+
+测试结果（全套）：
+- test_waterfall / test_input / test_integration / test_p1 / test_p2: 全 PASS
+- 5 套测试共 140+ 断言全通过
+
+新增/改动文件：
+- devkit/op_builders.py（build_warning_op + mcp_call 诊断增强）
+- devkit/commands/handlers.py（cmd_resume 重写 + _resume_list + cmd_normal）
+- devkit/app.py（_handle_run_interrupt + handle_interrupt_choice + interrupt_choice 路由 + ESC 修复）
+- devkit/input/line_editor.py（normalize_readchar_key ESC 多变体检测）
+- devkit/ui/completion.py（/normal 加入命令清单）
+- devkit/tests/test_p2.py（新增）
+- P2_验证指南.md（新增）
+
+### 下一步（P3，等用户确认 P2）
+- P3: /delete /export /fork /rewind /theme /config /upgrade /agent /page /memory /alias 等剩余命令
+- 已完成 P0（瀑布流/前缀/补全/NORMAL键位/核心命令）+ P1（plan编辑/ex命令/user_interaction/动画）+ P2（warning/错误诊断/resume/Ctrl+C）
+

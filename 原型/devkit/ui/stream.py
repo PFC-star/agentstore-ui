@@ -25,6 +25,11 @@ class Stream:
     def add_op(self, op: OP):
         self.messages.append(Message(msg_type="waterfall", op=op, is_navigable=True))
 
+    def add_phase(self, phase_name: str):
+        """添加 Phase 标题（三层结构第1层）。"""
+        self.messages.append(Message(msg_type="phase", phase_name=phase_name,
+                                     text=phase_name, is_navigable=False))
+
     def add_plan(self, plan: ExecutionPlan):
         self.messages.append(Message(msg_type="plan", plan=plan, is_navigable=True))
 
@@ -55,7 +60,10 @@ class Stream:
         for i, m in enumerate(visible):
             actual_idx = start + i
             is_cursor = normal_mode and (actual_idx == cursor_msg_idx)
-            if m.msg_type == "waterfall" and m.op:
+            if m.msg_type == "phase":
+                # Phase 标题（三层结构第1层，不可导航）
+                out.append(f"{Color.cyan()}{Style.BOLD}▸ Phase: {m.phase_name}{Style.RESET}")
+            elif m.msg_type == "waterfall" and m.op:
                 out.append(render_op(m.op, is_cursor=is_cursor))
             elif m.msg_type == "plan" and m.plan:
                 out.append(render_plan(m.plan))

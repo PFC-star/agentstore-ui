@@ -117,6 +117,7 @@ ALL_COMMANDS: List[Tuple[str, str]] = [
     ("/skip", "Skip current interaction"),
     ("/offline", "Offline status"),
     ("/retry", "Retry after network recovery"),
+    ("/normal", "Switch to NORMAL mode"),
     ("/exit", "Exit DevKit"),
     ("/quit", "Exit DevKit"),
 ]

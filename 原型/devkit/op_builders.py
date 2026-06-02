@@ -51,47 +51,60 @@ def build_knowledge_retrieval(ts="09:42:00.347", query="AI 编程助手 竞品 �
     return op
 
 
-def build_skill_call(ts="09:42:02.450", name="research_planner") -> OP:
+def build_skill_call(ts="09:42:02.450", name="research_planner", duration="1.8s") -> OP:
+    """skill_call OP（§13.1）。
+
+    注意：skill 调用的 tool 应作为外层独立 OP，不嵌在 sub_ops section 里。
+    """
     op = OP(op_type="skill_call", symbol="✓", label="skill_call",
-            summary=name, duration="1.8s", timestamp=ts, op_id="event_04",
+            summary=name, duration=duration, timestamp=ts, op_id=f"skill_{name}",
             trace_ref=".trismind/runs/run_001/trace.jsonl#L42-L89")
     inputs = op.add_section("inputs")
     inputs.leaf("industry", '"AI 编程助手"')
     inputs.leaf("keywords", '["Cursor", "Copilot", "Claude Code"]')
     inputs.leaf("knowledge_hits", "[doc_001, doc_008, doc_015, ...]")
-    sub = op.add_section("sub_ops", " (6)")
-    sub.leaf("[09:42:02.520] ▸ tool.web_search", 'q="Cursor AI"      1.2s')
-    sub.leaf("[09:42:03.740] ▸ tool.web_search", 'q="GitHub Copilot" 0.9s')
-    sub.leaf("[09:42:04.650] ▸ tool.web_search", 'q="Claude Code"    1.1s')
-    sub.leaf("[09:42:05.760] ▸ tool.url_fetcher", "cursor.com         0.8s")
-    sub.leaf("[09:42:06.580] ▸ tool.url_fetcher", "github.com/...     0.6s")
-    sub.leaf("[09:42:07.190] ▸ tool.url_fetcher", "anthropic.com/...  0.7s")
     outputs = op.add_section("outputs")
     outputs.leaf("items_collected", "3")
     outputs.leaf("dedup_applied", "yes (merged 2 duplicate URLs)")
     outputs.leaf("result_summary", '"3 products: Cursor, Copilot, Claude Code"')
-    op.add_section("duration", "1.8s")
+    op.add_section("duration", duration)
     op.add_section("trace_ref", op.trace_ref)
     return op
 
 
-def build_tool_call(ts="09:42:02.520", query="Cursor AI") -> OP:
-    op = OP(op_type="tool_call", symbol="✓", label="tool.web_search",
-            summary=f'q="{query}"', duration="1.2s", timestamp=ts, op_id="event_05",
+def build_tool_call(ts="09:42:02.520", query="Cursor AI", label="tool.web_search") -> OP:
+    """tool_call OP（§13.1）。支持 web_search / url_fetcher 等不同工具。"""
+    op = OP(op_type="tool_call", symbol="✓", label=label,
+            summary=f'q="{query}"', duration="1.2s", timestamp=ts,
+            op_id=f"tool_{ts.replace(':','').replace('.','')}",
             trace_ref=".trismind/runs/run_001/trace.jsonl#L43")
-    req = op.add_section("request")
-    req.leaf("endpoint", "https://api.bing.microsoft.com/v7.0/search")
-    req.leaf("method", "GET")
-    req.leaf("params", 'q="Cursor AI editor" count=10 mkt=en-US')
-    req.leaf("auth", "BING_API_KEY (masked)")
-    resp = op.add_section("response")
-    resp.leaf("status", "200 OK")
-    resp.leaf("hits", "10")
-    resp.leaf("top_result", 'cursor.com "Cursor - The AI-first Code Editor"')
-    resp.leaf("body_size", "8.4 KB")
+
+    if "url_fetcher" in label:
+        # url_fetcher 工具的展开格式
+        req = op.add_section("request")
+        req.leaf("url", query)
+        req.leaf("method", "GET")
+        req.leaf("timeout", "5s")
+        resp = op.add_section("response")
+        resp.leaf("status", "200 OK")
+        resp.leaf("content_type", "text/html; charset=utf-8")
+        resp.leaf("body_size", "42 KB")
+    else:
+        # web_search 工具的展开格式
+        req = op.add_section("request")
+        req.leaf("endpoint", "https://api.bing.microsoft.com/v7.0/search")
+        req.leaf("method", "GET")
+        req.leaf("params", f'q="{query}" count=10 mkt=en-US')
+        req.leaf("auth", "BING_API_KEY (masked)")
+        resp = op.add_section("response")
+        resp.leaf("status", "200 OK")
+        resp.leaf("hits", "10")
+        resp.leaf("top_result", f'{query.split()[0].lower()}.com')
+        resp.leaf("body_size", "8.4 KB")
+
     se = op.add_section("side_effects")
-    se.leaf("network", "api.bing.microsoft.com (allowed by policy)")
-    se.leaf("cost", "$0.002 (API call)")
+    se.leaf("network", "allowed by policy")
+    se.leaf("cost", "$0.002")
     op.add_section("duration", "1.2s")
     op.add_section("trace_ref", op.trace_ref)
     return op
@@ -111,15 +124,27 @@ def build_mcp_call(ts="09:42:01.058", failed=True) -> OP:
     req.leaf("title", '"[Bench] AI 编程助手 竞品对照表"')
     req.leaf("labels", "[bench, auto]")
     req.leaf("body", "(2.1 KB, from ws_001/comparison-table.md)")
-    auth = op.add_section("auth_event")
-    auth.leaf("required_scopes", "[repo.issues.create, repo.read]")
-    auth.leaf("bound_account", "(none)")
-    auth.leaf("error", "CONNECTION_REQUIRED")
-    op.add_section("suggested_fix", "/mcp auth github")
-    op.add_section("trace_ref", op.trace_ref)
     if failed:
+        # 完整错误诊断（§13.5）
+        diag = op.add_section("diagnosis")
+        diag.leaf("error_code", "CONNECTION_REQUIRED")
+        diag.leaf("root_cause", "github.default connection not bound")
+        diag.leaf("impact", "cannot create issues on GitHub")
+        diag.leaf("context", "skill:publish_issue called mcp.github.create_issue")
+        auth = op.add_section("auth_event")
+        auth.leaf("required_scopes", "[repo.issues.create, repo.read]")
+        auth.leaf("bound_account", "(none)")
+        auth.leaf("error", "CONNECTION_REQUIRED")
+        fix = op.add_section("suggested_fix")
+        fix.leaf("immediate", "/mcp auth github")
+        fix.leaf("alternative", "/mcp add github (if not installed)")
+        fix.leaf("docs", "https://docs.trismind.com/mcp/github")
         op.inline_hint = ["CONNECTION_REQUIRED: github.default not bound",
                           "   → /mcp auth github"]
+    else:
+        op.add_section("status", "200 OK")
+        op.add_section("issue_url", "https://github.com/alice/agent-bench/issues/42")
+    op.add_section("trace_ref", op.trace_ref)
     return op
 
 
@@ -204,17 +229,97 @@ def build_run_end(ts="09:42:30.580", turn=1, failed=False) -> OP:
     return op
 
 
+def build_warning_op(ts="09:42:15.000", op_type="tool_call", label="tool.web_search") -> OP:
+    """构造 ⚠ warning OP（§13.1）：部分成功但有警告。"""
+    op = OP(op_type=op_type, symbol="⚠", label=label,
+            summary="partial success", duration="2.1s", timestamp=ts,
+            op_id="event_warn")
+    op.add_section("status", "completed with warnings")
+    results = op.add_section("results", " (2/3)")
+    results.leaf("hit_1", "cursor.com (200 OK)")
+    results.leaf("hit_2", "github.com (200 OK)")
+    warnings = op.add_section("warnings", " (1)")
+    warnings.leaf("hit_3_timeout", "anthropic.com timed out after 5s")
+    op.add_section("recovered", "yes (returned 2/3 results)")
+    op.inline_hint = ["⚠ 1/3 requests timed out, returned partial results"]
+    return op
+
+
 # 完整 J1 run trace（用于 /run 演示）
 def build_j1_run_trace(prompt: str = "") -> list:
-    """构造 J1 旅程的完整 OP 序列。"""
+    """构造 J1 旅程的完整 OP 序列。
+
+    skill 调用的 tool 作为外层独立 OP，按时间顺序平铺（非嵌套）。
+    """
     return [
         build_session_start(),
         build_prompt_rendered(),
         build_knowledge_retrieval(query=prompt or "AI 编程助手 竞品"),
-        build_skill_call(name="research_planner"),
-        build_tool_call(query="Cursor AI"),
-        build_skill_call(ts="09:42:08.000", name="table_composer"),
+        # research_planner skill 开始（调用 6 个 tool）
+        build_skill_call(ts="09:42:02.450", name="research_planner", duration="1.8s"),
+        # skill 内部调用的 tool（外层独立 OP）
+        build_tool_call(ts="09:42:02.520", query="Cursor AI"),
+        build_tool_call(ts="09:42:03.740", query="GitHub Copilot"),
+        build_tool_call(ts="09:42:04.650", query="Claude Code"),
+        build_tool_call(ts="09:42:05.760", query="cursor.com", label="tool.url_fetcher"),
+        build_tool_call(ts="09:42:06.580", query="github.com/features/copilot", label="tool.url_fetcher"),
+        build_tool_call(ts="09:42:07.190", query="anthropic.com/claude-code", label="tool.url_fetcher"),
+        # table_composer skill
+        build_skill_call(ts="09:42:08.000", name="table_composer", duration="1.0s"),
         build_tdc_decision(),
         build_file_write(),
         build_run_end(),
     ]
+
+
+def build_rich_j1_trace(prompt: str = "") -> list:
+    """构造丰富场景的 J1 run trace（三层结构 + 错误/批准/鉴权）。
+
+    返回 (phases, ops) 元组：
+    - phases: [(phase_name, start_idx, end_idx), ...]
+    - ops: [OP, OP, ...]
+    """
+    ops = [
+        # Phase 1: Session Setup
+        build_session_start(),
+        build_prompt_rendered(),
+
+        # Phase 2: Knowledge Retrieval
+        build_knowledge_retrieval(query=prompt or "AI 编程助手 竞品"),
+
+        # Phase 3: Research & Data Collection
+        build_skill_call(ts="09:42:02.450", name="research_planner", duration="1.8s"),
+        build_tool_call(ts="09:42:02.520", query="Cursor AI"),
+        build_tool_call(ts="09:42:03.740", query="GitHub Copilot"),
+        build_tool_call(ts="09:42:04.650", query="Claude Code"),
+
+        # Phase 4: External Auth Required（鉴权失败场景）
+        build_mcp_call(ts="09:42:05.100", failed=True),  # GitHub auth 失败
+        build_user_interaction(ts="09:42:05.200", waiting=False),  # 用户批准 (y)
+        build_mcp_call(ts="09:42:05.800", failed=False),  # 重试成功
+
+        # Phase 5: Content Fetching（含 warning）
+        build_tool_call(ts="09:42:06.100", query="cursor.com", label="tool.url_fetcher"),
+        build_warning_op(ts="09:42:06.800", label="tool.url_fetcher"),  # anthropic.com timeout
+
+        # Phase 6: Composition
+        build_skill_call(ts="09:42:08.000", name="table_composer", duration="1.0s"),
+        build_tdc_decision(),
+        build_file_write(),
+
+        # Phase 7: Completion
+        build_run_end(),
+    ]
+
+    # Phase 分组定义（phase_name, start_idx, end_idx）
+    phases = [
+        ("Session Setup", 0, 1),
+        ("Knowledge Retrieval", 2, 2),
+        ("Research & Data Collection", 3, 6),
+        ("External Auth Required", 7, 9),
+        ("Content Fetching", 10, 11),
+        ("Composition", 12, 14),
+        ("Completion", 15, 15),
+    ]
+
+    return phases, ops

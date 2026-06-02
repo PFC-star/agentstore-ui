@@ -34,6 +34,10 @@ class DevKitApp:
         self.comp_index = 0
         self.comp_open = False
 
+        # 命令历史（↑↓ 导航）
+        self.command_history = []
+        self.history_index = -1  # -1=当前输入，0..N-1=历史
+
         # 闪烁状态
         self.flash = ""
         self.flash_kind = ""
@@ -85,6 +89,11 @@ class DevKitApp:
     # ================================================================
     def show_banner(self):
         s = self.stream
+        # 启动时重置 run_state（避免残留 running/waiting）
+        if self.state.run_state in ("running", "waiting", "interrupt_choice"):
+            self.state.run_state = "idle"
+            self.state.save()
+
         if not self.state.logged_in and not self.state.current_project:
             s.add(f"{Color.cyan()}{Style.BOLD}TrisMind DevKit v{VERSION}{Style.RESET}", navigable=False)
             s.add("", navigable=False)
@@ -111,7 +120,20 @@ class DevKitApp:
         raw = raw.rstrip("\n")
         if not raw.strip():
             return
+
+        # 保存到命令历史（避免重复）
+        if raw.strip() and (not self.command_history or self.command_history[-1] != raw):
+            self.command_history.append(raw)
+            if len(self.command_history) > 100:  # 限制历史长度
+                self.command_history.pop(0)
+        self.history_index = -1  # 重置历史指针
+
         self.last_input = raw
+
+        # interrupt_choice 待选：K/R/C 直接处理（§19.4）
+        if self.state.run_state == "interrupt_choice":
+            self.handle_interrupt_choice(raw)
+            return
 
         # user_interaction 待答：纯应答（非 / 命令）直接交给 resolver（§13.4）
         if self.pending_interaction and not raw.startswith("/"):
@@ -234,6 +256,47 @@ class DevKitApp:
         pass
 
     # ================================================================
+    # Ctrl+C 中断处理（§19.4）
+    # ================================================================
+    def _handle_run_interrupt(self):
+        """Run 进行中 Ctrl+C → 弹选项：Keep/Revert/Continue。"""
+        self.stream.add(f"{Color.yellow()}{Style.BOLD}⚠ Ctrl+C interrupted{Style.RESET}",
+                        navigable=False)
+        self.stream.add("", navigable=False)
+        self.stream.add(f"  {Color.cyan()}Run 进行中被中断，选择操作：{Style.RESET}", navigable=False)
+        self.stream.add(f"    {Color.green()}K{Style.RESET} Keep changes     保留已产生的文件并结束 run", navigable=False)
+        self.stream.add(f"    {Color.red()}R{Style.RESET} Revert changes   撤销本次 run 的所有文件改动", navigable=False)
+        self.stream.add(f"    {Color.blue()}C{Style.RESET} Continue         忽略中断，继续执行", navigable=False)
+        self.stream.add("", navigable=False)
+        # 进入中断选择等待
+        self.state.run_state = "interrupt_choice"
+        self.state.save()
+
+    def handle_interrupt_choice(self, choice: str):
+        """处理 Ctrl+C 中断后的选择（K/R/C）。由 dispatch 路由。"""
+        choice = choice.strip().upper()
+        if choice not in ("K", "R", "C"):
+            self.handler.msg(f"{Color.red()}无效选项，请输入 K/R/C{Style.RESET}")
+            self.handler.msg("")
+            return
+        if choice == "K":
+            self.handler.ok("Keep changes", ["run 已终止，保留产物"])
+            self.state.run_state = "idle"
+        elif choice == "R":
+            self.handler.info("Revert changes")
+            self.handler.msg("            回滚本次 run 的文件改动...")
+            self.handler.msg("")
+            # 这里应该真实回滚（git restore / 删除 workspace 产物）
+            # 原型简化：仅标记
+            self.handler.ok("Reverted", ["本次 run 的改动已撤销"])
+            self.state.run_state = "idle"
+        elif choice == "C":
+            self.handler.info("Continue run")
+            self.handler.msg("")
+            self.state.run_state = "running"
+        self.state.save()
+
+    # ================================================================
     # 模式切换（带 3 帧动画，§2.1）
     # ================================================================
     def _switch_mode(self, target: str):
@@ -265,7 +328,10 @@ class DevKitApp:
         print(render_topbar(self.state))
         print()
         normal = self.state.edit_mode == "NORMAL"
-        print(self.stream.render(max_lines=20, cursor_msg_idx=self.cursor_msg_idx,
+        # NORMAL 模式显示更多行（支持完整瀑布流查看）
+        max_lines = 50 if normal else 20
+        print(self.stream.render(max_lines=max_lines,
+                                 cursor_msg_idx=self.cursor_msg_idx,
                                  normal_mode=normal))
         print()
         # 闪烁
@@ -365,9 +431,25 @@ class DevKitApp:
         elif act.kind == "nav_down":
             if self.comp_open:
                 self.comp_index = (self.comp_index + 1) % len(self.completions)
+            else:
+                # 无补全：向下导航历史（更新的命令）
+                if self.history_index > 0:
+                    self.history_index -= 1
+                    le.set_text(self.editor, self.command_history[self.history_index])
+                elif self.history_index == 0:
+                    self.history_index = -1
+                    le.set_text(self.editor, "")
         elif act.kind == "nav_up":
             if self.comp_open:
                 self.comp_index = (self.comp_index - 1) % len(self.completions)
+            else:
+                # 无补全：向上导航历史（更旧的命令）
+                if self.history_index == -1 and self.command_history:
+                    self.history_index = len(self.command_history) - 1
+                    le.set_text(self.editor, self.command_history[self.history_index])
+                elif self.history_index > 0:
+                    self.history_index -= 1
+                    le.set_text(self.editor, self.command_history[self.history_index])
         elif act.kind == "cancel":
             self.comp_open = False
             self.completions = []
@@ -378,8 +460,12 @@ class DevKitApp:
         elif act.kind == "recall":
             le.set_text(self.editor, self.last_input)
         elif act.kind == "interrupt":
-            le.set_text(self.editor, "")
-            self.comp_open = False
+            # Ctrl+C 中断处理（§19.4）
+            if self.state.run_state == "running":
+                self._handle_run_interrupt()
+            else:
+                le.set_text(self.editor, "")
+                self.comp_open = False
         elif act.kind == "eof":
             self.running = False
         else:
@@ -484,12 +570,16 @@ class DevKitApp:
             m = self.stream.messages[self.cursor_msg_idx]
             if m.op and m.op.sections:
                 m.op.expanded = not m.op.expanded
+                # 立即刷新显示
+                self.render()
 
     def _set_expand(self, value):
         if 0 <= self.cursor_msg_idx < len(self.stream.messages):
             m = self.stream.messages[self.cursor_msg_idx]
             if m.op:
                 m.op.expanded = value
+                # 立即刷新显示
+                self.render()
 
     def _jump(self, indices, direction):
         if not indices:

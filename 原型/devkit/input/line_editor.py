@@ -156,6 +156,9 @@ def set_text(state: EditorState, text: str):
 # ---- readchar 适配层（真实运行时用）----
 def normalize_readchar_key(key: str) -> str:
     """把 readchar.readkey() 的返回归一化为本模块的按键常量。"""
+    # 多种 ESC 变体检测（不同终端返回不同）
+    if key == "\x1b" or (len(key) == 1 and ord(key) == 27):
+        return KEY_ESC
     try:
         import readchar
         rk = readchar.key
