@@ -98,6 +98,35 @@
 - devkit/app.py（ex_active 输入循环、_switch_mode 动画、pending_interaction 路由、waiting 输入栏）
 - devkit/tests/test_p1.py（新增）
 
+### 下一步（P3，等用户确认 P2）
+- P3: /delete /export /fork /rewind /theme /config /upgrade /agent /page /memory /alias 等剩余命令
+
+### P3 完成（2026-06-02 深夜）
+全部 5 项 P3 核心命令完成，test_p3 全通过（18 组断言）：
+- ✓ /delete（删除 session/project）：/delete session <id> / project <name>
+- ✓ /export（导出 trace/session）：/export trace <path> / session <id> <path>，JSON 格式
+- ✓ /config（配置管理）：list/get/set，支持 bell_on / plan_control 等配置项
+- ✓ /theme（主题切换）：light/dark/auto，state 持久化
+- ✓ /alias（命令别名）：/alias <name> <command>，支持列出和创建别名
+- ✓ /page（分页提示）：引导用 NORMAL 模式 jk 导航
+
+新增/改动文件：
+- devkit/commands/handlers.py（新增 6 个 cmd_* 方法）
+- devkit/state.py（theme 字段 + aliases 字段）
+- devkit/tests/test_p3.py（新增）
+
+测试结果（全套）：
+- test_waterfall / test_input / test_integration / test_p1 / test_p2 / test_p3: 全 PASS
+- 6 套测试共 176 断言全通过
+
+Git 提交：
+- 9b06640: feat(P3): 实现 /delete /export /config /theme 命令（已推送到 GitHub）
+
+### 下一步（P4/优化，等用户确认 P3）
+- P4 性能优化：大 trace 渲染性能、内存占用优化
+- P4 交互增强：更多 NORMAL 键位、更好的错误提示
+- 剩余 P3 命令：/fork /rewind /memory /upgrade 等（非核心）
+
 ### 下一步（P2/P3，等用户确认 P1）
 - P2: Ctrl+C 中断流程选项(Keep/Revert/Continue)、resume 恢复选项、错误展开完整诊断、warning OP 格式、Statusbar Run/Test/Submit 闪烁(已部分)
 - P3: /delete /export /fork /rewind /theme /config /upgrade /agent page 等剩余命令

@@ -1173,6 +1173,42 @@ class Handler:
         self.state.save()
         self.ok("network restored, back online")
 
+    def cmd_page(self, args: str):
+        """分页查看长输出（P3）。/page up | down | top | bottom"""
+        direction = args.strip() or "down"
+        # 原型简化：提示用 NORMAL 模式 + jk 导航
+        self.msg(f"{Style.DIM}Tip: 使用 /normal 进入 NORMAL 模式，jk 上下移动，gg/G 顶底{Style.RESET}")
+        self.msg("")
+
+    def cmd_alias(self, args: str):
+        """命令别名（P3）。/alias <name> <command>"""
+        if not args.strip():
+            self._alias_list()
+            return
+        parts = args.split(maxsplit=1)
+        if len(parts) < 2:
+            self.error("Usage: /alias <name> <command>")
+            return
+        name, cmd = parts
+        if not hasattr(self.state, 'aliases'):
+            self.state.aliases = {}
+        self.state.aliases[name] = cmd
+        self.state.save()
+        self.ok(f"Alias created: {name} → {cmd}")
+
+    def _alias_list(self):
+        """列出所有别名。"""
+        aliases = getattr(self.state, 'aliases', {})
+        if not aliases:
+            self.msg(f"{Style.DIM}No aliases defined.{Style.RESET}")
+            self.msg("")
+            return
+        self.msg(f"{Color.cyan()}{Style.BOLD}Aliases{Style.RESET}")
+        self.msg("")
+        for name, cmd in aliases.items():
+            self.msg(f"  {Color.green()}{name:<12}{Style.RESET} → {cmd}")
+        self.msg("")
+
     def cmd_theme(self, args: str):
         """切换主题（P3）。/theme light | dark | auto"""
         theme = args.strip() or "auto"
