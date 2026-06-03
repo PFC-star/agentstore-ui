@@ -3374,6 +3374,158 @@ J2 完成：从收到反馈、离线开发、IDE 协作、误操作回滚、sess
 ---
 
 
+## 24. 命令作用域系统与交互补充说明（v0.4 补充）
+
+> 本章是对 v0.4 设计文档的重要补充，澄清命令作用域、层级导航、键位、路径补全等细节。
+
+### 24.1 命令作用域分层
+
+DevKit 有三个作用域层，命令只在合法作用域内响应，跨域调用给出引导错误：
+
+| 作用域 | 描述 | 进入方式 |
+|---|---|---|
+| **全局层（Global）** | 未绑定任何项目 | 启动后默认 |
+| **项目层（Project）** | 已打开/新建 Agent 项目 | `/new` `/open` `/resume` 进入 |
+| **运行层（Run）** | `/run` 正在执行中 | `/run` 触发 |
+
+**全局层可用命令**（在项目层/运行层也可用）：
+```
+/login  /register  /logout
+/status  /help  /version  /upgrade
+/config  /theme  /search  /alias
+/new  /open                      ← 全局层主要入口
+/exit  /quit                     ← 退出到上一层（全局层退出整个程序）
+```
+
+**项目层新增命令**（进入项目后才可用）：
+```
+/run  /test  /build
+/edit  /init  /doctor  /env
+/skill  /tool  /prompt
+/mcp  /plan
+/diff  /submit  /review
+/resume  /fork  /rewind  /compact
+/context  /artifacts  /export  /delete
+/ide  /diff  /close              ← /close 退出当前项目，回到全局层
+```
+
+**运行层新增命令**（/run 进行中才有意义）：
+```
+/approve  /reject  /skip
+普通文本输入  ← 追加为下一轮 prompt
+```
+
+**运行层禁用命令**（/run 进行中不可用，给出引导）：
+```
+/submit  /build  /test  /edit  /doctor
+```
+
+### 24.2 /exit 与 /close 的层级语义
+
+v0.4 补充：退出命令应退出**当前层级**，而不是始终退出整个程序：
+
+| 当前层级 | `/exit` 或 `Ctrl+D` 行为 |
+|---|---|
+| 运行层（run 进行中）| 等同 Ctrl+C，中断 run，回到项目层 |
+| 项目层 | 保存 session 状态，回到全局层（显示无项目 banner）|
+| 全局层 | 退出整个程序 |
+
+新增命令：
+- `/close` — 关闭当前项目，回到全局层（不退出程序）
+- `/exit` 在项目层 = `/close`
+
+### 24.3 /open 命令语义澄清
+
+`/open` 有两种用途，通过参数类型区分：
+
+**全局层/项目层**：`/open` 无参数 → 打开项目选择器（最近项目列表）
+**项目层**：`/open <file-path>` → 在 IDE 或 $EDITOR 中预览文件，支持路径补全
+
+**不合法的调用**：
+- `/open agent.yaml` 在全局层 → 提示"需要先打开项目"
+- `/open` 在全局层无项目时 → 显示最近项目列表（同 §8.2）
+
+### 24.4 NORMAL 模式键位修订
+
+以下修订覆盖 §3.4：
+
+```text
+基本移动        j / ↓          下一项（向下）
+                k / ↑          上一项（向上）
+                gg / G          顶部 / 底部
+                Ctrl+D / Ctrl+U 半屏向下 / 向上
+展开折叠        Enter / o       展开当前 OP（有 sections 时）
+                c               折叠当前 OP
+                Esc             折叠当前 OP 并回 INSERT
+跳转            E               下一个错误 ✗
+                Shift+E         上一个错误 ✗
+                W               下一个警告 ⚠
+                T               打开当前光标处 OP 的 trace 引用
+搜索            /pattern        增量搜索，Enter 确认，Esc 取消
+                n / N           下/上一个匹配
+ex 命令         :w <path>       导出 trace
+                :diff           打开 diff
+                :q              回到 INSERT
+帮助            ?               显示键位 cheat-sheet
+```
+
+**光标高亮规则**：当前选中 OP 用明显的绿色背景 + 白色文字区分（非仅前缀符号）。
+
+### 24.5 workspace 与 session 选择器（/run 时）
+
+`/run` 无参数时，**先显示选择器**，再执行：
+
+```text
+Select session:
+  ● sess_042   "上次跑通的 prompt..."  ctx 41%  ws_008    2h ago  ← 默认选中
+  ○ sess_017   "首次运行..."           ctx 78%  missing   1 day ago
+  + New session (新建 session)
+
+  ↑↓/jk 移动   Enter 选中   Tab 展开详情   Esc 取消
+```
+
+选定 session 后，显示 workspace 选择器：
+
+```text
+Select workspace:
+  ● ws_008   append   12 artifacts   2h ago  ← 默认选中（上次使用的）
+  ○ ws_003   write    4 artifacts    yesterday
+  + New workspace (append)
+  + New workspace (write)
+
+  ↑↓/jk 移动   Tab 切换 append/write 模式   Enter 确认
+```
+
+**默认行为**：第一个选项永远是"上次使用的"，直接回车即可沿用。
+
+### 24.6 路径参数自动补全
+
+所有接受文件/目录路径的参数都应支持 Tab 补全，补全规则与 `@` 前缀相同：
+
+- `/open <path>` — 项目内文件路径补全
+- `/edit <path>` — 同上
+- `/export trace <path>` — 输出路径补全（可输入新路径）
+- `/run @<path>` — 已支持（§5.1）
+
+补全触发：输入路径前缀后按 Tab 或继续输入自动弹出下拉。
+
+### 24.7 错误定位修订（E 键）
+
+NORMAL 模式 E 键跳转时：
+1. 当前光标位置之后的下一个 `✗` OP
+2. 若光标已在最后一个 `✗` OP，循环跳回第一个
+3. 跳转后当前 OP 自动展开（显示完整诊断）
+4. 无错误时底部显示 `No errors found`
+
+T 键打开 trace：
+1. 找到当前光标 OP 的 `trace_ref` 字段
+2. 已连 IDE → IDE 打开
+3. 否则 → `$EDITOR` 打开
+4. 无 trace_ref → 显示 `No trace reference for this OP`
+
+---
+
+
 ## 修订记录
 
 - v0.4（2026-05-31）：心智模型重构 —— 页面化 → REPL；二模 → 双模（INSERT/NORMAL，取消 PLAN）；**完全取消 AI 辅助开发能力**，DevKit 退回纯工程化工具链（骨架/运行/测试/提交/trace/MCP）；`/update` 合并入 `/submit`；命令补全 UI 细化；启动方式扩展（cwd 识别 + `--resume`）；中断恢复语义分层；Bell + 通知；`/configure` 删除（拆分为 `/init` `/doctor` `/edit`）；Waterfall 视觉脱离 P05 原型风格；统一错误模板；**新增 §23 典型开发者旅程**（开发者手动编辑流程）。

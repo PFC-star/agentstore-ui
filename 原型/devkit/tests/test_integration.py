@@ -127,6 +127,8 @@ def main():
     check(gh.get("authenticated"), "github MCP 已鉴权")
 
     print("\n[10] /submit + /review")
+    # run 完成后重置 run_state（模拟用户在 run 完成后再 /submit）
+    app.state.run_state = "idle"
     app.dispatch("/submit --bump patch --note test")
     check(app.state.current_version == "0.1.1", "版本 bump 到 0.1.1")
     check(app.state.review_status == "pending_review", "review 状态 pending")
