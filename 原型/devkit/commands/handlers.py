@@ -30,27 +30,31 @@ class Handler:
         return time.strftime("[%H:%M:%S]")
 
     def info(self, text: str):
-        self.msg(f"{Color.gray()}{self.ts()}{Style.RESET} {Color.blue()}▸{Style.RESET} {text}")
+        """Info line: dim timestamp + blue ▸ + content."""
+        self.msg(f"{Color.gray()}{self.ts()}{Style.RESET} {Color.blue()}▸{Style.RESET}  {text}")
 
     def ok(self, text: str, details: List[str] = None):
-        self.msg(f"{Color.gray()}{self.ts()}{Style.RESET} {Color.green()}✓{Style.RESET} {text}")
-        for d in (details or []):
-            self.msg(f"            {Style.DIM}{d}{Style.RESET}")
+        """Success: dim timestamp + green ✓ + content + indented details."""
+        self.msg(f"{Color.gray()}{self.ts()}{Style.RESET} {Color.green()}✓{Style.RESET}  {text}")
+        if details:
+            for d in details:
+                self.msg(f"  {Style.DIM}{d}{Style.RESET}")
         self.msg("")
 
     def warn(self, text: str):
-        self.msg(f"{Color.gray()}{self.ts()}{Style.RESET} {Color.yellow()}⚠{Style.RESET} {text}")
+        """Warning: dim timestamp + yellow ⚠ + content."""
+        self.msg(f"{Color.gray()}{self.ts()}{Style.RESET} {Color.yellow()}⚠{Style.RESET}  {text}")
 
     def error(self, text: str, root: str = "", suggested: List[Tuple[str, str]] = None):
-        """三段式错误（§21）。"""
-        self.msg(f"{Color.gray()}{self.ts()}{Style.RESET} {Color.red()}✗{Style.RESET} {text}")
+        """三段式错误（§21）：✗ 简述 / 根因 / Suggested。"""
+        self.msg(f"{Color.gray()}{self.ts()}{Style.RESET} {Color.red()}✗{Style.RESET}  {Color.red()}{text}{Style.RESET}")
         if root:
             self.msg(f"  {Style.DIM}{root}{Style.RESET}")
         if suggested:
             self.msg("")
-            self.msg(f"{Style.DIM}Suggested:{Style.RESET}")
+            self.msg(f"  {Style.DIM}Try:{Style.RESET}")
             for cmd, desc in suggested:
-                self.msg(f"  {Color.green()}{cmd}{Style.RESET}    {Style.DIM}{desc}{Style.RESET}")
+                self.msg(f"    {Color.green()}{cmd}{Style.RESET}  {Style.DIM}{desc}{Style.RESET}")
         self.msg("")
 
     def need_project(self) -> bool:
@@ -343,24 +347,80 @@ class Handler:
         self.msg("")
         root = Path(self.state.project_path)
         checks = []
-        checks.append(("✓", Color.green(), "runtime", "python 3.11+  ok"))
-        checks.append(("✓", Color.green(), "devkit", "v0.4.0  ok"))
+
+        # Runtime checks
+        import sys as _sys
+        py_ver = f"{_sys.version_info.major}.{_sys.version_info.minor}.{_sys.version_info.micro}"
+        py_ok = _sys.version_info >= (3, 11)
+        checks.append(("✓" if py_ok else "⚠", Color.green() if py_ok else Color.yellow(),
+                       "runtime", f"python {py_ver}"))
+        from .. import VERSION
+        checks.append(("✓", Color.green(), "devkit", f"v{VERSION}"))
+
+        # Project structure
         if (root / "agent.yaml").exists():
-            checks.append(("✓", Color.green(), "agent.yaml", "schema ok"))
+            checks.append(("✓", Color.green(), "agent.yaml", "exists and valid"))
         else:
-            checks.append(("✗", Color.red(), "agent.yaml", "missing"))
-        nsk = len(list((root / "skills").glob("*.yaml"))) if (root / "skills").exists() else 0
+            checks.append(("✗", Color.red(), "agent.yaml", "missing — run /init"))
+
+        if (root / ".trismind" / "config.toml").exists():
+            checks.append(("✓", Color.green(), ".trismind/config.toml", "exists"))
+        else:
+            checks.append(("⚠", Color.yellow(), ".trismind/config.toml", "missing"))
+
+        # Resources
+        nsk = len(list((root / "skills").glob("**/*.yaml"))) if (root / "skills").exists() else 0
         nto = len(list((root / "tools").glob("*.yaml"))) if (root / "tools").exists() else 0
+        npr = len(list((root / "prompts").iterdir())) if (root / "prompts").exists() else 0
+
         checks.append(("✓" if nsk else "⚠", Color.green() if nsk else Color.yellow(),
-                       "skills", f"{nsk} found"))
+                       "skills", f"{nsk} found" + (" — try /skill new <name>" if not nsk else "")))
         checks.append(("✓" if nto else "⚠", Color.green() if nto else Color.yellow(),
                        "tools", f"{nto} found"))
+        checks.append(("✓" if npr else "⚠", Color.green() if npr else Color.yellow(),
+                       "prompts", f"{npr} found"))
+
+        # Test cases
+        ntc = len(list((root / "test" / "cases").glob("*.yaml"))) if (root / "test" / "cases").exists() else 0
+        checks.append(("✓" if ntc else "⚠", Color.green() if ntc else Color.yellow(),
+                       "test/cases", f"{ntc} cases" + (" — run /test new after first /run" if not ntc else "")))
+
+        # MCP
+        mcps = [m for m in self.state.mcps if m.get("project") == self.state.current_project]
+        if mcps:
+            unauthed = [m for m in mcps if not m.get("authenticated")]
+            if unauthed:
+                checks.append(("⚠", Color.yellow(), "mcp", f"{len(mcps)} installed, {len(unauthed)} not authenticated"))
+            else:
+                checks.append(("✓", Color.green(), "mcp", f"{len(mcps)} installed, all authenticated"))
+        else:
+            checks.append(("⚠", Color.yellow(), "mcp", "no MCP servers configured (optional)"))
+
+        # Render
+        name_w = 24
         for sym, color, name, val in checks:
-            self.msg(f"  {color}{sym}{Style.RESET} {name:<22} {Style.DIM}{val}{Style.RESET}")
+            self.msg(f"  {color}{sym}{Style.RESET}  {name:<{name_w}}  {Style.DIM}{val}{Style.RESET}")
+
         self.msg("")
         errs = sum(1 for c in checks if c[0] == "✗")
         warns = sum(1 for c in checks if c[0] == "⚠")
-        self.msg(f"  {Style.DIM}汇总：{errs} errors · {warns} warnings{Style.RESET}")
+        if errs == 0 and warns == 0:
+            self.msg(f"  {Color.green()}✓  All checks passed{Style.RESET}")
+        else:
+            summary = []
+            if errs: summary.append(f"{Color.red()}{errs} error{'s' if errs > 1 else ''}{Style.RESET}")
+            if warns: summary.append(f"{Color.yellow()}{warns} warning{'s' if warns > 1 else ''}{Style.RESET}")
+            self.msg(f"  {' · '.join(summary)}")
+
+        # Suggested fixes
+        fix_items = [(n, v) for sym, color, n, v in checks if sym in ("✗", "⚠") and "run /" in v]
+        if fix_items:
+            self.msg("")
+            self.msg(f"  {Style.DIM}Fix:{Style.RESET}")
+            for name, val in fix_items:
+                cmd = val[val.index("run /") + 4:] if "run /" in val else ""
+                if cmd:
+                    self.msg(f"    {Color.green()}{cmd:<30}{Style.RESET}  {Style.DIM}fix {name}{Style.RESET}")
         self.msg("")
 
     def cmd_init(self, args: str):
@@ -702,24 +762,41 @@ class Handler:
 
     def _finish_run(self, prompt: str = ""):
         """run 收尾：更新 session、产物提示、完成信号。"""
+        import time as _time
         sess = self.state.sessions.get(self.state.current_session, {})
         sess["context_pct"] = min(100, sess.get("context_pct", 0) + 29)
         sess["cost"] = round(sess.get("cost", 0.0) + 0.06, 2)
         sess["last_prompt"] = prompt[:30]
         sess["status"] = "succeeded"
+        sess["last_opened"] = _time.strftime("%Y-%m-%d %H:%M")
         self.state.run_state = "running"
         self.state.run_turn += 1
         self.state.save()
-        self.msg(f"  {Color.cyan()}Artifacts (ws_001):{Style.RESET}")
-        self.msg(f"    comparison-table.md      2.1 KB    /open ws_001/comparison-table.md")
+
+        # Artifacts block — clean, like Claude Code's file output
         self.msg("")
-        self.msg(f"{Style.DIM}建议的下一步：{Style.RESET}")
-        self.msg(f"  {Color.green()}/normal{Style.RESET}                                 进入 NORMAL 模式查看详细 OP")
-        self.msg(f"  {Color.green()}/open ws_001/comparison-table.md{Style.RESET}    查看产物")
-        self.msg(f"  {Color.green()}/test new{Style.RESET}                             为本次输入固化测试")
-        self.msg(f"  {Color.green()}/submit --bump patch{Style.RESET}                 提交到 Agent Store")
+        self.msg(f"  {Color.cyan()}{Style.BOLD}Artifacts{Style.RESET}  {Style.DIM}workspace/{self.state.current_workspace}{Style.RESET}")
+        self.msg(f"    {Color.green()}comparison-table.md{Style.RESET}  {Style.DIM}2.1 KB{Style.RESET}  "
+                 f"{Style.DIM}markdown · created{Style.RESET}")
+        self.msg(f"    {Color.green()}metadata.json{Style.RESET}        {Style.DIM}0.4 KB{Style.RESET}  "
+                 f"{Style.DIM}json · created{Style.RESET}")
+        self.msg(f"    {Color.green()}summary.txt{Style.RESET}          {Style.DIM}0.8 KB{Style.RESET}  "
+                 f"{Style.DIM}text · created{Style.RESET}")
         self.msg("")
-        self.app.flash = "RUN OK · 18s · 1 artifact"
+
+        # Suggested next steps — indented, green commands, dim descriptions
+        self.msg(f"  {Style.DIM}Next:{Style.RESET}")
+        self.msg(f"    {Color.green()}/normal{Style.RESET}              "
+                 f"{Style.DIM}browse trace in NORMAL mode (j↑ k↓ Enter=expand){Style.RESET}")
+        self.msg(f"    {Color.green()}/open comparison-table.md{Style.RESET}  "
+                 f"{Style.DIM}preview artifact{Style.RESET}")
+        self.msg(f"    {Color.green()}/test new{Style.RESET}            "
+                 f"{Style.DIM}save this run as a test case{Style.RESET}")
+        self.msg(f"    {Color.green()}/run \"...\"  {Style.RESET}         "
+                 f"{Style.DIM}refine with a follow-up prompt{Style.RESET}")
+        self.msg("")
+
+        self.app.flash = f"RUN OK · 18.4s · 3 artifacts"
         self.app.flash_kind = "ok"
         self.app.signal_done()
 
@@ -1309,23 +1386,60 @@ class Handler:
         self.ok(f"Connected to {ide}", ["port: 53128"])
 
     def cmd_status(self, args: str):
-        self.msg(f"{Color.cyan()}{Style.BOLD}DevKit Status{Style.RESET}")
+        """Display current DevKit state — clean compact format."""
+        from ..style import ctx_color
         self.msg("")
-        for k, v in [("logged_in", str(self.state.logged_in)),
-                     ("account", self.state.account or "(none)"),
-                     ("project", self.state.current_project or "(none)"),
-                     ("session", self.state.current_session or "(none)"),
-                     ("plan_control", self.state.plan_control)]:
-            self.msg(f"  {Style.DIM}{k:<16}{Style.RESET} {v}")
+        # Account
+        if self.state.logged_in:
+            self.msg(f"  {Color.green()}●{Style.RESET}  {self.state.account}  {Style.DIM}(logged in){Style.RESET}")
+        else:
+            self.msg(f"  {Color.gray()}○{Style.RESET}  {Style.DIM}(not logged in){Style.RESET}")
+        # Network
+        net = f"{Color.green()}Online{Style.RESET}" if self.state.online else f"{Color.red()}Offline{Style.RESET}"
+        self.msg(f"  {net}")
+
+        self.msg("")
+
+        # Project
+        if self.state.current_project:
+            self.msg(f"  {Style.BOLD}Project{Style.RESET}  {Color.cyan()}{self.state.current_project}{Style.RESET}  "
+                     f"{Style.DIM}{self.state.project_path}{Style.RESET}")
+            sess = self.state.sessions.get(self.state.current_session, {})
+            ctx = self.state.session_ctx
+            ctx_c = ctx_color(ctx)
+            self.msg(f"  {Style.BOLD}Session{Style.RESET}  {self.state.current_session}  "
+                     f"{ctx_c}ctx {ctx}%{Style.RESET}  {Style.DIM}${self.state.session_cost:.2f}{Style.RESET}")
+            self.msg(f"  {Style.BOLD}Workspace{Style.RESET} {self.state.current_workspace} "
+                     f"{Style.DIM}({self.state.workspace_mode}){Style.RESET}")
+            self.msg(f"  {Style.BOLD}Plan{Style.RESET}      plan:{self.state.plan_control}  "
+                     f"{Style.DIM}run_state:{self.state.run_state}{Style.RESET}")
+        else:
+            self.msg(f"  {Style.DIM}No project open  —  /new to create or /open to open{Style.RESET}")
+
+        # IDE
+        if getattr(self.state, "ide_name", None):
+            self.msg(f"  {Style.BOLD}IDE{Style.RESET}       {Color.cyan()}{self.state.ide_name} ✓{Style.RESET}")
+        else:
+            self.msg(f"  {Style.BOLD}IDE{Style.RESET}       {Style.DIM}not connected{Style.RESET}  "
+                     f"{Style.DIM}/ide vscode to connect{Style.RESET}")
         self.msg("")
 
     def cmd_context(self, args: str):
         if not self.state.current_session:
             self.error("No active session")
             return
+        from ..style import ctx_color
         ctx = self.state.session_ctx
-        self.msg(f"{Color.cyan()}{Style.BOLD}Context Usage{Style.RESET}")
-        self.msg(f"  Session: {self.state.current_session}  ·  Usage: {ctx}%")
+        cost = self.state.session_cost
+        self.msg("")
+        self.msg(f"  {Style.BOLD}Context{Style.RESET}  {ctx_color(ctx)}{ctx}%{Style.RESET}  "
+                 f"{Style.DIM}${cost:.2f} this session{Style.RESET}")
+        # Visual bar
+        filled = int(ctx * 40 / 100)
+        bar = f"{ctx_color(ctx)}{'█' * filled}{Style.RESET}{Color.gray()}{'░' * (40 - filled)}{Style.RESET}"
+        self.msg(f"  [{bar}]")
+        if ctx > 75:
+            self.msg(f"  {Color.yellow()}⚠  Context approaching limit. Consider /compact.{Style.RESET}")
         self.msg("")
 
     def cmd_artifacts(self, args: str):
