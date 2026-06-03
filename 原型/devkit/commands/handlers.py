@@ -681,15 +681,32 @@ class Handler:
 
     def _run_with_approval(self, prompt: str):
         """run 到一半触发 approval，暂停等待用户应答。"""
-        # 前半段 OP
-        for op in [op_builders.build_session_start(),
-                   op_builders.build_prompt_rendered(),
-                   op_builders.build_skill_call(ts="09:42:05.000", name="publish_issue")]:
+        # 前半段 OP — 进入需要鉴权的阶段
+        self.stream.add_phase("Setup")
+        for op in [op_builders.build_session_start(), op_builders.build_prompt_rendered()]:
             self.stream.add_op(op)
+        self.stream.add_phase("External Action Required")
+        skill_op = op_builders.build_skill_call(ts="09:42:05.000", name="publish_issue")
+        self.stream.add_op(skill_op)
+
         # approval 拦截 OP（⏸ waiting）
         wait_op = op_builders.build_user_interaction(ts="09:42:06.000", waiting=True)
         self.stream.add_op(wait_op)
+
+        # Claude Code style: clear permission request with context
         self.msg("")
+        self.msg(f"  {Color.yellow()}{Style.BOLD}DevKit needs permission to continue{Style.RESET}")
+        self.msg("")
+        self.msg(f"  {Style.BOLD}Tool:{Style.RESET}   {Color.cyan()}mcp.github.create_issue{Style.RESET}")
+        self.msg(f"  {Style.BOLD}Effect:{Style.RESET} write to github.com/alice/agent-bench")
+        self.msg(f"  {Style.BOLD}Scope:{Style.RESET}  repo.issues.create · repo.read")
+        self.msg("")
+        self.msg(f"  {Color.green()}y{Style.RESET} = Allow once   "
+                 f"{Color.green()}a{Style.RESET} = Always (this session)   "
+                 f"{Color.red()}n{Style.RESET} = Deny   "
+                 f"{Style.DIM}d{Style.RESET} = Inspect payload")
+        self.msg("")
+
         # 注册待答交互
         self.state.run_state = "waiting"
         self.state.save()
@@ -709,11 +726,15 @@ class Handler:
         op = pi["op"]
 
         if answer == "d":
-            # 查看完整 payload，不结束等待
-            self.msg(f"  {Color.cyan()}完整 Payload:{Style.RESET}")
-            self.msg(f"    repo:   alice/agent-bench")
-            self.msg(f'    title:  "[Bench] AI 编程助手 竞品对照表"')
-            self.msg(f"    body:   (2.1 KB, from ws_001/comparison-table.md)")
+            # 查看完整 payload — Claude Code style
+            self.msg("")
+            self.msg(f"  {Color.cyan()}{Style.BOLD}Full payload:{Style.RESET}")
+            self.msg(f"    {Style.DIM}repo:    {Style.RESET}alice/agent-bench")
+            self.msg(f"    {Style.DIM}title:   {Style.RESET}\"[Bench] AI 编程助手 竞品对照表\"")
+            self.msg(f"    {Style.DIM}labels:  {Style.RESET}[bench, auto]")
+            self.msg(f"    {Style.DIM}body:    {Style.RESET}(2.1 KB)  from workspace/output/comparison-table.md")
+            self.msg("")
+            self.msg(f"  {Style.DIM}y=Allow once · a=Always · n=Deny{Style.RESET}")
             self.msg("")
             return  # 仍等待
 

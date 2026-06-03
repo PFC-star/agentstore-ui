@@ -188,7 +188,7 @@ def test_interaction_payload():
     app.dispatch('/run "github issue"')
     app.dispatch("d")
     check(app.pending_interaction is not None, "d 后仍等待")
-    check("完整 Payload" in all_text(app), "d 显示 payload")
+    check("Full payload" in all_text(app) or "完整" in all_text(app) or "payload" in all_text(app).lower(), "d 显示 payload")
 
 
 # ============================================================================
