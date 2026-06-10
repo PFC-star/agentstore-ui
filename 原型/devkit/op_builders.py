@@ -1,4 +1,4 @@
-"""OP 工厂：按 §13.1 规范构造 13 种 OP 类型的展开 section 树。
+"""OP 工厂：按 §13.1 规范构造 OP 类型的展开 section 树。
 
 每个 build_* 返回一个 OP，其 sections 严格对应设计文档的展开态示例。
 这些是 mock 数据生成器（原型用），但结构与真实 OP 一致。
@@ -56,8 +56,6 @@ def build_knowledge_retrieval(ts="09:42:00.347", query="AI 编程助手 竞品 �
 
 def build_skill_call(ts="09:42:02.450", name="research_planner", duration="1.8s") -> OP:
     """skill_call OP（§13.1）。
-
-    注意：skill 调用的 tool 应作为外层独立 OP，不嵌在 sub_ops section 里。
     """
     op = OP(op_type="skill_call", symbol="✓", label="skill_call",
             summary=name, duration=duration, timestamp=ts, op_id=f"skill_{name}",
@@ -66,6 +64,13 @@ def build_skill_call(ts="09:42:02.450", name="research_planner", duration="1.8s"
     inputs.leaf("industry", '"AI 编程助手"')
     inputs.leaf("keywords", '["Cursor", "Copilot", "Claude Code"]')
     inputs.leaf("knowledge_hits", "[doc_001, doc_008, doc_015, ...]")
+    sub_ops = op.add_section("sub_ops", " (6)")
+    sub_ops.leaf("[09:42:02.520] ▸ tool.web_search", 'q="Cursor AI"      1.2s')
+    sub_ops.leaf("[09:42:03.740] ▸ tool.web_search", 'q="GitHub Copilot" 0.9s')
+    sub_ops.leaf("[09:42:04.650] ▸ tool.web_search", 'q="Claude Code"    1.1s')
+    sub_ops.leaf("[09:42:05.760] ▸ tool.url_fetcher", "cursor.com         0.8s")
+    sub_ops.leaf("[09:42:06.580] ▸ tool.url_fetcher", "github.com/...     0.6s")
+    sub_ops.leaf("[09:42:07.190] ▸ tool.url_fetcher", "anthropic.com/...  0.7s")
     outputs = op.add_section("outputs")
     outputs.leaf("items_collected", "3")
     outputs.leaf("dedup_applied", "yes (merged 2 duplicate URLs)")
@@ -151,10 +156,23 @@ def build_mcp_call(ts="09:42:01.058", failed=True) -> OP:
     return op
 
 
-def build_permission_decision(ts="09:42:08.320") -> OP:
-    op = OP(op_type="permission_decision", symbol="✓", label="permission_decision",
-            summary="mcp.github.create_issue  user_approved", timestamp=ts,
-            op_id="event_07", trace_ref=".trismind/runs/run_001/trace.jsonl#L89")
+def build_permission_decision(ts="09:42:08.320", choice="y", scope="once") -> OP:
+    """permission_decision OP（§13.1 / §13.4）。
+
+    choice: y/a/n/skip, scope: once/session/none.
+    """
+    denied = choice == "n"
+    skipped = choice == "skip"
+    symbol = "✗" if denied else "⚠" if skipped else "✓"
+    summary = {
+        "y": "mcp.github.create_issue  user_approved",
+        "a": "mcp.github.create_issue  user_approved",
+        "n": "mcp.github.create_issue  user_denied",
+        "skip": "mcp.github.create_issue  skipped",
+    }.get(choice, "mcp.github.create_issue  user_approved")
+    op = OP(op_type="permission_decision", symbol=symbol, label="permission_decision",
+            summary=summary, timestamp=ts, op_id="event_07",
+            trace_ref=".trismind/runs/run_001/trace.jsonl#L89")
     op.add_section("policy_ref", ".trismind/policy.yaml#L18")
     op.add_section("rule_matched", "external_write → approval_required")
     ps = op.add_section("payload_summary")
@@ -162,9 +180,25 @@ def build_permission_decision(ts="09:42:08.320") -> OP:
     ps.leaf("effect", "network: github.com (write)")
     ps.leaf("repo", "alice/agent-bench")
     ps.leaf("body_size", "2.1 KB")
-    op.add_section("user_choice", "allow_once (session scope)")
-    op.add_section("scope", "session (sess_001)")
-    op.add_section("history", "first approval for this tool in session")
+    user_choice = {
+        "y": "allow_once",
+        "a": "always_this_session",
+        "n": "deny",
+        "skip": "skip_interaction",
+    }.get(choice, "allow_once")
+    op.add_section("user_choice", user_choice)
+    op.add_section("scope", f"{scope} (sess_001)" if scope != "none" else "none")
+    history = "first approval for this tool in session"
+    if choice == "a":
+        history = "auto-approval stored for this session"
+    elif denied:
+        history = "tool call blocked by user decision"
+        op.inline_hint = ["user denied mcp.github.create_issue",
+                          "   → inspect payload with d before approving"]
+    elif skipped:
+        history = "interaction skipped; external write not attempted"
+        op.inline_hint = ["approval skipped, continuing without GitHub write"]
+    op.add_section("history", history)
     op.add_section("trace_ref", op.trace_ref)
     return op
 
@@ -220,19 +254,74 @@ def build_user_interaction(ts="09:42:01.099", waiting=True) -> OP:
     return op
 
 
+def build_model_output(ts="09:42:29.900", failed=False) -> OP:
+    """Agent/model visible output summary.
+
+    This is a prototype-visible output OP, not a real model call.
+    """
+    symbol = "✗" if failed else "✓"
+    summary = "no deliverable generated" if failed else "comparison table ready"
+    op = OP(op_type="model_output", symbol=symbol, label="model_output",
+            summary=summary, duration="420ms", timestamp=ts, op_id="event_98",
+            trace_ref=".trismind/runs/run_001/trace.jsonl#L118")
+    op.inline_hint = [
+        "final answer: comparison-table.md / metadata.json / summary.txt"
+        if not failed else
+        "final answer: stopped before external publish"
+    ]
+    op.add_section("response_type", "final_summary" if not failed else "failure_summary")
+    op.add_section("message", (
+        "已生成 AI 编程助手竞品对照表，并写入 workspace/output/comparison-table.md"
+        if not failed else
+        "GitHub issue 未创建，外部写入被拒绝；本地产物未继续发布。"
+    ))
+    op.add_section("tokens", "output=612 total=4,820" if not failed else "output=96 total=1,340")
+    arts = op.add_section("artifacts", " (3)" if not failed else " (0)")
+    if not failed:
+        arts.leaf("comparison-table.md", "workspace/output/comparison-table.md")
+        arts.leaf("metadata.json", "workspace/output/metadata.json")
+        arts.leaf("summary.txt", "workspace/output/summary.txt")
+    else:
+        arts.leaf("(none)", "run stopped before publish result")
+    nxt = op.add_section("next")
+    if not failed:
+        nxt.leaf("/artifacts", "list generated files")
+        nxt.leaf("/test new", "freeze this run as a test case")
+        nxt.leaf("/submit --bump patch", "submit for review")
+    else:
+        nxt.leaf("E", "jump to the blocking OP")
+        nxt.leaf("T", "open trace for selected OP")
+        nxt.leaf("/run --retry", "retry after fixing the issue")
+    op.add_section("trace_ref", op.trace_ref)
+    return op
+
+
+def build_assistant_response(ts="09:42:29.900", failed=False) -> OP:
+    """Backward-compatible alias for older tests/call sites."""
+    return build_model_output(ts=ts, failed=failed)
+
+
 def build_run_end(ts="09:42:30.580", turn=1, failed=False) -> OP:
     if failed:
         op = OP(op_type="run_end", symbol="✗", label="run_end",
                 summary=f"(turn {turn})", duration="errors=2", timestamp=ts,
-                op_id="event_99")
+                op_id="event_99", trace_ref=".trismind/runs/run_001/trace.jsonl#L130")
         op.add_section("status", "failed")
         errs = op.add_section("errors", " (2)")
         errs.leaf("[09:42:15.200] ✗ tool.web_search", "NETWORK_ERROR")
-        errs.leaf("[09:42:18.450] ✗ skill.research_planner", "INPUT_INVALID")
+        errs.leaf("[09:42:18.450] ✗ mcp.github.create_issue", "USER_DENIED")
+        arts = op.add_section("artifacts", " (0)")
+        arts.leaf("(none)", "run failed before final file_write")
+        suggested = op.add_section("suggested")
+        suggested.leaf("E", "jump to first error")
+        suggested.leaf("/diff", "inspect partial changes")
+        suggested.leaf("/run --retry", "retry after fixing the issue")
+        op.add_section("trace_ref", op.trace_ref)
     else:
         op = OP(op_type="run_end", symbol="✓", label="run_end",
                 summary=f"(turn {turn})", duration="18.4s tokens=4,820 cost=$0.06",
-                timestamp=ts, op_id="event_99")
+                timestamp=ts, op_id="event_99",
+                trace_ref=".trismind/runs/run_001/trace.jsonl#L130")
         state = op.add_section("session_state")
         state.leaf("ctx", "31%")
         state.leaf("total_cost", "$0.10 (session累计)")
@@ -241,6 +330,11 @@ def build_run_end(ts="09:42:30.580", turn=1, failed=False) -> OP:
         arts.leaf("comparison-table.md", "2.1 KB")
         arts.leaf("metadata.json", "0.4 KB")
         arts.leaf("summary.txt", "0.8 KB")
+        suggested = op.add_section("suggested")
+        suggested.leaf("/open ws_001/comparison-table.md", "查看产物")
+        suggested.leaf("/test new", "为本次输入固化测试")
+        suggested.leaf('/run "..."', "换一组输入再跑")
+        op.add_section("trace_ref", op.trace_ref)
     return op
 
 
@@ -283,6 +377,7 @@ def build_j1_run_trace(prompt: str = "") -> list:
         build_skill_call(ts="09:42:08.000", name="table_composer", duration="1.0s"),
         build_tdc_decision(),
         build_file_write(),
+        build_model_output(),
         build_run_end(),
     ]
 
@@ -321,6 +416,7 @@ def build_rich_j1_trace(prompt: str = "") -> list:
         build_skill_call(ts="09:42:08.000", name="table_composer", duration="1.0s"),
         build_tdc_decision(),
         build_file_write(),
+        build_model_output(),
 
         # Phase 7: Completion
         build_run_end(),
@@ -333,8 +429,8 @@ def build_rich_j1_trace(prompt: str = "") -> list:
         ("Research & Data Collection", 3, 6),
         ("External Auth Required", 7, 9),
         ("Content Fetching", 10, 11),
-        ("Composition", 12, 14),
-        ("Completion", 15, 15),
+        ("Composition", 12, 15),
+        ("Completion", 16, 16),
     ]
 
     return phases, ops

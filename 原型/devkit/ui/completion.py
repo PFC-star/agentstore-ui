@@ -114,6 +114,7 @@ ALL_COMMANDS: List[Tuple[str, str]] = [
     ("/fork", "Fork new session"),
     ("/artifacts", "List workspace artifacts"),
     ("/error", "Jump to errors"),
+    ("/agent", "Agent metadata actions"),
     ("/skip", "Skip current interaction"),
     ("/offline", "Offline status"),
     ("/retry", "Retry after network recovery"),

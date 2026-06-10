@@ -14,7 +14,7 @@ from typing import Optional, List, Dict, Any, Union
 
 OP_TYPES = [
     "session_start", "prompt_rendered", "knowledge_retrieval",
-    "skill_call", "tool_call", "mcp_call",
+    "skill_call", "tool_call", "mcp_call", "model_output",
     "auth_event", "user_interaction", "permission_decision",
     "tdc_decision", "file_write", "workspace_snapshot", "run_end",
 ]

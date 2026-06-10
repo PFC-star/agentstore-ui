@@ -40,10 +40,10 @@ def test_skill_call_expanded():
     check("▾ skill_call" in out, "首行显示 ▾ 展开三角")
     check("├─ inputs" in out, "有 ├─ inputs section")
     check("│  ├─ industry" in out, "inputs 下有 │  ├─ industry 嵌套")
+    check("├─ sub_ops (6)" in out, "有 sub_ops (6) section")
+    check("tool.web_search" in out and "tool.url_fetcher" in out, "sub_ops 含工具调用摘要")
     check("├─ outputs" in out, "有 outputs section")
     check("└─ trace_ref" in out, "最后一项用 └─ 收尾")
-    # 修复：sub_ops 已移除，tool 在外层独立显示
-    check("sub_ops" not in out, "skill 不应嵌套 sub_ops（tool 在外层）")
 
 
 def test_skill_call_collapsed():
@@ -69,6 +69,7 @@ def test_tool_call_expanded():
     check("│  ├─ endpoint" in out, "request 下有 endpoint")
     check("├─ response" in out, "有 response section")
     check("├─ side_effects" in out, "有 side_effects section")
+    check("network" in out and "cost" in out, "side_effects 含 network/cost")
     check("bing.microsoft.com" in out, "包含 endpoint 内容")
 
 
@@ -122,6 +123,49 @@ def test_user_interaction():
     check("│  ├─ y" in out2, "options 下有 y/n/a/d")
 
 
+def test_permission_decision_variants():
+    print("\n[TEST] permission_decision 多分支")
+    allow = op_builders.build_permission_decision(choice="y", scope="once")
+    allow.expanded = True
+    out = strip_ansi(render_op(allow))
+    show("permission allow once", render_op(allow))
+    check("permission_decision" in out, "有 permission_decision")
+    check("allow_once" in out, "y 分支记录 allow_once")
+    check("once" in out, "y 分支 scope=once")
+
+    deny = op_builders.build_permission_decision(choice="n", scope="none")
+    deny.expanded = True
+    out2 = strip_ansi(render_op(deny))
+    check(deny.symbol == "✗" and "permission_decision" in out2, "n 分支为失败 OP")
+    check("user_denied" in out2 and "deny" in out2, "n 分支记录拒绝")
+
+
+def test_model_output_and_run_end():
+    print("\n[TEST] model_output + run_end 展开态")
+    resp = op_builders.build_model_output()
+    resp.expanded = True
+    out = strip_ansi(render_op(resp))
+    show("model_output expanded", render_op(resp))
+    check("model_output" in out, "有 model_output OP")
+    check("final answer:" in out, "折叠/展开含最终返回摘要")
+    check("├─ message" in out, "有 message")
+    check("├─ artifacts (3)" in out, "有 artifacts")
+    check("└─ trace_ref" in out, "有 trace_ref")
+
+    end = op_builders.build_run_end()
+    end.expanded = True
+    out2 = strip_ansi(render_op(end))
+    check("├─ session_state" in out2, "run_end 有 session_state")
+    check("├─ artifacts (3)" in out2, "run_end 有 artifacts")
+    check("├─ suggested" in out2, "run_end 有 suggested")
+
+    fail = op_builders.build_run_end(failed=True)
+    fail.expanded = True
+    out3 = strip_ansi(render_op(fail))
+    check(fail.symbol == "✗" and "run_end" in out3, "失败 run_end 为 ✗")
+    check("errors (2)" in out3 and "USER_DENIED" in out3, "失败 run_end 有错误列表")
+
+
 def main():
     print("=" * 60)
     print("Waterfall 树状渲染测试（§13.1）")
@@ -134,6 +178,8 @@ def main():
     test_prompt_rendered_expanded()
     test_file_write_expanded()
     test_user_interaction()
+    test_permission_decision_variants()
+    test_model_output_and_run_end()
 
     print("\n" + "=" * 60)
     if _fails:

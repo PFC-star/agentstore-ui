@@ -92,6 +92,9 @@ def main():
     check("Execution plan" in txt, "locked 档显示 plan 块")
     check("session_start" in txt, "Waterfall 含 session_start OP")
     check("skill_call" in txt, "Waterfall 含 skill_call OP")
+    check("model_output" in txt, "Waterfall 含 model_output OP")
+    tail_ops = [m.op.op_type for m in app.stream.messages[-8:] if m.op]
+    check("model_output" in tail_ops, "Waterfall 尾部含模型返回 OP")
     check("├─" in txt or "run_end" in txt, "Waterfall OP 已渲染")
     # 找到 skill_call OP 并展开验证树
     sk = next((m.op for m in app.stream.messages if m.op and m.op.op_type == "skill_call"), None)
@@ -101,8 +104,8 @@ def main():
         from devkit.ui.waterfall import render_op
         exp = strip_ansi(render_op(sk))
         check("├─ inputs" in exp, "skill_call 展开有 inputs 树")
+        check("├─ sub_ops (6)" in exp, "skill_call 展开有 sub_ops 树")
         check("├─ outputs" in exp, "skill_call 展开有 outputs 树")
-        check("sub_ops" not in exp, "skill 不嵌套 sub_ops（tool 在外层）")
 
     print("\n[6] @ 文件引用")
     app.dispatch("@agent.yaml")

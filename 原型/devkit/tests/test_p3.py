@@ -16,6 +16,8 @@ state_mod.STATE_FILE = __import__("pathlib").Path(tempfile.gettempdir()) / "devk
 
 from devkit.app import DevKitApp
 from devkit.style import strip_ansi
+from devkit.commands.handlers import Handler
+from devkit.ui.completion import ALL_COMMANDS
 
 _fails = []
 
@@ -150,6 +152,30 @@ def test_alias():
     check("Aliases" in txt and "r" in txt, "列出别名")
 
 
+# ============================================================================
+# §20 命令矩阵
+# ============================================================================
+def test_command_matrix_and_common_handlers():
+    print("\n[TEST] §20 命令矩阵 + 常用 handler")
+    app = fresh("_cmds")
+    missing = []
+    for cmd, _ in ALL_COMMANDS:
+        name = cmd[1:].replace("-", "_")
+        if not hasattr(Handler, f"cmd_{name}"):
+            missing.append(cmd)
+    check(not missing, f"ALL_COMMANDS 都有 handler: {missing}")
+
+    app.dispatch("/upgrade")
+    app.dispatch("/copy")
+    app.dispatch("/update --bump patch")
+    app.dispatch("/agent page")
+    txt = all_text(app)
+    check("upgrade.check" in txt and "up to date" in txt, "/upgrade 可用")
+    check("Copied last message" in txt, "/copy 可用")
+    check("/update was merged into /submit" in txt, "/update 迁移提示可用")
+    check("agent.page" in txt and "agent-store.local" in txt, "/agent page 可用")
+
+
 def main():
     print("=" * 60)
     print("P3 功能测试（/delete /export /config /theme /alias）")
@@ -160,6 +186,7 @@ def main():
     test_config()
     test_theme()
     test_alias()
+    test_command_matrix_and_common_handlers()
 
     print("\n" + "=" * 60)
     if _fails:

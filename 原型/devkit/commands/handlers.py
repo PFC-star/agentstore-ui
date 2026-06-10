@@ -123,6 +123,16 @@ class Handler:
         self.state.save()
         self.ok("logout done")
 
+    def cmd_upgrade(self, args: str):
+        from .. import VERSION
+        self.info("upgrade.check")
+        self.msg("")
+        self.ok("DevKit is up to date", [
+            f"current: v{VERSION}",
+            "channel: prototype-local",
+            "no update applied (mock)",
+        ])
+
     def cmd_usage(self, args: str):
         if not self.need_login():
             return
@@ -663,7 +673,8 @@ class Handler:
         self._run_plain(prompt)
 
     def _approval_auto_granted(self) -> bool:
-        return "mcp.github.create_issue" in getattr(self.state, "auto_approved", [])
+        key = f"{self.state.current_session}:mcp.github.create_issue"
+        return key in getattr(self.state, "auto_approved", [])
 
     def _run_plain(self, prompt: str = ""):
         """无拦截的完整 run。"""
@@ -751,8 +762,11 @@ class Handler:
         op.inline_hint = []
 
         if answer == "n":
+            self.stream.add_op(op_builders.build_permission_decision(
+                ts="09:42:06.200", choice="n", scope="none"))
             self.msg(f"{Color.red()}✗ Denied{Style.RESET}")
             self.msg("")
+            self.stream.add_op(op_builders.build_model_output(ts="09:42:06.800", failed=True))
             self.stream.add_op(op_builders.build_run_end(ts="09:42:07.000", failed=True))
             self.state.run_state = "running"
             self.state.run_turn += 1
@@ -766,9 +780,15 @@ class Handler:
             # 本会话自动放行
             if not hasattr(self.state, "auto_approved"):
                 self.state.auto_approved = []
-            self.state.auto_approved.append("mcp.github.create_issue")
+            key = f"{self.state.current_session}:mcp.github.create_issue"
+            if key not in self.state.auto_approved:
+                self.state.auto_approved.append(key)
+            self.stream.add_op(op_builders.build_permission_decision(
+                ts="09:42:06.200", choice="a", scope="session"))
             self.msg(f"{Color.green()}✓ approval.granted   scope=session{Style.RESET}")
         else:  # y
+            self.stream.add_op(op_builders.build_permission_decision(
+                ts="09:42:06.200", choice="y", scope="once"))
             self.msg(f"{Color.green()}✓ approval.granted   scope=once{Style.RESET}")
         self.msg("")
         # 后半段 OP：成功调用 MCP + 写产物 + run_end
@@ -777,6 +797,7 @@ class Handler:
         mcp_ok.inline_hint = []
         self.stream.add_op(mcp_ok)
         self.stream.add_op(op_builders.build_file_write(ts="09:42:09.000", filename="issue-link.txt"))
+        self.stream.add_op(op_builders.build_model_output(ts="09:42:09.800"))
         self.stream.add_op(op_builders.build_run_end(ts="09:42:10.000"))
         self.msg("")
         self._finish_run(pi["prompt"])
@@ -816,6 +837,10 @@ class Handler:
         self.msg(f"    {Color.green()}/run \"...\"  {Style.RESET}         "
                  f"{Style.DIM}refine with a follow-up prompt{Style.RESET}")
         self.msg("")
+
+        # Keep the model/Agent return visible at the bottom of the Waterfall.
+        self.stream.add_phase("Model Response")
+        self.stream.add_op(op_builders.build_model_output(ts="09:42:29.900"))
 
         self.app.flash = f"RUN OK · 18.4s · 3 artifacts"
         self.app.flash_kind = "ok"
@@ -1053,7 +1078,7 @@ class Handler:
         if not self.need_online():
             return
         bump = version = note = None
-        toks = args.split()
+        toks = (args or "").split()
         i = 0
         while i < len(toks):
             if toks[i] == "--bump" and i + 1 < len(toks):
@@ -1542,14 +1567,26 @@ class Handler:
         self.msg("")
 
     def cmd_error(self, args: str):
+        self.jump_error(+1)
+
+    def jump_error(self, direction: int = +1):
+        """Jump to an error OP and expand it; shared by /error, E, :next-error."""
         errs = self.stream.error_ops()
         if not errs:
             self.msg(f"{Style.DIM}No errors found.{Style.RESET}\n")
             return
-        self.msg(f"{Color.cyan()}{Style.BOLD}Errors ({len(errs)}){Style.RESET}")
-        for idx in errs:
-            op = self.stream.messages[idx].op
-            self.msg(f"  {Color.red()}✗{Style.RESET} {op.label}  {op.summary}")
+        cur = self.app.cursor_msg_idx
+        if direction > 0:
+            nxt = next((i for i in errs if i > cur), errs[0])
+        else:
+            nxt = next((i for i in reversed(errs) if i < cur), errs[-1])
+        self.app.cursor_msg_idx = nxt
+        op = self.stream.messages[nxt].op
+        if op and op.sections:
+            op.expanded = True
+        self.info(f"error.focus  {op.label if op else ''}  index={nxt}")
+        if op and op.trace_ref:
+            self.msg(f"            trace  {op.trace_ref}")
         self.msg("")
 
     def cmd_offline(self, args: str):
@@ -1567,9 +1604,26 @@ class Handler:
 
     def cmd_page(self, args: str):
         """分页查看长输出（P3）。/page up | down | top | bottom"""
+        if args.strip() == "page":
+            self.cmd_agent(args)
+            return
         direction = args.strip() or "down"
         # 原型简化：提示用 NORMAL 模式 + jk 导航
         self.msg(f"{Style.DIM}Tip: 使用 /normal 进入 NORMAL 模式，jk 上下移动，gg/G 顶底{Style.RESET}")
+        self.msg("")
+
+    def cmd_agent(self, args: str):
+        sub = args.strip()
+        if sub != "page":
+            self.error("Usage: /agent page")
+            return
+        if not self.need_project():
+            return
+        slug = self.state.current_project or "agent"
+        url = f"https://agent-store.local/agents/{slug}"
+        self.info("agent.page")
+        self.msg(f"            {url}")
+        self.msg(f"            {Style.DIM}browser open is mocked in prototype{Style.RESET}")
         self.msg("")
 
     def cmd_alias(self, args: str):
@@ -1710,6 +1764,24 @@ class Handler:
         with open(path, "w") as f:
             json.dump(self.state.sessions[sid], f, indent=2)
         self.ok(f"Exported session: {sid} → {path}")
+
+    def cmd_copy(self, args: str):
+        """复制最后一条助手/结果消息（mock）。"""
+        last = None
+        for m in reversed(self.stream.messages):
+            if m.op and m.op.op_type in ("model_output", "assistant_response"):
+                last = f"{m.op.label}: {m.op.summary}"
+                break
+            if m.text and m.text.strip():
+                last = m.text
+                break
+        if not last:
+            self.error("Nothing to copy")
+            return
+        self.ok("Copied last message", [
+            last[:80],
+            "clipboard write is mocked in prototype",
+        ])
 
     def cmd_delete(self, args: str):
         """删除 session/workspace/project（P3）。"""
@@ -1869,6 +1941,8 @@ class Handler:
         op.symbol = "⚠"
         op.summary = "skipped"
         op.inline_hint = []
+        self.stream.add_op(op_builders.build_permission_decision(
+            ts="09:42:06.200", choice="skip", scope="none"))
         self.app.pending_interaction = None
         self.state.run_state = "running"
         self.state.save()
@@ -1894,14 +1968,7 @@ class Handler:
         elif name in ("open-trace", "opentrace"):
             self._ex_open_trace()
         elif name in ("next-error", "nexterror"):
-            errs = self.stream.error_ops()
-            if errs:
-                cur = self.app.cursor_msg_idx
-                nxt = next((i for i in errs if i > cur), errs[0])
-                self.app.cursor_msg_idx = nxt
-            else:
-                self.msg(f"{Style.DIM}No errors.{Style.RESET}")
-                self.msg("")
+            self.jump_error(+1)
         else:
             self.error(f"Unknown ex command: :{name}", "",
                        [(":w <path>", "导出 trace"), (":diff", "文件 diff"),
@@ -1933,9 +2000,28 @@ class Handler:
             return self.stream.messages[idx].op
         return None
 
+    def _nearest_trace_op(self):
+        """Find the selected OP, or the nearest OP with a trace_ref around cursor."""
+        op = self._cursor_op()
+        if op and op.trace_ref:
+            return op
+        msgs = self.stream.messages
+        cur = self.app.cursor_msg_idx
+        if cur < 0:
+            cur = len(msgs) - 1
+        candidates = []
+        for i, m in enumerate(msgs):
+            if m.op and m.op.trace_ref:
+                candidates.append((abs(i - cur), i, m.op))
+        if not candidates:
+            return op
+        _, idx, found = min(candidates, key=lambda x: (x[0], -x[1]))
+        self.app.cursor_msg_idx = idx
+        return found
+
     def _ex_open_trace(self):
         """:open-trace / T 键：打开当前 OP 的 trace（§13.7 降级链）。"""
-        op = self._cursor_op()
+        op = self._nearest_trace_op()
         if not op:
             self.msg(f"{Style.DIM}No OP selected. Use NORMAL mode to navigate.{Style.RESET}")
             self.msg("")
@@ -1951,7 +2037,3 @@ class Handler:
         else:
             self.msg(f"            target  $EDITOR ({os.environ.get('EDITOR','vim')})")
         self.msg("")
-
-
-
-

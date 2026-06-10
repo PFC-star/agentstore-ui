@@ -89,7 +89,7 @@ class DevKitApp:
             "run", "test", "build", "edit", "init", "doctor", "env",
             "skill", "tool", "prompt", "mcp", "plan", "diff", "submit", "review",
             "resume", "fork", "rewind", "compact", "context", "artifacts", "export",
-            "delete", "ide", "close", "usage", "quota", "cost",
+            "delete", "ide", "close", "usage", "quota", "cost", "copy", "agent",
         }
         # 运行层禁用命令（run 进行中不可用）
         run_disabled = {"submit", "build", "test", "edit", "doctor", "diff"}
@@ -116,23 +116,6 @@ class DevKitApp:
         # 启动时重置 run_state（避免残留 running/waiting）
         if self.state.run_state in ("running", "waiting", "interrupt_choice"):
             self.state.run_state = "idle"
-            self.state.save()
-
-        # §4.1 cwd 检测：若当前目录有 agent.yaml，自动切换到该项目
-        import os as _os
-        cwd_agent = _os.path.join(_os.getcwd(), "agent.yaml")
-        if _os.path.exists(cwd_agent) and not self.state.current_project:
-            try:
-                import yaml
-                data = yaml.safe_load(open(cwd_agent).read())
-                proj_name = data.get("name", _os.path.basename(_os.getcwd()))
-            except Exception:
-                proj_name = _os.path.basename(_os.getcwd())
-            self.state.add_project(proj_name, _os.getcwd(), "full")
-            self.state.current_project = proj_name
-            self.state.project_path = _os.getcwd()
-            if not self.state.current_session:
-                self.state.new_session()
             self.state.save()
 
         if not self.state.logged_in and not self.state.current_project:
@@ -625,15 +608,16 @@ class DevKitApp:
             self._search_input(readchar)
             return
 
-        key = readchar.readkey()
+        raw = readchar.readkey()
+        key = le.normalize_readchar_key(raw)
         nav = self.stream.navigable_ops()
 
         if key == "i" or key == "a":
             self._switch_mode("INSERT")
-        elif key in ("j", readchar.key.DOWN):
-            self._move_cursor(nav, -1)
-        elif key in ("k", readchar.key.UP):
+        elif key in ("j", le.KEY_DOWN):
             self._move_cursor(nav, +1)
+        elif key in ("k", le.KEY_UP):
+            self._move_cursor(nav, -1)
         elif key == "g":
             # gg：顶部（简化为单 g）
             if nav:
@@ -641,14 +625,16 @@ class DevKitApp:
         elif key == "G":
             if nav:
                 self.cursor_msg_idx = nav[-1]
-        elif key in (readchar.key.ENTER, "\r", "\n", "o"):
+        elif key in (le.KEY_ENTER, "\n", "o"):
             self._toggle_expand()
         elif key == "c":
             self._set_expand(False)
-        elif key == readchar.key.ESC:
+        elif key == le.KEY_ESC:
             self._set_expand(False)
         elif key == "E":
-            self._jump(self.stream.error_ops(), +1)
+            self.handler.jump_error(+1)
+        elif key == "\x05":
+            self.handler.jump_error(-1)
         elif key == "W":
             self._jump(self.stream.warning_ops(), +1)
         elif key == "T":
