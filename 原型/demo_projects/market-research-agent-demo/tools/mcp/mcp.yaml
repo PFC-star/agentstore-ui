@@ -1,0 +1,37 @@
+# MCP server configuration.
+#
+# MCP 工具本身属于 `trismind/agent.yaml -> tools.mcp` 的能力装配；
+# 这个文件放在 tools/mcp/ 下，只描述 MCP Server 连接，以及该 Server 暴露出来的工具清单。
+
+# MCP 配置 schema 版本。
+version: 1
+
+servers:
+  github:
+    # transport 表示连接方式。sse 代表 Server-Sent Events。
+    transport: sse
+    # endpoint 是 MCP Server 地址。这里使用 demo 地址，不包含真实凭据。
+    endpoint: https://mcp.github.example/sse
+    # auth_ref 是凭据引用，不是明文 token。真实凭据保存在 keychain/vault。
+    auth_ref: keychain://github.default
+
+    # tools 是该 MCP Server 暴露给 Agent 的工具清单。
+    # enabled 控制是否启用；control 控制运行时是否自动允许、确认或拒绝。
+    tools:
+      # 只读仓库信息，低风险，允许自动执行。
+      github.get_repo:
+        capability: repo.read
+        control: auto_allow
+        enabled: true
+
+      # 创建 issue 属于外部写入，需要用户确认。
+      github.create_issue:
+        capability: ticket.create
+        control: user_confirm
+        enabled: true
+
+      # 删除仓库是高风险破坏性动作，禁用且拒绝。
+      github.delete_repo:
+        capability: repo.delete
+        control: deny
+        enabled: false

@@ -48,14 +48,18 @@ def render_statusbar(state, width: int = None, flash: str = "", flash_kind: str 
 
     # Mode indicator — run-state aware
     if state.edit_mode == "INSERT":
-        if run_state == "waiting":
-            mode = f"{Color.yellow()}{Style.BOLD}⏸  WAITING{Style.RESET}"
+        if run_state in ("waiting", "waiting_approval"):
+            mode = f"{Color.yellow()}{Style.BOLD}⏸  APPROVAL{Style.RESET}"
+        elif run_state == "waiting_user":
+            mode = f"{Color.yellow()}{Style.BOLD}⏸  USER ASK{Style.RESET}"
         elif run_state == "plan_review":
             mode = f"{Color.yellow()}{Style.BOLD}⏸  PLAN REVIEW{Style.RESET}"
         elif run_state == "interrupt_choice":
             mode = f"{Color.red()}{Style.BOLD}⚡ INTERRUPTED{Style.RESET}"
-        elif run_state == "running":
+        elif run_state == "executing":
             mode = f"{Color.blue()}{Style.BOLD}▸  INSERT{Style.RESET}  {Style.DIM}run in progress{Style.RESET}"
+        elif run_state == "waiting_prompt":
+            mode = f"{Color.green()}{Style.BOLD}-- INSERT --{Style.RESET}  {Style.DIM}waiting for next prompt{Style.RESET}"
         else:
             mode = f"{Color.green()}{Style.BOLD}-- INSERT --{Style.RESET}"
     else:
@@ -79,12 +83,16 @@ def render_statusbar(state, width: int = None, flash: str = "", flash_kind: str 
 
     # Hint line — context sensitive
     if state.edit_mode == "INSERT":
-        if run_state == "running":
-            hint = f"{Style.DIM}纯文本=追加prompt · /run --end 结束 · Ctrl+C 中断{Style.RESET}"
-        elif run_state == "waiting":
-            hint = f"{Color.yellow()}输入 y/n/a/d 回答 · /skip 跳过{Style.RESET}"
+        if run_state == "executing":
+            hint = f"{Style.DIM}/diff 查看变更 · /run --end 结束 · Ctrl+C 中断{Style.RESET}"
+        elif run_state == "waiting_prompt":
+            hint = f"{Style.DIM}纯文本=下一轮 prompt · /test · /diff · /submit · Esc=NORMAL{Style.RESET}"
+        elif run_state in ("waiting", "waiting_approval"):
+            hint = f"{Color.yellow()}输入 y/n/a/t/d 回答 · /skip 跳过{Style.RESET}"
+        elif run_state == "waiting_user":
+            hint = f"{Color.yellow()}输入自然语言回答 · /skip 跳过{Style.RESET}"
         elif run_state == "plan_review":
-            hint = f"{Color.yellow()}/approve 批准 · /plan edit/del/add 修改 · /reject 放弃{Style.RESET}"
+            hint = f"{Color.yellow()}/approve 批准 · /run plan-edit/del/add 修改 · /reject 放弃{Style.RESET}"
         elif run_state == "interrupt_choice":
             hint = f"{Color.red()}K=Keep · R=Revert · C=Continue{Style.RESET}"
         else:

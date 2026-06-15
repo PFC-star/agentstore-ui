@@ -101,10 +101,12 @@ def render_plan(plan: ExecutionPlan) -> str:
     top = "┌─ " + title + " " + "─" * max(2, w - len(title) - 3) + "┐"
     lines.append(top)
     for st in plan.steps:
+        selected = ctrl == "editable" and st.id == plan.selected_step
         mark = f"  {Color.yellow()}← modified{Style.RESET}" if st.modified else ""
         mark_visible_len = 12 if st.modified else 0
         # Build visible-width body
-        body_plain = f"{st.id}. {st.type:<9} {st.target}"
+        prefix_plain = "> " if selected else "  "
+        body_plain = f"{prefix_plain}{st.id}. {st.type:<9} {st.target}"
         if st.note:
             body_plain += f"  {st.note}"
         # Truncate to fit box width (leave space for borders and mark)
@@ -113,7 +115,8 @@ def render_plan(plan: ExecutionPlan) -> str:
             body_plain = body_plain[:max_body - 1] + "…"
         pad = max(1, w - 2 - len(body_plain) - mark_visible_len)
         # Colored body
-        body_colored = f"{Color.gray()}{st.id}.{Style.RESET} {Color.cyan()}{st.type:<9}{Style.RESET} {st.target}"
+        cursor = f"{Color.green()}{Style.BOLD}>{Style.RESET} " if selected else "  "
+        body_colored = f"{cursor}{Color.gray()}{st.id}.{Style.RESET} {Color.cyan()}{st.type:<9}{Style.RESET} {st.target}"
         if st.note:
             body_colored += f"  {Style.DIM}{st.note}{Style.RESET}"
         lines.append(f"│ {body_colored}{' ' * pad}│{mark}")
@@ -123,11 +126,12 @@ def render_plan(plan: ExecutionPlan) -> str:
         lines.append("")
         cmds = [
             ("/approve", "批准并执行"),
-            ("/plan edit", "打开 $EDITOR 编辑 plan.yaml"),
-            ("/plan del <n>", "删除第 n 步"),
-            ("/plan add <type> <target>", "追加一步"),
+            ("/run plan-edit", "打开 $EDITOR 编辑 plan.yaml"),
+            ("/run plan-del <n>", "删除第 n 步"),
+            ("/run plan-add <type> <target>", "追加一步"),
             ("/reject", "放弃本次 run"),
         ]
         for cmd, desc in cmds:
             lines.append(f"  {Color.green()}{cmd:<28}{Style.RESET}  {Style.DIM}{desc}{Style.RESET}")
+        lines.append(f"  {Style.DIM}NORMAL: j/k 选择 · Enter 编辑 · a 插入 · dd 删除 · p 粘贴{Style.RESET}")
     return "\n".join(lines)

@@ -1,0 +1,2 @@
+This assets folder demonstrates where non-context resources belong.
+Use assets for icons, templates, images, or files copied into final outputs.

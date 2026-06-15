@@ -5634,10 +5634,12 @@ test/
 
 ```yaml
 input:                          # 必填：本次 run 的输入
-  industry: AI 编程助手
-  keywords: [Cursor, Copilot, Claude Code]
+  industry: 规划一下{1}  {2} 旅游攻略
+  keywords1: [Cursor, Copilot, Claude Code]
+  keywords2: [Cursor, Copilot, Claude Code]
+  # 
 expect:                         # 必填：期望（任选其一或多项）
-  artifact: comparison-table.md         # 期望产物存在
+  artifact: 类型        # 期望产物存在
   rows_at_least: 3                      # 行数下限
   fail_with: INPUT_INVALID              # 期望特定错误码
 fixture:                        # 可选：引用 fixtures/ 下的输入文件
@@ -6228,20 +6230,22 @@ devkit ▸ /theme set dark
 
 [10:02:45] ✓ theme.updated   dark
 ```
-
+进错误处理度条 
 命令补全演示：输入 `/wo` 后按 `Tab`，候选列表显示：
-
+workspace 三种模式是干嘛用的
 ```text
 /workspace list
-/workspace show
-/workspace new
-/workspace edit
-/workspace upload
-/workspace download
+/workspace show  真实路径 是否本地
+/workspace new --> init 
+/workspace edit --> switch 
+/workspace upload  删除云端相关内容
+/workspace download 
 /workspace archive
 /workspace delete
-/workspace clean
+/workspace clean 
+           reset
 ```
+session 被clear的时候，可以选择clear workspace
 
 ### 23.3 B 组：项目入口、初始化与本地编辑
 
@@ -7051,6 +7055,7 @@ tool.web_search       展示 request、response、side_effects、policy
 skill.research_planner 展示 inputs、prompt_injected、related_ops、outputs
 tdc_decision          展示 constraint_type、checks、trace_ref
 file_write            展示 path、size、mode、diff_summary、preview
+model_output 展示模型的回复
 workspace_snapshot    展示 versioned snapshot、changed_files、rollback_ref
 run_end               展示 duration、tokens、cost、next actions
 ```

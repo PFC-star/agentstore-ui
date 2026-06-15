@@ -1,0 +1,16 @@
+[project]
+# DevKit local project identity. Keep `name` aligned with metadata.yaml.
+name = "market-research-agent-demo"
+profile = "demo"
+
+[files]
+# Config file index. Agent assembly belongs to the Agent, but is managed by CLI/UI
+# instead of being expanded into the developer-edited root metadata.yaml.
+metadata = "metadata.yaml"
+agent = "trismind/agent.yaml"
+policy = "trismind/policy.yaml"
+mcp = "tools/mcp/mcp.yaml"
+
+[ui]
+default_view = "waterfall"
+show_effective_run_config = true

@@ -24,8 +24,9 @@ class AppState:
     # Session / Workspace
     current_session: Optional[str] = None
     current_workspace: Optional[str] = None
-    workspace_mode: str = "append"   # append / write
+    workspace_mode: str = "versioned"   # versioned / direct / readonly
     sessions: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    workspaces: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
     # 资源
     skills: List[str] = field(default_factory=list)
@@ -42,9 +43,13 @@ class AppState:
     # 模式与运行
     edit_mode: str = "INSERT"             # INSERT / NORMAL
     plan_control: str = "locked"          # none / locked / editable
-    run_state: str = "idle"               # idle / running / waiting / plan_review
+    capability_tier: str = "auto"         # basic / advanced / auto
+    workspace_default_mode: str = "versioned"
+    run_state: str = "idle"               # idle / waiting_prompt / executing / waiting_approval / waiting_user / plan_review
+    plan_phase: str = ""                  # requirement / design / task
     run_turn: int = 0
     auto_approved: List[str] = field(default_factory=list)  # 本会话自动放行的工具
+    pending_delete: Optional[Dict[str, Any]] = None          # deletion confirmation block
 
     # IDE
     ide_name: Optional[str] = None
@@ -121,7 +126,7 @@ class AppState:
         ws_id = f"ws_{n:03d}"
         self.current_session = sess_id
         self.current_workspace = ws_id
-        self.workspace_mode = "append"
+        self.workspace_mode = "versioned"
         self.sessions[sess_id] = {
             "project": self.current_project,
             "workspace": ws_id,
@@ -129,5 +134,13 @@ class AppState:
             "cost": 0.0,
             "status": "fresh",
             "last_prompt": "",
+        }
+        self.workspaces[ws_id] = {
+            "project": self.current_project,
+            "mode": "versioned",
+            "state": "local",
+            "path": f"workspace/{ws_id}",
+            "last_used": time.strftime("%Y-%m-%d %H:%M"),
+            "archived": False,
         }
         return sess_id

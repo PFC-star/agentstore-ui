@@ -40,8 +40,8 @@ def test_skill_call_expanded():
     check("▾ skill_call" in out, "首行显示 ▾ 展开三角")
     check("├─ inputs" in out, "有 ├─ inputs section")
     check("│  ├─ industry" in out, "inputs 下有 │  ├─ industry 嵌套")
-    check("├─ sub_ops (6)" in out, "有 sub_ops (6) section")
-    check("tool.web_search" in out and "tool.url_fetcher" in out, "sub_ops 含工具调用摘要")
+    check("├─ related_ops (6)" in out, "有 related_ops (6) section")
+    check("tool.web_search" in out and "tool.url_fetcher" in out, "related_ops 含工具调用摘要")
     check("├─ outputs" in out, "有 outputs section")
     check("└─ trace_ref" in out, "最后一项用 └─ 收尾")
 
@@ -73,15 +73,15 @@ def test_tool_call_expanded():
     check("bing.microsoft.com" in out, "包含 endpoint 内容")
 
 
-def test_mcp_call_error():
-    print("\n[TEST] mcp_call 错误态（折叠也显示 fix_hint）")
-    op = op_builders.build_mcp_call(failed=True)
+def test_mcp_tool_call_error():
+    print("\n[TEST] MCP tool_call 错误态（折叠也显示 fix_hint）")
+    op = op_builders.build_mcp_tool_call(failed=True)
     out = strip_ansi(render_op(op))
-    show("mcp_call error collapsed", render_op(op))
+    show("mcp tool_call error collapsed", render_op(op))
 
-    check("✗ mcp_call" in out, "显示 ✗ 失败符号")
+    check("✗ tool.mcp.github.create_issue" in out, "显示 ✗ 失败符号")
     check("CONNECTION_REQUIRED" in out, "折叠态显示 fix_hint 根因")
-    check("/mcp auth github" in out, "折叠态显示修复建议")
+    check("/tool mcp auth github" in out, "折叠态显示修复建议")
 
 
 def test_prompt_rendered_expanded():
@@ -92,9 +92,9 @@ def test_prompt_rendered_expanded():
     show("prompt_rendered expanded", render_op(op))
 
     check("├─ layers" in out, "有 layers section")
-    check("│  ├─ system" in out, "layers 下有 system")
+    check("│  ├─ L1 system" in out, "layers 下有 L1 system")
     check("├─ total_tokens" in out, "有 total_tokens")
-    check("└─ render_time" in out, "└─ render_time 收尾")
+    check("└─ trace_ref" in out, "└─ trace_ref 收尾")
 
 
 def test_file_write_expanded():
@@ -109,44 +109,44 @@ def test_file_write_expanded():
     check("竞品对照表" in out, "preview 包含文件内容")
 
 
-def test_user_interaction():
-    print("\n[TEST] user_interaction 等待态")
-    op = op_builders.build_user_interaction()
+def test_approval_required():
+    print("\n[TEST] approval.required 等待态")
+    op = op_builders.build_approval_required()
     out = strip_ansi(render_op(op))
-    show("user_interaction collapsed", render_op(op))
-    check("⏸ user_interaction" in out, "显示 ⏸ 等待符号")
+    show("approval.required collapsed", render_op(op))
+    check("⏸ approval.required" in out, "显示 ⏸ 等待符号")
     check("[y] Allow once" in out, "折叠态显示选项提示")
 
     op.expanded = True
     out2 = strip_ansi(render_op(op))
     check("├─ options" in out2, "展开有 options section")
-    check("│  ├─ y" in out2, "options 下有 y/n/a/d")
+    check("│  ├─ y" in out2, "options 下有 y/n/a/t/d")
 
 
-def test_permission_decision_variants():
-    print("\n[TEST] permission_decision 多分支")
-    allow = op_builders.build_permission_decision(choice="y", scope="once")
+def test_approval_resolved_variants():
+    print("\n[TEST] approval.resolved 多分支")
+    allow = op_builders.build_approval_resolved(choice="y", scope="once")
     allow.expanded = True
     out = strip_ansi(render_op(allow))
     show("permission allow once", render_op(allow))
-    check("permission_decision" in out, "有 permission_decision")
+    check("approval.resolved" in out, "有 approval.resolved")
     check("allow_once" in out, "y 分支记录 allow_once")
     check("once" in out, "y 分支 scope=once")
 
-    deny = op_builders.build_permission_decision(choice="n", scope="none")
+    deny = op_builders.build_approval_resolved(choice="n", scope="none")
     deny.expanded = True
     out2 = strip_ansi(render_op(deny))
-    check(deny.symbol == "✗" and "permission_decision" in out2, "n 分支为失败 OP")
-    check("user_denied" in out2 and "deny" in out2, "n 分支记录拒绝")
+    check(deny.symbol == "✗" and "approval.resolved" in out2, "n 分支为失败 OP")
+    check("denied" in out2 and "deny" in out2, "n 分支记录拒绝")
 
 
-def test_model_output_and_run_end():
-    print("\n[TEST] model_output + run_end 展开态")
-    resp = op_builders.build_model_output()
+def test_result_run_end():
+    print("\n[TEST] result run_end 展开态")
+    resp = op_builders.build_result_run_end()
     resp.expanded = True
     out = strip_ansi(render_op(resp))
-    show("model_output expanded", render_op(resp))
-    check("model_output" in out, "有 model_output OP")
+    show("result run_end expanded", render_op(resp))
+    check("run_end" in out, "结果由 run_end 承载")
     check("final answer:" in out, "折叠/展开含最终返回摘要")
     check("├─ message" in out, "有 message")
     check("├─ artifacts (3)" in out, "有 artifacts")
@@ -156,6 +156,8 @@ def test_model_output_and_run_end():
     end.expanded = True
     out2 = strip_ansi(render_op(end))
     check("├─ session_state" in out2, "run_end 有 session_state")
+    check("├─ budget" in out2, "run_end 有 budget")
+    check("termination_reason" in out2, "run_end 有 termination_reason")
     check("├─ artifacts (3)" in out2, "run_end 有 artifacts")
     check("├─ suggested" in out2, "run_end 有 suggested")
 
@@ -174,12 +176,12 @@ def main():
     test_skill_call_collapsed()
     test_skill_call_expanded()
     test_tool_call_expanded()
-    test_mcp_call_error()
+    test_mcp_tool_call_error()
     test_prompt_rendered_expanded()
     test_file_write_expanded()
-    test_user_interaction()
-    test_permission_decision_variants()
-    test_model_output_and_run_end()
+    test_approval_required()
+    test_approval_resolved_variants()
+    test_result_run_end()
 
     print("\n" + "=" * 60)
     if _fails:

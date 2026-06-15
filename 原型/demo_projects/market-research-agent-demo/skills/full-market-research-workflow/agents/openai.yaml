@@ -1,0 +1,3 @@
+display_name: Full Market Research Workflow
+short_description: Plans, normalizes, verifies, and formats cited competitive research.
+default_prompt: Run a source-backed competitive market research workflow and produce a stable Markdown table with an evidence log.

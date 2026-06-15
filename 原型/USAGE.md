@@ -1,5 +1,9 @@
 # DevKit 原型使用指南
 
+## v0.4.2 当前说明
+
+> 本文件已切换到当前原型主路径。历史 `/plan`、`/mcp`、`append/write`、`user_interaction`、`mcp_call` 示例仅保留在标记为 LEGACY 的验证指南中。
+
 ## 问题修复总结（2026-06-01）
 
 ### 已修复的问题
@@ -153,7 +157,7 @@ Suggested:
 ```
 run.start
   session    sess_001
-  workspace  ws_001 (append)
+  workspace  ws_001 (versioned)
   prompt     hello
 
 [00:00.112] ▸ session_start   7ms

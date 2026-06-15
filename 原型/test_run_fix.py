@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """
+LEGACY TEST - not part of v0.4.2 focused acceptance.
+Uses old workspace append and approval shim assumptions.
+
 测试修复后的 /run 命令和 Approval 功能
 """
 

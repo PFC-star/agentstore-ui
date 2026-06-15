@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """
+LEGACY TEST - not part of v0.4.2 focused acceptance.
+Uses old CommandHandler/UI shim and historical phase names.
+
 DevKit 完整原型验证测试
 测试所有已实现的 Phase
 """

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """
+LEGACY TEST - not part of v0.4.2 focused acceptance.
+Uses old CommandHandler/UI shim and historical journey names.
+
 J1 旅程完整验证测试
 逐步测试每个命令，对照交互设计文档验证
 """

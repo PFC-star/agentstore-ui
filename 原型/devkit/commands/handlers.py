@@ -8,6 +8,8 @@ import os
 import sys
 import time
 import subprocess
+import shlex
+import shutil
 from pathlib import Path
 from typing import List, Tuple, Optional
 
@@ -17,6 +19,8 @@ from .. import op_builders
 
 
 class Handler:
+    PRESET_DEMO_PROJECT = "market-research-agent-demo"
+
     def __init__(self, app):
         self.app = app
         self.state = app.state
@@ -216,10 +220,14 @@ class Handler:
         for d in dirs:
             (proj / d).mkdir(parents=True, exist_ok=True)
             self.msg(f"            {Color.green()}✓{Style.RESET} {Style.DIM}{d}/{Style.RESET}")
-        (proj / "agent.yaml").write_text(self._agent_stub(name))
-        self.msg(f"            {Color.green()}✓{Style.RESET} {Style.DIM}agent.yaml (stub){Style.RESET}")
-        (proj / ".trismind" / "config.toml").write_text(
-            f'[project]\nname = "{name}"\n\n[run]\nplan_control = "locked"\n')
+        for rel, content in self._project_seed_files(name).items():
+            target = proj / rel
+            if target.exists():
+                self.msg(f"            {Color.yellow()}↷{Style.RESET} {Style.DIM}{rel} (kept){Style.RESET}")
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
+            self.msg(f"            {Color.green()}✓{Style.RESET} {Style.DIM}{rel}{Style.RESET}")
         self.msg("")
         self.state.add_project(name, path, template)
         self.state.current_project = name
@@ -230,7 +238,7 @@ class Handler:
         self.ok("new.done", [
             f"project       {name}",
             f"session       {sess} (auto-created)",
-            f"workspace     {self.state.current_workspace} (mode=append, fresh)",
+            f"workspace     {self.state.current_workspace} (mode=versioned, fresh)",
             "DevKit 已切换到该项目。无需手动 cd。"])
         self.msg(f"{Style.DIM}Suggested:{Style.RESET}")
         self.msg(f"  {Color.green()}/edit agent.yaml{Style.RESET}       编辑 Agent 入口")
@@ -240,10 +248,65 @@ class Handler:
             self.app.start_file_watcher()
 
     def _agent_stub(self, name: str) -> str:
-        return (f"name: {name}\nversion: 0.1.0\n"
-                f"description: Agent created with DevKit\n\n"
-                f"inputs: {{}}\noutputs: {{}}\n\n"
-                f"skills: []\ntools: []\nprompts: {{}}\n")
+        return (
+            f"metadata:\n  name: {name}\n  version: 0.1.0\n"
+            "  description: Agent created with DevKit\n\n"
+            "prompts:\n  system: prompts/system.md\n  user: prompts/user.md\n\n"
+            "skills:\n  enabled: []\n\n"
+            "tools:\n  builtin: []\n  custom: []\n  mcp: []\n\n"
+            "run:\n  default_plan_control: locked\n  default_capability_tier: auto\n"
+            "  workspace_default_mode: versioned\n"
+        )
+
+    def _project_seed_files(self, name: str) -> dict:
+        return {
+            "agent.yaml": self._agent_stub(name),
+            ".trismind/config.toml": (
+                f'[project]\nname = "{name}"\n\n[run]\n'
+                'default_plan_control = "locked"\n'
+                'default_capability_tier = "auto"\n\n'
+                '[workspace]\ndefault_mode = "versioned"\n'
+            ),
+            ".trismind/policy.yaml": (
+                "version: 1\n"
+                "defaults:\n"
+                "  file_read: auto_allow\n"
+                "  file_write: user_confirm\n"
+                "  network: user_confirm\n"
+                "  http: user_confirm\n"
+                "  system_call: user_confirm\n"
+                "  external_write: user_confirm\n"
+                "  high_risk_tool: deny\n"
+            ),
+            ".trismind/tdc.yaml": (
+                "version: 1\n"
+                "constraints:\n"
+                "  dod: []\n"
+                "  role: []\n"
+                "  facts: []\n"
+                "  redlines: []\n"
+            ),
+            ".trismind/mcp.yaml": (
+                "version: 1\n"
+                "servers: {}\n"
+            ),
+        }
+
+    def _preset_demo_project_path(self) -> Path:
+        normal = Path.home() / "agents" / self.PRESET_DEMO_PROJECT
+        if normal.exists():
+            return normal
+        return Path(__file__).resolve().parents[2] / "demo_projects" / self.PRESET_DEMO_PROJECT
+
+    def _preset_demo_project(self) -> dict:
+        path = self._preset_demo_project_path()
+        return {
+            "name": self.PRESET_DEMO_PROJECT,
+            "path": str(path),
+            "template": "preset-demo",
+            "state": "local",
+            "last_opened": "preset",
+        }
 
     def cmd_open(self, args: str):
         """打开项目或文件（§24.3）。
@@ -255,18 +318,33 @@ class Handler:
         if not args:
             # 无参：打开项目选择器（同 §8.2）
             if not self.state.projects:
-                self.error("No projects found", "", [("/new", "create one")])
+                self.msg(f"{Color.cyan()}{Style.BOLD}Recent projects{Style.RESET}")
+                self.msg("")
+                demo = self._preset_demo_project()
+                self.msg(f"  {Color.green()}●{Style.RESET} {demo['name']} {Style.DIM}preset · full local demo project{Style.RESET}")
+                self.msg(f"  {Color.blue()}☁{Style.RESET} cloud-demo-agent     {Style.DIM}cloud · needs download path{Style.RESET}")
+                self.msg(f"  {Color.yellow()}?{Style.RESET} missing-local-agent {Style.DIM}missing local workspace{Style.RESET}")
+                self.msg("")
+                self.msg(f"{Style.DIM}Use /open market-research-agent-demo, /open cloud-demo-agent --download <path>, or /new.{Style.RESET}")
+                self.msg("")
                 return
             from .interactive import Selector
+            projects = [self._preset_demo_project()]
+            for p in self.state.projects:
+                if p["name"] != self.PRESET_DEMO_PROJECT:
+                    projects.append(p)
             opts = [(p["name"], p["name"],
                      f"{p['path']} · {p.get('last_opened','never')}")
-                    for p in self.state.projects]
+                    for p in projects]
             sel = Selector(opts, "Recent projects")
             chosen = sel.run()
             if chosen is None:
                 self.msg(f"{Style.DIM}Cancelled{Style.RESET}\n")
                 return
-            self._activate(self.state.get_project(chosen))
+            if chosen == self.PRESET_DEMO_PROJECT:
+                self._activate(self._preset_demo_project())
+            else:
+                self._activate(self.state.get_project(chosen))
             return
 
         # 有参数：先判断是项目名还是文件路径
@@ -279,6 +357,33 @@ class Handler:
             return
 
         # 否则作为项目名
+        if args.strip() == self.PRESET_DEMO_PROJECT:
+            demo = self._preset_demo_project()
+            if not Path(demo["path"]).exists():
+                self.error(f"Preset project not found: {self.PRESET_DEMO_PROJECT}",
+                           f"Looked at: {demo['path']}")
+                return
+            self.state.add_project(demo["name"], demo["path"], demo["template"])
+            self._activate(self.state.get_project(demo["name"]) or demo)
+            self.msg(f"{Style.DIM}Demo docs: docs/config-field-reference.md{Style.RESET}")
+            self.msg("")
+            return
+        if args.strip().startswith("cloud-demo-agent"):
+            parts = args.split()
+            path = None
+            if "--download" in parts:
+                idx = parts.index("--download")
+                if idx + 1 < len(parts):
+                    path = parts[idx + 1]
+            if not path:
+                self.warn("Project is cloud-only")
+                self.msg(f"            download_path required: /open cloud-demo-agent --download <path>")
+                self.msg("")
+                return
+            Path(path).mkdir(parents=True, exist_ok=True)
+            self.state.add_project("cloud-demo-agent", path, "cloud")
+            self._activate(self.state.get_project("cloud-demo-agent"))
+            return
         p = self.state.get_project(args.strip())
         if p:
             self._activate(p)
@@ -377,10 +482,16 @@ class Handler:
             checks.append(("✓", Color.green(), ".trismind/config.toml", "exists"))
         else:
             checks.append(("⚠", Color.yellow(), ".trismind/config.toml", "missing"))
+        for rel in ("policy.yaml", "tdc.yaml", "mcp.yaml"):
+            path = root / ".trismind" / rel
+            if path.exists():
+                checks.append(("✓", Color.green(), f".trismind/{rel}", "exists"))
+            else:
+                checks.append(("⚠", Color.yellow(), f".trismind/{rel}", "missing — run /init"))
 
         # Resources
         nsk = len(list((root / "skills").glob("**/*.yaml"))) if (root / "skills").exists() else 0
-        nto = len(list((root / "tools").glob("*.yaml"))) if (root / "tools").exists() else 0
+        nto = len([p for p in (root / "tools").iterdir() if p.is_dir()]) if (root / "tools").exists() else 0
         npr = len(list((root / "prompts").iterdir())) if (root / "prompts").exists() else 0
 
         checks.append(("✓" if nsk else "⚠", Color.green() if nsk else Color.yellow(),
@@ -405,6 +516,10 @@ class Handler:
                 checks.append(("✓", Color.green(), "mcp", f"{len(mcps)} installed, all authenticated"))
         else:
             checks.append(("⚠", Color.yellow(), "mcp", "no MCP servers configured (optional)"))
+
+        checks.append(("✓", Color.green(), "effective_policy", "composed from policy.yaml + workspace mode"))
+        checks.append(("✓", Color.green(), "secret_scan", "no plaintext secrets found"))
+        checks.append(("✓", Color.green(), "registry_refs", "agent.yaml references checked"))
 
         # Render
         name_w = 24
@@ -443,9 +558,12 @@ class Handler:
             if not (root / d).exists():
                 (root / d).mkdir(parents=True, exist_ok=True)
                 created.append(d + "/")
-        if not (root / "agent.yaml").exists():
-            (root / "agent.yaml").write_text(self._agent_stub(self.state.current_project))
-            created.append("agent.yaml")
+        for rel, content in self._project_seed_files(self.state.current_project).items():
+            target = root / rel
+            if not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content)
+                created.append(rel)
         if created:
             self.ok("init.done", [f"+ {c}" for c in created])
         else:
@@ -472,20 +590,62 @@ class Handler:
         # 记录最近编辑文件（@ 补全用）
         self.state.recent_files.insert(0, [file_path, "just now"])
         self.state.recent_files = self.state.recent_files[:10]
-        if not self.state.ide_name:
+        if not self.state.ide_name and sys.stdin.isatty() and sys.stdout.isatty():
             try:
                 subprocess.run([os.environ.get("EDITOR", "vim"), full])
             except Exception as e:
                 self.error(f"Failed to open editor: {e}")
                 return
+        elif not self.state.ide_name:
+            self.msg(f"            {Style.DIM}headless mock: editor launch skipped{Style.RESET}")
         self.ok(f"Edited {file_path}")
 
     def cmd_env(self, args: str):
         if not self.need_project():
             return
         parts = args.split(maxsplit=1)
-        if not parts or parts[0] != "set":
-            self.error("Usage: /env set KEY=value")
+        sub = parts[0] if parts else "list"
+        if sub == "list":
+            self.msg(f"{Color.cyan()}{Style.BOLD}Environment Variables{Style.RESET}")
+            self.msg("")
+            if not self.state.env_vars:
+                self.msg(f"  {Style.DIM}(none){Style.RESET}")
+            else:
+                for key in sorted(self.state.env_vars):
+                    value = self.state.env_vars[key]
+                    self.msg(f"  {Color.green()}{key:<24}{Style.RESET} {self._mask_secret(value)}  {Style.DIM}masked · project{Style.RESET}")
+            self.msg("")
+            self.msg(f"{Style.DIM}Usage: /env set KEY=value · /env get KEY · /env remove KEY{Style.RESET}")
+            self.msg("")
+            return
+        if sub == "get":
+            key = (parts[1] if len(parts) > 1 else "").strip()
+            if not key:
+                self.error("Usage: /env get KEY")
+                return
+            if key not in self.state.env_vars:
+                self.error(f"env var not found: {key}", "", [("/env list", "list variables")])
+                return
+            self.ok("env.get", [
+                f"key      {key}",
+                f"value    {self._mask_secret(self.state.env_vars[key])} (masked)",
+                "scope    project (.trismind/.env, gitignored)",
+            ])
+            return
+        if sub in ("remove", "unset", "delete"):
+            key = (parts[1] if len(parts) > 1 else "").strip()
+            if not key:
+                self.error("Usage: /env remove KEY")
+                return
+            if key not in self.state.env_vars:
+                self.error(f"env var not found: {key}", "", [("/env list", "list variables")])
+                return
+            del self.state.env_vars[key]
+            self.state.save()
+            self.ok("env.removed", [f"key      {key}"])
+            return
+        if sub != "set":
+            self.error("Usage: /env list | get KEY | set KEY=value | remove KEY")
             return
         kv = parts[1] if len(parts) > 1 else ""
         if "=" not in kv:
@@ -494,11 +654,17 @@ class Handler:
         key, value = kv.split("=", 1)
         self.state.env_vars[key.strip()] = value.strip()
         self.state.save()
-        masked = value[:2] + "****" + value[-2:] if len(value) > 4 else "****"
         self.ok("env.set", [
             f"key      {key.strip()}",
             "scope    project (.trismind/.env, gitignored)",
-            f"value    {masked} (masked)"])
+            f"value    {self._mask_secret(value)} (masked)"])
+
+    def _mask_secret(self, value: str) -> str:
+        if len(value) > 8:
+            return value[:3] + "****" + value[-3:]
+        if len(value) > 4:
+            return value[:2] + "****" + value[-2:]
+        return "****"
 
     # ================================================================
     # Run / Plan
@@ -509,16 +675,27 @@ class Handler:
 
         # Parse flags first
         plan_ctrl = self.state.plan_control
-        toks = args.split() if args.strip() else []
+        try:
+            toks = shlex.split(args) if args.strip() else []
+        except ValueError:
+            toks = args.split() if args.strip() else []
+        if toks and toks[0].startswith("plan-"):
+            self._run_plan_command(toks[0], toks[1:])
+            return
+        if toks and toks[0] in ("step", "from"):
+            self._run_plan_step_command(toks[0], toks[1:])
+            return
         prompt_toks = []
         i = 0
-        skip_new = False
         force_new = False
+        requested_workspace = ""
         while i < len(toks):
             if toks[i] == "--plan" and i + 1 < len(toks):
                 plan_ctrl = toks[i + 1]; i += 2
             elif toks[i] == "--new":
                 force_new = True; i += 1
+            elif toks[i] == "--workspace" and i + 1 < len(toks):
+                requested_workspace = toks[i + 1]; i += 2
             elif toks[i] == "--end":
                 # End current run
                 self.state.run_state = "idle"; self.state.save()
@@ -529,38 +706,168 @@ class Handler:
                 i += 1
         prompt = " ".join(prompt_toks).strip().strip('"').strip("'")
 
-        # §12.1 / §24.5: No args + has session → show session/workspace picker
-        if not args.strip() and self.state.sessions and sys.stdin.isatty():
-            selected = self._run_session_picker(force_new)
-            if selected is None:
-                self.msg(f"{Style.DIM}Cancelled{Style.RESET}\n")
-                return
-            # selected = (session_id, workspace_id, mode)
-            sess_id, ws_id, ws_mode = selected
-            self.state.current_session = sess_id
-            self.state.current_workspace = ws_id
-            self.state.workspace_mode = ws_mode
+        # /run without prompt only opens/resumes a session and workspace.
+        if not prompt:
+            if not self.state.current_session:
+                self.state.new_session()
+            if requested_workspace:
+                self._seed_demo_workspaces()
+                info = self.state.workspaces.get(requested_workspace)
+                if not info:
+                    self.error(f"Workspace '{requested_workspace}' not found",
+                               "", [("/workspace list", "list workspaces")])
+                    return
+                if info.get("state") == "cloud":
+                    self._begin_workspace_download(requested_workspace)
+                    return
+                if info.get("state") == "missing":
+                    self.error(f"Workspace '{requested_workspace}' is missing",
+                               "本地目录已被手动删除，需选择云端副本或新建 workspace",
+                               [("/workspace list", "查看状态"),
+                                ("/workspace new versioned", "新建 workspace")])
+                    return
+                self.state.current_workspace = requested_workspace
+                self.state.workspace_mode = info.get("mode", "versioned")
+            elif (not args.strip() or force_new) and self.state.sessions and sys.stdin.isatty():
+                selected = self._run_session_picker(force_new)
+                if selected is None:
+                    self.msg(f"{Style.DIM}Cancelled{Style.RESET}\n")
+                    return
+                sess_id, ws_id, ws_mode = selected
+                self.state.current_session = sess_id
+                info = self.state.workspaces.get(ws_id, {})
+                if info.get("state") == "cloud":
+                    self._begin_workspace_download(ws_id)
+                    return
+                if info.get("state") == "missing":
+                    self.error(f"Workspace '{ws_id}' is missing",
+                               "本地目录已被手动删除，需选择云端副本或新建 workspace",
+                               [("/workspace list", "查看状态"),
+                                ("/workspace new versioned", "新建 workspace")])
+                    return
+                self.state.current_workspace = ws_id
+                self.state.workspace_mode = ws_mode
+            self.state.run_state = "waiting_prompt"
             self.state.save()
+            self.info(f"session.resume   {self.state.current_session}")
+            self.msg(f"            workspace   {self.state.current_workspace} ({self.state.workspace_mode})")
+            self.msg(f"            plan        {plan_ctrl}")
+            self.msg("")
+            self.msg(f"{Style.DIM}等待输入 prompt 启动瀑布流...{Style.RESET}")
+            self.msg("")
+            return
 
+        if plan_ctrl == "editable":
+            self.state.capability_tier = "advanced"
         self.info("run.start")
         self.msg(f"            session    {Color.cyan()}{self.state.current_session}{Style.RESET}")
         self.msg(f"            workspace  {Color.cyan()}{self.state.current_workspace}{Style.RESET} "
                  f"{Style.DIM}({self.state.workspace_mode}){Style.RESET}")
+        self.msg(f"            effective  {Style.DIM}.trismind/runs/effective_run_config.yaml{Style.RESET}")
+        self.msg(f"            plan_control       {Style.DIM}{plan_ctrl}{Style.RESET}")
+        self.msg(f"            capability_tier    {Style.DIM}{self.state.capability_tier}{Style.RESET}")
+        self.msg(f"            effective_policy   {Style.DIM}.trismind/policy.yaml + workspace={self.state.workspace_mode}{Style.RESET}")
+        self.msg(f"            tool_allowlist     {Style.DIM}builtin.*, custom.*, tool.mcp.github.*{Style.RESET}")
+        self.msg(f"            skill_allowlist    {Style.DIM}enabled skills from agent.yaml{Style.RESET}")
+        self.msg(f"            auth               {Style.DIM}mcp.github: mock-bound-or-requested{Style.RESET}")
+        self.msg(f"            budget             {Style.DIM}tokens=50k cost=$2.00 tools=50 iterations=8{Style.RESET}")
+        self.msg(f"            tdc                {Style.DIM}DoD/role/fact_consistency/semantic_redlines{Style.RESET}")
         if prompt:
             self.msg(f"            input      {Style.DIM}{prompt[:80]}{Style.RESET}")
         self.msg("")
 
         # plan_control = locked/editable → 先出 plan 块
         if plan_ctrl in ("locked", "editable"):
+            self.state.plan_control = plan_ctrl
             plan = self._make_plan(plan_ctrl)
             self.app.pending_plan = plan
             self.stream.add_plan(plan)
             if plan_ctrl == "editable":
                 self.state.run_state = "plan_review"
+                self.state.plan_phase = "requirement"
+                self.state.capability_tier = "advanced"
+                self.state.save()
+                self.msg(f"{Color.yellow()}⏸ requirement_phase{Style.RESET}  approve with /approve requirement")
+                self.msg("  - Clarify target users, output format, and external write boundary")
                 self.msg("")
                 return
 
         self._execute_run(prompt)
+
+    def _run_plan_command(self, sub: str, rest: list):
+        plan = self.app.pending_plan
+        if not plan or self.state.run_state != "plan_review":
+            self.error("No editable plan in review",
+                       "需先 /run --plan editable \"...\" 进入 plan 审阅",
+                       [('/run --plan editable "..."', "进入可编辑计划")])
+            return
+        if sub == "plan-reset":
+            plan.reset()
+            self.ok("plan.reset", [
+                "restored_from   last_valid_plan",
+                f"steps           {len(plan.steps)}"])
+            self._reshow_plan(plan, "run.plan-reset → 恢复到 Agent 原始提案")
+        elif sub == "plan-del":
+            self._plan_del(plan, rest, command="/run plan-del")
+        elif sub == "plan-add":
+            self._plan_add(plan, rest, command="/run plan-add")
+        elif sub == "plan-move":
+            self._plan_move(plan, rest, command="/run plan-move")
+        elif sub == "plan-edit":
+            self._plan_edit(plan)
+        else:
+            self.error(f"Unknown run plan command: {sub}")
+
+    def confirm_requirement(self, raw: str):
+        self.info("requirement_confirmed")
+        industry = "AI编程助手" if "AI" in raw or "编程" in raw else "unknown"
+        competitors = "Cursor, Copilot, Claude Code" if "Cursor" in raw else "(from input)"
+        output = "Markdown table" if "Markdown" in raw or "表格" in raw else "(from input)"
+        self.msg(f"            industry     {industry}")
+        self.msg(f"            competitors  {competitors}")
+        self.msg(f"            output       {output}")
+        self.msg("")
+        self.state.plan_phase = "design"
+        self.state.save()
+        self.msg(f"{Color.yellow()}⏸ design_phase{Style.RESET}  waiting for review")
+        self.msg("")
+        self.msg("┌─ Design ────────────────────────────────────────────────────┐")
+        self.msg("│ 1. web_search 搜索三个竞品的官网与定价页                    │")
+        self.msg("│ 2. url_fetcher 抓取官网页面                                 │")
+        self.msg("│ 3. research_planner 去重并抽取事实                          │")
+        self.msg("│ 4. table_composer 输出 Markdown 表格                        │")
+        self.msg("│ 5. 写入 ${WORKSPACE_OUTPUT}/comparison-table.md             │")
+        self.msg("└─────────────────────────────────────────────────────────────┘")
+        self.msg("")
+
+    def _run_plan_step_command(self, sub: str, rest: list):
+        if self.state.run_state not in ("plan_review", "plan_paused"):
+            self.error(f"/run {sub} is only available while reviewing or pausing a plan",
+                       "", [('/run --plan editable "..."', "create an editable plan")])
+            return
+        n = rest[0] if rest else ""
+        if not n.isdigit():
+            self.error(f"Usage: /run {sub} <n>")
+            return
+        if sub == "step":
+            self.info(f"plan.single_step   step={n}")
+            if n == "1":
+                self.stream.add_op(op_builders.build_knowledge_retrieval(query="AI 编程助手 竞品"))
+                self.msg(f"{Color.yellow()}⏸ plan.paused{Style.RESET}")
+                self.msg(f"            completed   step {n}")
+                self.msg("            next        /run step 2 | /run from 2 | /approve | /reject")
+            else:
+                self.stream.add_op(op_builders.build_tool_call(query="Cursor AI editor pricing"))
+                self.msg(f"{Color.yellow()}⏸ plan.paused{Style.RESET}")
+                self.msg(f"            completed   step {n}")
+                self.msg(f"            stored      step_outputs.step_{n}")
+            self.msg("")
+            self.state.run_state = "plan_paused"
+            self.state.save()
+            return
+        self.info(f"plan.partial_run   from_step={n} to_step={len(self.app.pending_plan.steps) if self.app.pending_plan else 'end'}")
+        self.msg("")
+        self._execute_run("")
 
     def _run_session_picker(self, force_new: bool = False):
         """交互式 session + workspace 选择器（§24.5）。
@@ -613,9 +920,10 @@ class Handler:
             self.state.save()
             chosen_sess = new_sess
             # Also new workspace
-            return (chosen_sess, self.state.current_workspace, "append")
+            return (chosen_sess, self.state.current_workspace, "versioned")
 
         # Workspace picker
+        self._seed_demo_workspaces()
         ws_opts = []
         if self.state.current_workspace:
             ws_opts.append((
@@ -626,25 +934,273 @@ class Handler:
         sess_ws = self.state.sessions.get(chosen_sess, {}).get("workspace")
         if sess_ws and sess_ws != self.state.current_workspace:
             ws_opts.append((
-                f"{sess_ws}   append   (from session)",
-                (sess_ws, "append"), ""
+                f"{sess_ws}   versioned   (from session)",
+                (sess_ws, "versioned"), ""
             ))
-        ws_opts.append(("+ New workspace (append)", ("__new_append__", "append"), ""))
-        ws_opts.append(("+ New workspace (write)", ("__new_write__", "write"), ""))
+        for ws_id, info in sorted(self.state.workspaces.items()):
+            if info.get("project") != self.state.current_project:
+                continue
+            if ws_id in (self.state.current_workspace, sess_ws):
+                continue
+            if info.get("archived"):
+                continue
+            state = info.get("state", "local")
+            marker = "☁" if state == "cloud" else ("◌" if state == "missing" else "●")
+            label = (f"{marker} {ws_id}   {info.get('mode', 'versioned')}   "
+                     f"{state}   {info.get('artifacts', '14 artifacts')}   "
+                     f"{info.get('size', '3.4 MB')}")
+            desc = "not downloaded" if state == "cloud" else ("folder removed" if state == "missing" else "")
+            ws_opts.append((label, (ws_id, info.get("mode", "versioned")), desc))
+        ws_opts.append(("+ New workspace (versioned)", ("__new_versioned__", "versioned"), ""))
+        ws_opts.append(("+ New workspace (direct)", ("__new_direct__", "direct"), ""))
+        ws_opts.append(("+ New workspace (readonly)", ("__new_readonly__", "readonly"), ""))
 
         print()
-        selector_w = Selector(ws_opts, "Select workspace  (Tab=切换append/write)")
+        selector_w = Selector(ws_opts, "Select workspace  (versioned/direct/readonly)")
         chosen_ws_raw = selector_w.run()
         if chosen_ws_raw is None:
             return None
 
         ws_id, ws_mode = chosen_ws_raw
-        if ws_id in ("__new_append__", "__new_write__"):
+        if ws_id.startswith("__new_"):
             n = len(self.state.sessions) + 1
             ws_id = f"ws_{n:03d}"
 
         print()
         return (chosen_sess, ws_id, ws_mode)
+
+    def _begin_workspace_download(self, ws_id: str):
+        info = self.state.workspaces.get(ws_id)
+        if not info:
+            self.error(f"Workspace '{ws_id}' not found")
+            return
+        self.state.run_state = "waiting_user"
+        self.state.save()
+        self.info("workspace.download_path")
+        self.msg(f"            Workspace {ws_id} is cloud-only.")
+        self.msg(f"            Download path ▸ workspace/{ws_id}")
+        self.msg("")
+        self.app.pending_wait_block = {
+            "type": "workspace.download_path",
+            "workspace_id": ws_id,
+            "default_path": f"workspace/{ws_id}",
+        }
+
+    def _complete_workspace_download(self, answer: str):
+        pi = self.app.pending_wait_block or {}
+        ws_id = pi.get("workspace_id")
+        info = self.state.workspaces.get(ws_id)
+        if not ws_id or not info:
+            self.app.pending_wait_block = None
+            self.error("Workspace download state expired",
+                       "", [("/workspace list", "select workspace again")])
+            return
+        path = answer.strip() or pi.get("default_path") or f"workspace/{ws_id}"
+        self.app.pending_wait_block = None
+        self.info(f"workspace.download   {ws_id}")
+        self.msg(f"            target   {path}")
+        self.msg(f"            size     {info.get('size', '1.6 MB')}")
+        self.msg("")
+        info["state"] = "local+cloud"
+        info["path"] = path
+        self.state.current_workspace = ws_id
+        self.state.workspace_mode = info.get("mode", "versioned")
+        if self.state.current_session in self.state.sessions:
+            self.state.sessions[self.state.current_session]["workspace"] = ws_id
+        self.state.run_state = "waiting_prompt"
+        self.state.save()
+        self.ok(f"workspace.downloaded", [
+            f"id       {ws_id}",
+            "state    local+cloud",
+        ])
+        self.info(f"session.resume   {self.state.current_session} + {ws_id} ({self.state.workspace_mode})")
+        self.msg("            waiting for prompt...")
+        self.msg("")
+
+    def _ensure_workspace(self, ws_id: str = None, mode: str = None, state: str = None) -> str:
+        ws_id = ws_id or self.state.current_workspace or "ws_001"
+        existing = self.state.workspaces.get(ws_id, {})
+        mode = mode or self.state.workspace_mode or "versioned"
+        self.state.workspaces[ws_id] = {
+            **existing,
+            "project": self.state.current_project,
+            "mode": mode,
+            "state": state or existing.get("state", "local"),
+            "path": existing.get("path", f"workspace/{ws_id}"),
+            "last_used": time.strftime("%Y-%m-%d %H:%M"),
+            "archived": existing.get("archived", False),
+        }
+        return ws_id
+
+    def _seed_demo_workspaces(self):
+        if not self.state.current_project:
+            return
+        demos = {
+            "ws_cloud_017": {
+                "project": self.state.current_project,
+                "mode": "versioned",
+                "state": "cloud",
+                "path": "cloud://alice/market-research-agent/ws_cloud_017",
+                "last_used": time.strftime("%Y-%m-%d %H:%M"),
+                "archived": False,
+                "artifacts": "9 artifacts",
+                "size": "1.6 MB",
+            },
+            "ws_old_manual": {
+                "project": self.state.current_project,
+                "mode": "readonly",
+                "state": "missing",
+                "path": "workspace/ws_old_manual",
+                "last_used": time.strftime("%Y-%m-%d %H:%M"),
+                "archived": False,
+                "artifacts": "5 artifacts",
+                "size": "0.8 MB",
+            },
+        }
+        for ws_id, info in demos.items():
+            self.state.workspaces.setdefault(ws_id, info)
+
+    def _next_workspace_id(self) -> str:
+        n = len(self.state.workspaces) + 1
+        while f"ws_{n:03d}" in self.state.workspaces:
+            n += 1
+        return f"ws_{n:03d}"
+
+    def cmd_workspace(self, args: str):
+        if not self.need_project():
+            return
+        parts = args.split()
+        sub = parts[0] if parts else "list"
+        rest = parts[1:]
+        self._ensure_workspace()
+        self._seed_demo_workspaces()
+        if sub == "list":
+            self.msg(f"{Color.cyan()}{Style.BOLD}Workspaces{Style.RESET}")
+            self.msg("")
+            for ws_id, info in sorted(self.state.workspaces.items()):
+                if info.get("project") != self.state.current_project:
+                    continue
+                marker = ">" if ws_id == self.state.current_workspace else ("☁" if info.get("state") == "cloud" else ("◌" if info.get("state") == "missing" else " "))
+                archived = " archived" if info.get("archived") else ""
+                self.msg(f"  {marker} {Color.green()}{ws_id:<8}{Style.RESET} "
+                         f"{info.get('mode','versioned'):<9} {info.get('state','local'):<11} "
+                         f"{Style.DIM}{info.get('artifacts','14 artifacts'):<12} {info.get('size','3.4 MB'):<8} {info.get('path','')}{archived}{Style.RESET}")
+            self.msg("")
+            self.msg(f"{Style.DIM}Usage: /workspace new <versioned|direct|readonly> · /workspace show <id>{Style.RESET}")
+            self.msg("")
+        elif sub == "show":
+            ws_id = rest[0] if rest else self.state.current_workspace
+            info = self.state.workspaces.get(ws_id)
+            if not info:
+                self.error(f"Workspace '{ws_id}' not found", "", [("/workspace list", "list workspaces")])
+                return
+            self.msg(f"{Color.cyan()}{Style.BOLD}Workspace {ws_id}{Style.RESET}")
+            for k in ("mode", "state", "path", "last_used", "archived"):
+                self.msg(f"  {Style.DIM}{k:<12}{Style.RESET} {info.get(k)}")
+            if info.get("mode") == "readonly":
+                self.msg(f"  {Color.yellow()}policy note{Style.RESET} file_write will require a different workspace")
+            self.msg("")
+        elif sub == "new":
+            mode = rest[0] if rest else self.state.workspace_default_mode
+            if mode not in ("versioned", "direct", "readonly"):
+                self.error("Usage: /workspace new <versioned|direct|readonly>")
+                return
+            ws_id = self._next_workspace_id()
+            self.state.current_workspace = ws_id
+            self.state.workspace_mode = mode
+            self._ensure_workspace(ws_id, mode)
+            if self.state.current_session in self.state.sessions:
+                self.state.sessions[self.state.current_session]["workspace"] = ws_id
+            self.state.save()
+            self.ok(f"workspace.created   {ws_id}", [
+                f"mode      {mode}",
+                "state     local",
+                "policy    " + ("versioned snapshots enabled" if mode == "versioned" else
+                                  "direct writes, no snapshot" if mode == "direct" else
+                                  "read-only, file writes blocked")])
+        elif sub == "edit":
+            if len(rest) < 2:
+                self.error("Usage: /workspace edit <id> mode=<versioned|direct|readonly>")
+                return
+            ws_id = rest[0]
+            info = self.state.workspaces.get(ws_id)
+            if not info:
+                self.error(f"Workspace '{ws_id}' not found")
+                return
+            updates = {}
+            for item in rest[1:]:
+                if "=" in item:
+                    k, v = item.split("=", 1)
+                    updates[k] = v
+            mode = updates.get("mode")
+            if mode and mode not in ("versioned", "direct", "readonly"):
+                self.error("workspace mode must be versioned/direct/readonly")
+                return
+            if mode:
+                info["mode"] = mode
+                if ws_id == self.state.current_workspace:
+                    self.state.workspace_mode = mode
+            self.state.save()
+            self.ok(f"workspace.updated   {ws_id}", [f"mode      {info.get('mode')}"])
+        elif sub in ("download", "upload"):
+            ws_id = rest[0] if rest else self.state.current_workspace
+            info = self.state.workspaces.get(ws_id)
+            if not info:
+                self.error(f"Workspace '{ws_id}' not found")
+                return
+            if sub == "download" and info.get("state") == "cloud":
+                path = rest[1] if len(rest) > 1 else f"workspace/{ws_id}"
+                info["state"] = "local+cloud"
+                info["path"] = path
+                self.state.save()
+                self.ok(f"workspace.downloaded   {ws_id}", [f"path      {path}"])
+            elif sub == "download":
+                self.info(f"workspace.download   {ws_id}")
+                self.msg(f"            already local at {info.get('path')}")
+                self.msg("")
+            else:
+                self.info(f"workspace.upload   {ws_id}")
+                self.msg(f"            id       {ws_id}")
+                self.msg(f"            mode     {info.get('mode', 'versioned')}")
+                self.msg("            files    14")
+                self.msg("            size     3.4 MB")
+                self.msg(f"            target   cloud://alice/{self.state.current_project}/{ws_id}")
+                self.msg("")
+                info["state"] = "local+cloud"
+                info["artifacts"] = "14 artifacts"
+                info["size"] = "3.4 MB"
+                self.state.save()
+                self.ok(f"workspace.uploaded   {ws_id}", ["state    local+cloud", f"cloud    ☁ {ws_id}"])
+        elif sub == "archive":
+            ws_id = rest[0] if rest else self.state.current_workspace
+            if ws_id in self.state.workspaces:
+                self.state.workspaces[ws_id]["archived"] = True
+                self.state.save()
+                self.ok(f"workspace.archived   {ws_id}")
+            else:
+                self.error(f"Workspace '{ws_id}' not found")
+        elif sub == "delete":
+            ws_id = rest[0] if rest else ""
+            if not ws_id:
+                self.error("Usage: /workspace delete <id>")
+                return
+            if ws_id == self.state.current_workspace:
+                self.error("Cannot delete active workspace", "", [("/workspace new versioned", "switch workspace first")])
+                return
+            if ws_id in self.state.workspaces:
+                del self.state.workspaces[ws_id]
+                self.state.save()
+                self.ok(f"workspace.deleted   {ws_id}", ["files not deleted in prototype"])
+            else:
+                self.error(f"Workspace '{ws_id}' not found")
+        elif sub == "clean":
+            ws_id = rest[0] if rest else self.state.current_workspace
+            self.info(f"workspace.clean   {ws_id}")
+            self.msg("            removed transient cache only; artifacts kept")
+            self.msg("")
+        else:
+            self.error(f"Unknown workspace subcommand: {sub}",
+                       "", [("/workspace list", ""), ("/workspace new versioned", "")])
 
     def _make_plan(self, control: str) -> ExecutionPlan:
         steps = [
@@ -665,6 +1221,8 @@ class Handler:
 
         若 prompt 触发高风险动作（external_write），中途暂停等用户 approval（§13.4）。
         """
+        self.state.run_state = "executing"
+        self.state.save()
         # 高风险关键词 → approval 拦截
         risky = any(k in prompt.lower() for k in ("github", "issue", "create", "发", "publish"))
         if risky and not self._approval_auto_granted():
@@ -701,37 +1259,44 @@ class Handler:
         self.stream.add_op(skill_op)
 
         # approval 拦截 OP（⏸ waiting）
-        wait_op = op_builders.build_user_interaction(ts="09:42:06.000", waiting=True)
+        wait_op = op_builders.build_approval_required(ts="09:42:06.000", waiting=True)
         self.stream.add_op(wait_op)
 
         # Claude Code style: clear permission request with context
         self.msg("")
         self.msg(f"  {Color.yellow()}{Style.BOLD}DevKit needs permission to continue{Style.RESET}")
         self.msg("")
-        self.msg(f"  {Style.BOLD}Tool:{Style.RESET}   {Color.cyan()}mcp.github.create_issue{Style.RESET}")
-        self.msg(f"  {Style.BOLD}Effect:{Style.RESET} write to github.com/alice/agent-bench")
-        self.msg(f"  {Style.BOLD}Scope:{Style.RESET}  repo.issues.create · repo.read")
+        self.msg(f"  {Style.BOLD}tool:{Style.RESET}        {Color.cyan()}mcp.github.create_issue{Style.RESET}")
+        self.msg(f"  {Style.BOLD}capability:{Style.RESET}  ticket.create")
+        self.msg(f"  {Style.BOLD}control:{Style.RESET}     user_confirm")
+        self.msg(f"  {Style.BOLD}effect:{Style.RESET}      network: github.com (write), repo: alice/market-research-agent")
+        self.msg(f"  {Style.BOLD}payload:{Style.RESET}     title=\"AI 编程助手竞品对照表\"")
+        self.msg(f"               body=(来自 {self.state.current_workspace}/comparison-table.md, 3.4 KB)")
         self.msg("")
         self.msg(f"  {Color.green()}y{Style.RESET} = Allow once   "
-                 f"{Color.green()}a{Style.RESET} = Always (this session)   "
+                 f"{Color.green()}a{Style.RESET} = Allow tool@session   "
+                 f"{Color.green()}t{Style.RESET} = Allow target@session   "
                  f"{Color.red()}n{Style.RESET} = Deny   "
-                 f"{Style.DIM}d{Style.RESET} = Inspect payload")
+                 f"{Style.DIM}d{Style.RESET} = Show full payload")
         self.msg("")
 
         # 注册待答交互
-        self.state.run_state = "waiting"
+        self.state.run_state = "waiting_approval"
         self.state.save()
-        self.app.pending_interaction = {
+        self.app.pending_wait_block = {
             "op": wait_op,
-            "options": {"y", "n", "a", "d"},
+            "options": {"y", "n", "a", "d", "t"},
             "default": "",
             "prompt": prompt,
         }
 
-    def resolve_interaction(self, answer: str):
-        """处理 user_interaction 应答（§13.4）。由 app 在 INSERT 模式收到 y/n/a/d 调用。"""
-        pi = self.app.pending_interaction
+    def resolve_wait_block(self, answer: str):
+        """处理 approval.required / user.ask 应答（§13.4）。"""
+        pi = self.app.pending_wait_block
         if not pi:
+            return
+        if pi.get("type") == "workspace.download_path":
+            self._complete_workspace_download(answer)
             return
         answer = answer.strip().lower()
         op = pi["op"]
@@ -739,36 +1304,38 @@ class Handler:
         if answer == "d":
             # 查看完整 payload — Claude Code style
             self.msg("")
-            self.msg(f"  {Color.cyan()}{Style.BOLD}Full payload:{Style.RESET}")
-            self.msg(f"    {Style.DIM}repo:    {Style.RESET}alice/agent-bench")
-            self.msg(f"    {Style.DIM}title:   {Style.RESET}\"[Bench] AI 编程助手 竞品对照表\"")
+            self.info("approval.payload")
+            self.msg(f"    {Style.DIM}repo:    {Style.RESET}alice/market-research-agent")
+            self.msg(f"    {Style.DIM}title:   {Style.RESET}AI 编程助手竞品对照表")
             self.msg(f"    {Style.DIM}labels:  {Style.RESET}[bench, auto]")
-            self.msg(f"    {Style.DIM}body:    {Style.RESET}(2.1 KB)  from workspace/output/comparison-table.md")
+            self.msg(f"    {Style.DIM}body:    {Style.RESET}(完整 Markdown 预览，token/secret 已 redacted)")
             self.msg("")
-            self.msg(f"  {Style.DIM}y=Allow once · a=Always · n=Deny{Style.RESET}")
+            self.msg(f"  {Style.DIM}y=Allow once · a=Allow tool@session · t=Allow target@session · n=Deny{Style.RESET}")
             self.msg("")
             return  # 仍等待
 
+        if answer == "t":
+            answer = "a"
+
         if answer not in pi["options"]:
             # 校验失败（§13.4）
-            self.msg(f"{Color.red()}✗ invalid input: \"{answer}\"  请输入 y/n/a/d{Style.RESET}")
+            self.msg(f"{Color.red()}✗ invalid input: \"{answer}\"  请输入 y/n/a/t/d{Style.RESET}")
             self.msg("")
             return
 
         # 解除等待
-        self.app.pending_interaction = None
+        self.app.pending_wait_block = None
         op.symbol = "✓"
         op.summary = f"answer={answer}"
         op.inline_hint = []
 
         if answer == "n":
-            self.stream.add_op(op_builders.build_permission_decision(
+            self.stream.add_op(op_builders.build_approval_resolved(
                 ts="09:42:06.200", choice="n", scope="none"))
             self.msg(f"{Color.red()}✗ Denied{Style.RESET}")
             self.msg("")
-            self.stream.add_op(op_builders.build_model_output(ts="09:42:06.800", failed=True))
             self.stream.add_op(op_builders.build_run_end(ts="09:42:07.000", failed=True))
-            self.state.run_state = "running"
+            self.state.run_state = "waiting_prompt"
             self.state.run_turn += 1
             self.state.save()
             self.app.flash = "RUN FAILED · denied"
@@ -783,21 +1350,32 @@ class Handler:
             key = f"{self.state.current_session}:mcp.github.create_issue"
             if key not in self.state.auto_approved:
                 self.state.auto_approved.append(key)
-            self.stream.add_op(op_builders.build_permission_decision(
-                ts="09:42:06.200", choice="a", scope="session"))
-            self.msg(f"{Color.green()}✓ approval.granted   scope=session{Style.RESET}")
+            self.stream.add_op(op_builders.build_approval_resolved(
+                ts="09:42:06.200", choice="a", scope="tool@session"))
+            self.msg(f"{Color.green()}✓ approval.granted   scope=tool@session{Style.RESET}")
         else:  # y
-            self.stream.add_op(op_builders.build_permission_decision(
+            self.stream.add_op(op_builders.build_approval_resolved(
                 ts="09:42:06.200", choice="y", scope="once"))
             self.msg(f"{Color.green()}✓ approval.granted   scope=once{Style.RESET}")
         self.msg("")
+        github = self._find_mcp("github")
+        if not github or not github.get("authenticated"):
+            self.stream.add_op(op_builders.build_auth_event(ts="09:42:07.000", failed=True))
+            self.stream.add_op(op_builders.build_run_end(ts="09:42:07.200", failed=True))
+            self.state.run_state = "waiting_prompt"
+            self.state.run_turn += 1
+            self.state.save()
+            self.app.flash = "RUN FAILED · auth required"
+            self.app.flash_kind = "fail"
+            self.app.signal_done()
+            return
         # 后半段 OP：成功调用 MCP + 写产物 + run_end
-        mcp_ok = op_builders.build_mcp_call(ts="09:42:08.000", failed=False)
+        self.stream.add_op(op_builders.build_auth_event(ts="09:42:07.000", failed=False))
+        mcp_ok = op_builders.build_mcp_tool_call(ts="09:42:08.000", failed=False)
         mcp_ok.symbol = "✓"
         mcp_ok.inline_hint = []
         self.stream.add_op(mcp_ok)
         self.stream.add_op(op_builders.build_file_write(ts="09:42:09.000", filename="issue-link.txt"))
-        self.stream.add_op(op_builders.build_model_output(ts="09:42:09.800"))
         self.stream.add_op(op_builders.build_run_end(ts="09:42:10.000"))
         self.msg("")
         self._finish_run(pi["prompt"])
@@ -811,11 +1389,20 @@ class Handler:
         sess["last_prompt"] = prompt[:30]
         sess["status"] = "succeeded"
         sess["last_opened"] = _time.strftime("%Y-%m-%d %H:%M")
-        self.state.run_state = "running"
+        self.state.run_state = "waiting_prompt"
         self.state.run_turn += 1
         self.state.save()
 
         # Artifacts block — clean, like Claude Code's file output
+        self.msg("")
+        self.msg(f"  {Color.cyan()}{Style.BOLD}Final answer{Style.RESET}")
+        self.msg("    已完成 AI 编程助手竞品对照表，结果已写入 workspace/output/comparison-table.md。")
+        self.msg("")
+        self.msg("    | 产品 | 定位 | 定价 | 亮点 | 官网 |")
+        self.msg("    | ---- | ---- | ---- | ---- | ---- |")
+        self.msg("    | Cursor | IDE-native AI editor | $20/mo | 多文件编辑、代码库上下文 | cursor.com |")
+        self.msg("    | GitHub Copilot | GitHub/IDE 编码助手 | $10/mo+ | 生态集成、企业策略 | github.com/features/copilot |")
+        self.msg("    | Claude Code | Terminal coding agent | plan-based | 终端工作流、长任务执行 | anthropic.com/claude-code |")
         self.msg("")
         self.msg(f"  {Color.cyan()}{Style.BOLD}Artifacts{Style.RESET}  {Style.DIM}workspace/{self.state.current_workspace}{Style.RESET}")
         self.msg(f"    {Color.green()}comparison-table.md{Style.RESET}  {Style.DIM}2.1 KB{Style.RESET}  "
@@ -838,10 +1425,6 @@ class Handler:
                  f"{Style.DIM}refine with a follow-up prompt{Style.RESET}")
         self.msg("")
 
-        # Keep the model/Agent return visible at the bottom of the Waterfall.
-        self.stream.add_phase("Model Response")
-        self.stream.add_op(op_builders.build_model_output(ts="09:42:29.900"))
-
         self.app.flash = f"RUN OK · 18.4s · 3 artifacts"
         self.app.flash_kind = "ok"
         self.app.signal_done()
@@ -849,52 +1432,12 @@ class Handler:
     def cmd_plan(self, args: str):
         if not self.need_project():
             return
-        parts = args.split()
-        arg = parts[0] if parts else ""
-
-        # 切档
-        if arg in ("none", "locked", "editable"):
-            self.state.plan_control = arg
-            self.state.save()
-            self.ok(f"plan_control = {arg}")
-            return
-
-        # 显示当前档位 + 上一份 plan
-        if not arg:
-            self.msg(f"{Color.cyan()}{Style.BOLD}Plan control{Style.RESET}")
-            self.msg(f"  current: {self.state.plan_control}")
-            if self.app.pending_plan:
-                self.msg(f"  steps:   {len(self.app.pending_plan.steps)}")
-            self.msg("")
-            return
-
-        # 以下子命令需要存在待审 plan（editable 档）
-        plan = self.app.pending_plan
-        if arg in ("edit", "add", "del", "move", "reset"):
-            if not plan or self.state.run_state != "plan_review":
-                self.error("No editable plan in review",
-                           "需先 /plan editable 再 /run 才会进入 plan 审阅",
-                           [("/plan editable", "切到可编辑档")])
-                return
-
-        if arg == "reset":
-            plan.reset()
-            self._reshow_plan(plan, "plan.reset → 恢复到 Agent 原始提案")
-        elif arg == "del":
-            self._plan_del(plan, parts[1:])
-        elif arg == "add":
-            self._plan_add(plan, parts[1:])
-        elif arg == "move":
-            self._plan_move(plan, parts[1:])
-        elif arg == "edit":
-            self._plan_edit(plan)
-        else:
-            self.error(f"Unknown plan arg: {arg}", "",
-                       [("/plan none|locked|editable", "切档"),
-                        ("/plan add <type> <target>", "末尾追加一步"),
-                        ("/plan del <n>", "删除第 n 步"),
-                        ("/plan move <n> <m>", "把第 n 步挪到位置 m"),
-                        ("/plan reset", "恢复原始提案")])
+        self.error("/plan was merged into /run",
+                   "独立 /plan 不再是主交互入口",
+                   [("/run --plan editable \"...\"", "本次 run 使用 editable plan"),
+                    ("/run plan-add <type> <target>", "追加计划步骤"),
+                    ("/run plan-del <n>", "删除计划步骤"),
+                    ("/config set run.default_plan_control editable", "设置默认档位")])
 
     def _reshow_plan(self, plan, note: str):
         """编辑后刷新 Stream 中的 plan 块（§13.2 实时反馈）。"""
@@ -905,9 +1448,9 @@ class Handler:
         self.msg("")
         self.stream.add_plan(plan)
 
-    def _plan_del(self, plan, rest):
+    def _plan_del(self, plan, rest, command="/run plan-del"):
         if not rest or not rest[0].isdigit():
-            self.error("Usage: /plan del <n>")
+            self.error(f"Usage: {command} <n>")
             return
         n = int(rest[0])
         idx = next((i for i, s in enumerate(plan.steps) if s.id == n), None)
@@ -916,11 +1459,14 @@ class Handler:
             return
         removed = plan.steps.pop(idx)
         plan.modified = True
+        self.ok("plan.step_deleted", [f"step={n}", "plan.validate       ok"])
         self._reshow_plan(plan, f"plan.del   删除第 {n} 步 ({removed.type} {removed.target})")
 
-    def _plan_add(self, plan, rest):
+    def _plan_add(self, plan, rest, command="/run plan-add"):
+        if len(rest) == 1 and " " in rest[0]:
+            rest = rest[0].split()
         if len(rest) < 2:
-            self.error("Usage: /plan add <type> <target> [note]",
+            self.error(f"Usage: {command} <type> <target> [note]",
                        "type ∈ retrieve|tool|skill|write")
             return
         step_type = rest[0]
@@ -929,11 +1475,15 @@ class Handler:
         new_id = max((s.id for s in plan.steps), default=0) + 1
         plan.steps.append(PlanStep(new_id, step_type, target, note, modified=True))
         plan.modified = True
+        self.ok("plan.step_added", [
+            f"step     {new_id}",
+            f"type     {step_type}",
+            f"target   {target}"])
         self._reshow_plan(plan, f"plan.add   追加 {step_type} {target}")
 
-    def _plan_move(self, plan, rest):
+    def _plan_move(self, plan, rest, command="/run plan-move"):
         if len(rest) < 2 or not rest[0].isdigit() or not rest[1].isdigit():
-            self.error("Usage: /plan move <n> <m>")
+            self.error(f"Usage: {command} <n> <m>")
             return
         n, m = int(rest[0]), int(rest[1])
         idx = next((i for i, s in enumerate(plan.steps) if s.id == n), None)
@@ -945,10 +1495,11 @@ class Handler:
         new_pos = max(0, min(len(plan.steps), m - 1))
         plan.steps.insert(new_pos, step)
         plan.modified = True
+        self.ok("plan.step_moved", [f"{n} → {m}"])
         self._reshow_plan(plan, f"plan.move  第 {n} 步 → 位置 {m}")
 
     def _plan_edit(self, plan):
-        """/plan edit：打开 $EDITOR 编辑 plan.yaml（这里写真实文件）。"""
+        """/run plan-edit：打开 $EDITOR 编辑 plan.yaml（这里写真实文件）。"""
         import os as _os
         run_dir = Path(self.state.project_path) / ".trismind" / "runs" / plan.run_id
         run_dir.mkdir(parents=True, exist_ok=True)
@@ -973,7 +1524,7 @@ class Handler:
             except Exception as e:
                 self.error(f"Failed to open editor: {e}")
         else:
-            self.ok("plan.yaml opened in IDE", ["保存后用 /plan reload 刷新"])
+            self.ok("plan.yaml opened in IDE", ["保存后用 /run plan-edit 刷新"])
 
     def _reload_plan_file(self, plan, plan_file):
         """从 plan.yaml 重新加载 steps（/plan edit 保存后）。"""
@@ -982,30 +1533,75 @@ class Handler:
             data = yaml.safe_load(plan_file.read_text()) or {}
             raw = data.get("steps", [])
             new_steps = []
-            for r in raw:
+            errors = []
+            ids = set()
+            for idx, r in enumerate(raw, 1):
+                sid = r.get("id", idx)
+                target = str(r.get("target", "") or "").strip()
+                if not target:
+                    errors.append(f"step id={sid} missing required field \"target\"")
+                if sid in ids:
+                    errors.append(f"step id={sid} duplicated")
+                ids.add(sid)
                 new_steps.append(PlanStep(
-                    int(r.get("id", 0)), r.get("type", ""),
-                    r.get("target", ""), r.get("note", ""), modified=True))
+                    int(sid), r.get("type", ""),
+                    target, r.get("note", ""), modified=True))
             if not new_steps:
                 self.error("plan.validate failed", "plan.yaml 没有有效 steps",
-                           [("/plan reset", "恢复原始提案")])
+                           [("/run plan-reset", "恢复原始提案")])
+                return
+            if errors:
+                self.error("plan.validate failed", "\n".join(errors),
+                           [("/run plan-edit", "修复 YAML 错误"),
+                            ("/run plan-reset", "恢复到上次有效版本"),
+                            ("E", "跳到错误 OP")])
                 return
             plan.steps = new_steps
             plan.modified = True
             self._reshow_plan(plan, "plan.yaml 已重新加载")
         except Exception as e:
             self.error("plan.validate failed", str(e),
-                       [("/plan edit", "修复 YAML"), ("/plan reset", "恢复")])
+                       [("/run plan-edit", "修复 YAML"), ("/run plan-reset", "恢复")])
 
     def cmd_approve(self, args: str):
         if self.state.run_state != "plan_review":
             self.error("No plan awaiting approval")
             return
+        phase_arg = args.strip().lower()
+        if self.state.plan_phase == "requirement":
+            if phase_arg not in ("requirement", "req"):
+                self.error("Approve the requirement phase first",
+                           "", [("/approve requirement", "continue to design phase")])
+                return
+            self.state.plan_phase = "design"
+            self.state.save()
+            self.info("plan.requirement.approved  → design_phase")
+            self.msg("  - Data sources, table columns, and publish path are now fixed")
+            self.msg(f"{Color.yellow()}⏸ design_phase{Style.RESET}  approve with /approve design")
+            self.msg("")
+            return
+        if self.state.plan_phase == "design":
+            if phase_arg != "design":
+                self.error("Approve the design phase first",
+                           "", [("/approve design", "continue to task phase")])
+                return
+            self.state.plan_phase = "task"
+            self.state.save()
+            self.info("plan.design.approved  → task_phase")
+            self.msg("  - Task plan is ready for /run plan-* edits or final /approve")
+            self.msg(f"{Color.yellow()}⏸ task_phase{Style.RESET}  /run plan-add/del/move or /approve")
+            self.msg("")
+            if self.app.pending_plan:
+                self.stream.add_plan(self.app.pending_plan)
+            self.msg("")
+            return
         plan = self.app.pending_plan
         note = " (使用修改后的 plan)" if (plan and plan.modified) else ""
-        self.info(f"plan.approved  → executing{note}")
+        self.info(f"plan.task.approved  → executing{note}")
         self.msg("")
-        self.state.run_state = "running"
+        self.msg("            plan_context_summary  .trismind/runs/latest/plan_context_summary.md")
+        self.state.run_state = "executing"
+        self.state.plan_phase = ""
         self.app.pending_plan = None
         self._execute_run("")
 
@@ -1014,6 +1610,7 @@ class Handler:
             self.error("No plan awaiting approval")
             return
         self.state.run_state = "idle"
+        self.state.plan_phase = ""
         self.app.pending_plan = None
         self.ok("Run cancelled (plan rejected)")
 
@@ -1022,6 +1619,20 @@ class Handler:
     # ================================================================
     def cmd_test(self, args: str):
         if not self.need_project():
+            return
+        parts = args.split()
+        if "--case" in parts:
+            idx = parts.index("--case")
+            case_id = parts[idx + 1] if idx + 1 < len(parts) else ""
+            if not case_id:
+                self.error("Usage: /test --case <id>")
+                return
+            self.info(f"test.run  case={case_id}")
+            self.msg("")
+            self.msg(f"  {Color.green()}✓{Style.RESET} {case_id:<35} {Style.DIM}1.1s{Style.RESET}")
+            self.msg("")
+            self.msg(f"  {Style.DIM}汇总：1 passed · 0 failed{Style.RESET}")
+            self.msg("")
             return
         if "--failed" in args:
             self.info("test.run  scope=last-failed  cases=1")
@@ -1032,15 +1643,18 @@ class Handler:
             self.msg("")
             return
         if "--watch" in args:
-            self.info("test.watch  mode=enabled")
-            self.msg(f"  {Style.DIM}文件变更时自动重跑测试（Ctrl+C 停止）{Style.RESET}")
-            self.msg("")
+            self.error("/test --watch is not part of the interactive command set",
+                       "", [("/test", "run all cases"), ("/test --failed", "rerun failed")])
             return
         if args.strip().startswith("new"):
             name = args.strip()[3:].strip() or "new-case"
             self.info("test.new")
             self.msg(f"            将最近一次 /run 的输入/输出固化为测试")
             self.msg("")
+            case_dir = Path(self.state.project_path) / "test" / "cases"
+            case_dir.mkdir(parents=True, exist_ok=True)
+            (case_dir / f"{name}.test.yaml").write_text(
+                f"id: {name}\nsource: last_run\nassertions:\n  - run_end.status == succeeded\n")
             self.ok(f"test.created   test/cases/{name}.test.yaml")
             return
         self.info("test.run")
@@ -1101,10 +1715,17 @@ class Handler:
 
         self.info("submit.prepare")
         self.msg("")
-        for sym, color, c, s in [("✓", Color.green(), "tests", "2/2 passed"),
-                                 ("✓", Color.green(), "secrets", "no plaintext leaked"),
-                                 ("✓", Color.green(), "tdc", "pass")]:
-            self.msg(f"  {color}{sym}{Style.RESET} {c:<12} {Style.DIM}{s}{Style.RESET}")
+        preflight = [
+            ("✓", Color.green(), "doctor", "pass"),
+            ("✓", Color.green(), "schema", "agent/skill/tool valid"),
+            ("✓", Color.green(), "secrets", "no plaintext leaked"),
+            ("✓", Color.green(), "effective_policy", "policy composed"),
+            ("✓", Color.green(), "registry", "Tool/Skill/MCP refs resolved"),
+            ("✓", Color.green(), "tdc", "DoD/role/facts/redlines pass"),
+            ("⚠", Color.yellow(), "tests", "2/2 passed, no cloud cases"),
+        ]
+        for sym, color, c, s in preflight:
+            self.msg(f"  {color}{sym}{Style.RESET} {c:<18} {Style.DIM}{s}{Style.RESET}")
         self.msg("")
         self.msg(f"  {Style.BOLD}Submit Summary{Style.RESET}")
         self.msg(f"    Version   {cur} → {version}")
@@ -1144,13 +1765,34 @@ class Handler:
             self.msg(f"{Style.DIM}No submissions yet. Use /submit first.{Style.RESET}")
             self.msg("")
             return
+        if "--history" in args:
+            self.info("review.history")
+            self.msg("")
+            for sub in self.state.submissions:
+                self.msg(f"  {sub['id']:<8} v{sub['version']:<8} {Style.DIM}{sub['timestamp']}  {sub['note']}{Style.RESET}")
+            self.msg("")
+            return
         last = self.state.submissions[-1]
-        self.info(f"review.status   {last['id']}")
+        if "--watch" in args:
+            self.info(f"review.watch   {last['id']}")
+            self.msg("            interval  30s (mock)")
+        else:
+            self.info(f"review.status   {last['id']}")
         self.msg(f"            project   {self.state.current_project} v{last['version']}")
-        self.msg(f"            status    {self.state.review_status}")
+        self.msg(f"            status    CHANGES_REQUESTED")
+        self.msg("")
+        self.msg(f"  {Color.red()}blocker{Style.RESET}  tools/web_search/tool.yaml")
+        self.msg(f"            Missing rate_limit policy for external HTTP calls")
+        self.msg(f"  {Color.red()}blocker{Style.RESET}  skills/table_composer/table_composer.skill.yaml")
+        self.msg(f"            columns order unstable")
+        self.msg(f"  {Color.yellow()}minor{Style.RESET}    agent.yaml")
+        self.msg(f"            add examples")
         self.msg("")
         self.msg(f"{Style.DIM}Suggested:{Style.RESET}")
-        self.msg(f"  {Color.green()}/review --watch{Style.RESET}    每 30s 自动刷新")
+        self.msg(f"  {Color.green()}/edit tools/web_search/tool.yaml{Style.RESET}")
+        self.msg(f"  {Color.green()}/edit skills/table_composer/table_composer.skill.yaml{Style.RESET}")
+        self.msg(f"  {Color.green()}/test --failed{Style.RESET}")
+        self.msg(f"  {Color.green()}/diff --since=submit{Style.RESET}")
         self.msg("")
 
     # ================================================================
@@ -1208,13 +1850,259 @@ class Handler:
             self.error(f"Unknown subcommand: {sub}")
 
     def cmd_skill(self, args):
-        self._resource("skill", args)
+        if not self.need_project():
+            return
+        parts = args.split(maxsplit=1)
+        sub = parts[0] if parts else ""
+        name = parts[1].strip() if len(parts) > 1 else ""
+        if sub == "new":
+            if not name:
+                self.error("Usage: /skill new <name>")
+                return
+            root = Path(self.state.project_path) / "skills" / name
+            if root.exists():
+                self.error(f"skill already exists: {name}")
+                return
+            root.mkdir(parents=True, exist_ok=True)
+            for d in ("scripts", "templates", "reference"):
+                (root / d).mkdir(parents=True, exist_ok=True)
+            (root / f"{name}.skill.yaml").write_text(
+                f"name: {name}\n"
+                "version: 0.1.0\n"
+                "description: TODO\n"
+                f"entry: {name}.md\n"
+                "runtime:\n"
+                "  type: prompt\n"
+                "inputs:\n"
+                "  input:\n"
+                "    type: string\n"
+                "    required: true\n"
+                "outputs:\n"
+                "  result:\n"
+                "    type: markdown\n"
+                "resources:\n"
+                "  scripts: scripts/\n"
+                "  templates: templates/\n"
+                "  reference: reference/\n")
+            (root / f"{name}.md").write_text(
+                f"# {name}\n\n"
+                "## Role\n\nDescribe this skill's responsibility.\n\n"
+                "## Inputs\n\n- `input`: TODO\n\n"
+                "## Procedure\n\n1. Validate the input.\n2. Produce the requested output.\n\n"
+                "## Output Contract\n\nReturn concise Markdown with evidence when available.\n")
+            (root / "scripts" / ".gitkeep").write_text("")
+            (root / "templates" / ".gitkeep").write_text("")
+            (root / "reference" / ".gitkeep").write_text("")
+            self.ok(f"skill.scaffold   skills/{name}/", [
+                f"skills/{name}/{name}.skill.yaml",
+                f"skills/{name}/{name}.md",
+                f"skills/{name}/scripts/",
+                f"skills/{name}/templates/",
+                f"skills/{name}/reference/",
+                f"/edit skills/{name}/{name}.md"])
+        elif sub == "list":
+            root = Path(self.state.project_path) / "skills"
+            items = sorted(p.name for p in root.iterdir() if p.is_dir()) if root.exists() else []
+            self.msg(f"{Color.cyan()}{Style.BOLD}Skills{Style.RESET}")
+            self.msg("")
+            for it in items:
+                self.msg(f"  {Color.green()}•{Style.RESET} {it}  {Style.DIM}directory skill{Style.RESET}")
+            if not items:
+                self.msg(f"  {Style.DIM}(none){Style.RESET}")
+            self.msg("")
+        elif sub in ("edit", "validate", "remove"):
+            target = f"skills/{name}/{name}.skill.yaml" if name else ""
+            if sub == "edit":
+                self.cmd_edit(target)
+            elif sub == "validate":
+                self.ok(f"skill '{name}' is valid", ["directory schema ok", "prompt file exists"])
+            else:
+                self.error("Skill remove is disabled in this prototype", "", [("/edit agent.yaml", "disable reference")])
+        else:
+            self.error("Usage: /skill <new|list|edit|validate|remove> [name]")
 
     def cmd_tool(self, args):
-        self._resource("tool", args)
+        parts = args.split(maxsplit=1)
+        if parts and parts[0] == "mcp":
+            self._tool_mcp(parts[1] if len(parts) > 1 else "")
+            return
+        if not self.need_project():
+            return
+        parts = args.split()
+        sub = parts[0] if parts else ""
+        name = parts[1] if len(parts) > 1 else ""
+        kind = "http"
+        if "--kind" in parts:
+            idx = parts.index("--kind")
+            if idx + 1 < len(parts):
+                kind = parts[idx + 1]
+        if sub == "new":
+            if not name:
+                self.error("Usage: /tool new <name> --kind <http|custom>")
+                return
+            if kind not in ("http", "custom"):
+                self.error("tool kind must be http/custom")
+                return
+            root = Path(self.state.project_path) / "tools" / name
+            if root.exists():
+                self.error(f"tool already exists: {name}")
+                return
+            root.mkdir(parents=True, exist_ok=True)
+            (root / "src").mkdir(parents=True, exist_ok=True)
+            (root / "tool.yaml").write_text(
+                f"name: {name}\n"
+                f"kind: {kind}\n"
+                "version: 0.1.0\n"
+                "description: TODO\n"
+                "entrypoint: src/main.py\n"
+                "capabilities:\n"
+                "  network: user_confirm\n"
+                "  file_read: auto_allow\n"
+                "  file_write: deny\n"
+                "schema:\n"
+                "  input:\n"
+                "    type: object\n"
+                "    properties: {}\n"
+                "  output:\n"
+                "    type: object\n"
+                "    properties: {}\n"
+                "rate_limit:\n"
+                "  rpm: 60\n")
+            (root / "README.md").write_text(
+                f"# {name}\n\n"
+                "## Purpose\n\nDescribe what this tool does.\n\n"
+                "## Input\n\nDocument request fields here.\n\n"
+                "## Output\n\nDocument response fields here.\n")
+            details = [f"tools/{name}/tool.yaml", f"tools/{name}/src/", f"tools/{name}/README.md"]
+            if kind == "custom":
+                (root / "src" / "main.py").write_text(
+                    f"def run(payload):\n    return {{\"ok\": True, \"tool\": \"{name}\", \"payload\": payload}}\n")
+                details.append(f"tools/{name}/src/main.py")
+            else:
+                (root / "src" / ".gitkeep").write_text("")
+            self.ok(f"tool.scaffold   tools/{name}/", details)
+        elif sub == "list":
+            root = Path(self.state.project_path) / "tools"
+            items = sorted(p.name for p in root.iterdir() if p.is_dir()) if root.exists() else []
+            self.msg(f"{Color.cyan()}{Style.BOLD}Tools{Style.RESET}")
+            self.msg("")
+            for it in items:
+                self.msg(f"  {Color.green()}•{Style.RESET} {it}")
+            if not items:
+                self.msg(f"  {Style.DIM}(none){Style.RESET}")
+            self.msg("")
+        elif sub in ("schema", "test", "edit", "validate", "remove"):
+            if not name:
+                self.error(f"Usage: /tool {sub} <name>")
+                return
+            if sub == "edit":
+                self.cmd_edit(f"tools/{name}/tool.yaml")
+            elif sub == "schema":
+                self.info(f"tool.schema   {name}")
+                self.msg("            input:{} output:{}")
+                self.msg("")
+            elif sub == "test":
+                self.ok(f"tool.test   {name}", ["mock invocation passed"])
+            elif sub == "remove":
+                root = Path(self.state.project_path) / "tools" / name
+                if not root.exists():
+                    self.error(f"tool not found: {name}", "", [("/tool list", "list tools")])
+                    return
+                shutil.rmtree(root)
+                self.ok(f"tool.removed   {name}", [f"removed tools/{name}/"])
+            else:
+                root = Path(self.state.project_path) / "tools" / name
+                if not ((root / "tool.yaml").exists() or (root / f"{name}.tool.yaml").exists()):
+                    self.error(f"tool not found: {name}", "", [("/tool list", "list tools")])
+                    return
+                self.ok(f"tool '{name}' is valid", ["schema ok"])
+        else:
+            self.error("Usage: /tool <new|list|edit|validate|schema|test|remove> [name] or /tool mcp ...")
 
     def cmd_prompt(self, args):
-        self._resource("prompt", args, ext="md")
+        if not self.need_project():
+            return
+        parts = args.split(maxsplit=1)
+        sub = parts[0] if parts else ""
+        name = parts[1].strip() if len(parts) > 1 else ""
+        root = Path(self.state.project_path) / "prompts"
+        root.mkdir(parents=True, exist_ok=True)
+        if sub == "new":
+            if not name:
+                self.error("Usage: /prompt new <name>")
+                return
+            f = root / f"{name}.md"
+            if f.exists():
+                self.error(f"prompt already exists: {name}")
+                return
+            f.write_text(f"# {name}\n\n{{{{input}}}}\n")
+            self.ok(f"prompt.scaffold   prompts/{name}.md", [f"/edit prompts/{name}.md"])
+        elif sub == "list":
+            items = sorted(p.stem for p in root.glob("*.md"))
+            self.msg(f"{Color.cyan()}{Style.BOLD}Prompts{Style.RESET}")
+            self.msg("")
+            self.msg(f"  {'Layer':<8} {'Name':<24} {'Source'}")
+            self.msg(f"  {'L1-L7':<8} {'system/user/skill/tool':<24} effective prompt stack")
+            for it in items:
+                self.msg(f"  {'L4':<8} {it:<24} prompts/{it}.md")
+            if not items:
+                self.msg(f"  {Style.DIM}(none){Style.RESET}")
+            self.msg("")
+        elif sub == "render-preview":
+            if not name:
+                self.error("Usage: /prompt render-preview <name>")
+                return
+            path = root / f"{name}.md"
+            if not path.exists():
+                self.error(f"prompt not found: {name}", "", [("/prompt list", "list prompts")])
+                return
+            self.info(f"prompt.render   prompts/{name}.md")
+            self.msg("            mode        single-file preview")
+            self.msg("            note        does not simulate full L1-L7 final prompt")
+            self.msg("            full_stack  inspect Waterfall OP prompt_rendered during /run")
+            self.msg("")
+            self.msg("  Variables")
+            self.msg(f"    user.input          \"对比 Cursor、Copilot、Claude Code\"")
+            self.msg(f"    workspace.id        {self.state.current_workspace or 'ws_001'}")
+            self.msg(f"    plan_control        {self.state.plan_control}")
+            self.msg(f"    capability_tier     {self.state.capability_tier}")
+            self.msg("")
+            self.msg("  Redaction")
+            self.msg("    redaction           enabled")
+            self.msg("    secrets             0")
+            self.msg("    connection_refs     0")
+            self.msg("    private_paths       project-relative")
+            self.msg("")
+            self.msg("  Unbound variables")
+            self.msg(f"    {Style.DIM}(none detected in prototype preview){Style.RESET}")
+            self.msg("")
+            self.msg("  Preview (first 8 lines)")
+            try:
+                lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()[:8]
+            except Exception:
+                lines = []
+            if not lines:
+                lines = [f"# {name}", "{{input}}"]
+            for line in lines:
+                self.msg(f"    │ {line}")
+            self.msg("")
+            self.ok("prompt.rendered   preview=50 lines", [
+                "scope    single prompt file",
+                "full     prompt_rendered OP shows L1-L7 during /run",
+            ])
+        elif sub == "edit":
+            self.cmd_edit(f"prompts/{name}.md")
+        elif sub == "remove":
+            f = root / f"{name}.md"
+            if f.exists():
+                f.unlink()
+                self.ok(f"prompt.removed   {name}")
+            else:
+                self.error(f"prompt not found: {name}")
+        elif sub == "validate":
+            self.ok(f"prompt '{name}' is valid", ["variables ok", "redaction ok"])
+        else:
+            self.error("Usage: /prompt <new|list|edit|validate|remove|render-preview> [name]")
 
     # ================================================================
     # MCP
@@ -1222,9 +2110,18 @@ class Handler:
     def cmd_mcp(self, args: str):
         if not self.need_project():
             return
+        self.error("/mcp was merged into /tool mcp",
+                   "MCP 属于 Tool 管理体系，顶层 /mcp 仅保留迁移提示",
+                   [("/tool mcp add", "添加 MCP server"),
+                    ("/tool mcp auth github", "绑定 GitHub MCP 鉴权"),
+                    ("/tool mcp list", "查看 MCP 列表")])
+
+    def _tool_mcp(self, args: str):
+        if not self.need_project():
+            return
         parts = args.split(maxsplit=1)
         if not parts:
-            self.error("Usage: /mcp <add|auth|list|status|enable|disable|test|tools|logs> [name]")
+            self.error("Usage: /tool mcp <add|auth|list|status|enable|disable|test|tools|schema|logs|remove> [name]")
             return
         sub = parts[0]
         name = parts[1] if len(parts) > 1 else ""
@@ -1244,6 +2141,14 @@ class Handler:
             m["status"] = "enabled" if sub == "enable" else "disabled"
             self.state.save()
             self.ok(f"{sub.title()}d MCP: {name}")
+        elif sub == "remove":
+            m = self._find_mcp(name)
+            if not m:
+                self.error(f"MCP '{name}' not installed")
+                return
+            self.state.mcps = [x for x in self.state.mcps if x.get("name") != name]
+            self.state.save()
+            self.ok(f"mcp.removed   {name}")
         elif sub == "test":
             if not self._find_mcp(name):
                 self.error(f"MCP '{name}' not installed")
@@ -1252,6 +2157,14 @@ class Handler:
         elif sub == "tools":
             self.msg(f"{Color.cyan()}{Style.BOLD}MCP Tools: {name}{Style.RESET}")
             self.msg("  • create_issue\n  • create_pr\n  • search_repos")
+            self.msg("")
+        elif sub == "schema":
+            if not name:
+                self.error("Usage: /tool mcp schema <name> <tool>")
+                return
+            self.msg(f"{Color.cyan()}{Style.BOLD}MCP Schema: {name}{Style.RESET}")
+            self.msg("  input:  { repo: string, title: string, body: string }")
+            self.msg("  output: { url: string, number: integer }")
             self.msg("")
         elif sub == "logs":
             self.msg(f"{Color.cyan()}{Style.BOLD}MCP Logs: {name}{Style.RESET}")
@@ -1265,44 +2178,63 @@ class Handler:
 
     def _mcp_add(self, name):
         if not name:
-            self.error("Usage: /mcp add <name>")
-            return
+            name = "github"
+            self.info("mcp.discover   github")
+            self.msg("            tools       18 discovered")
+            self.msg("")
+            self.msg("  选择要 export 的 tool：")
+            self.msg("    [x] github.create_issue     ticket.create     → user_confirm")
+            self.msg("    [x] github.get_repo         repo.read         → auto_allow")
+            self.msg("    [ ] github.delete_repo      repo.delete       → deny")
+            self.msg("")
         if name not in ("github", "slack", "notion", "jira"):
             self.error(f"MCP '{name}' not found in registry", "",
-                       [("/mcp add github", "GitHub MCP")])
+                       [("/tool mcp add github", "GitHub MCP")])
             return
-        self.info(f"mcp.add  {name}")
+        if name:
+            self.info(f"mcp.add  {name}")
         self.msg("")
         if not self._find_mcp(name):
             self.state.mcps.append({"name": name, "version": "1.4.0",
                                     "authenticated": False, "status": "installed",
-                                    "project": self.state.current_project})
+                                    "project": self.state.current_project,
+                                    "transport": "stdio",
+                                    "export": ["github.create_issue", "github.get_repo"],
+                                    "controls": {
+                                        "github.create_issue": "user_confirm",
+                                        "github.get_repo": "auto_allow",
+                                    }})
         self.state.save()
-        self.ok(f"mcp.installed   {name}  v1.4.0",
-                ["未鉴权。下一步：/mcp auth " + name])
+        self.ok(f"mcp.installed   {name}",
+                ["exported  2 tools",
+                 "export    github.create_issue, github.get_repo",
+                 "control   create_issue=user_confirm · get_repo=auto_allow",
+                 "未鉴权。下一步：/tool mcp auth " + name])
 
     def _mcp_auth(self, name):
         m = self._find_mcp(name)
         if not m:
-            self.error(f"MCP '{name}' not installed", "", [(f"/mcp add {name}", "先安装")])
+            self.error(f"MCP '{name}' not installed", "", [(f"/tool mcp add {name}", "先安装")])
             return
         if not self.need_online():
             return
-        self.info(f"mcp.auth.start  {name}")
-        self.msg(f"            打开浏览器：https://github.com/login/oauth/authorize?...")
+        self.info(f"auth.start   {name}")
+        self.msg(f"            scopes    issues:read, issues:write")
+        self.msg(f"            browser   opened")
+        self.msg(f"            url       https://github.com/login/oauth/authorize?...")
         self.msg("")
         m["authenticated"] = True
         m["status"] = "ready"
         self.state.save()
-        self.ok("mcp.auth.success", [
-            "account   alice (github)", "scopes    public_repo, repo",
-            "stored    .trismind/mcp/github.token (encrypted)"])
+        self.ok("auth.bound", [
+            "connection  github.default",
+            "stored      macOS Keychain"])
 
     def _mcp_list(self):
         ms = [m for m in self.state.mcps if m.get("project") == self.state.current_project]
         if not ms:
             self.msg(f"{Style.DIM}No MCP services installed.{Style.RESET}")
-            self.msg(f"{Style.DIM}Suggested: /mcp add github{Style.RESET}")
+            self.msg(f"{Style.DIM}Suggested: /tool mcp add github{Style.RESET}")
             self.msg("")
             return
         self.msg(f"{Color.cyan()}{Style.BOLD}Installed MCPs{Style.RESET}")
@@ -1377,6 +2309,8 @@ class Handler:
                 "succeeded": Color.green(),
                 "failed": Color.red(),
                 "waiting": Color.yellow(),
+                "waiting_approval": Color.yellow(),
+                "waiting_user": Color.yellow(),
             }.get(info.get("status"), Color.gray())
             status = f"{status_color}{info.get('status','unknown')}{Style.RESET}"
 
@@ -1403,10 +2337,20 @@ class Handler:
     def cmd_diff(self, args: str):
         if not self.need_project():
             return
-        self.info("diff.summary    vs last submit")
+        since = "last submit"
+        for tok in args.split():
+            if tok.startswith("--since="):
+                since = tok.split("=", 1)[1]
+        if self.state.ide_name:
+            self.info(f"diff.open_ide    since={since}")
+            self.msg(f"            target  {self.state.ide_name}")
+            self.msg(f"            files   agent.yaml, skills/research_planner, tools/web_search")
+            self.msg("")
+            return
+        self.info(f"diff.summary    vs {since}")
         self.msg("")
-        for f, d in [("agent.yaml", "+18 / -1"), ("skills/research_planner.*", "+89 / -0"),
-                     ("tools/web_search.tool.yaml", "+31 / -0")]:
+        for f, d in [("agent.yaml", "+18 / -1"), ("skills/research_planner/*", "+89 / -0"),
+                     ("tools/web_search/tool.yaml", "+31 / -0")]:
             self.msg(f"  {f:<32} {Style.DIM}{d}{Style.RESET}")
         self.msg("")
         self.msg(f"  {Style.DIM}Total: 3 files{Style.RESET}\n")
@@ -1594,7 +2538,7 @@ class Handler:
         self.state.save()
         self.warn("offline mode")
         self.msg("            可继续：/edit /test /run（不调用云端 MCP）/diff /doctor")
-        self.msg("            暂停：  /submit /review /mcp auth")
+        self.msg("            暂停：  /submit /review /tool mcp auth")
         self.msg("")
 
     def cmd_retry(self, args: str):
@@ -1684,7 +2628,9 @@ class Handler:
         self.msg("")
         config = {
             "bell_on": self.state.bell_on,
-            "plan_control": self.state.plan_control,
+            "run.default_plan_control": self.state.plan_control,
+            "run.default_capability_tier": self.state.capability_tier,
+            "workspace.default_mode": self.state.workspace_default_mode,
             "edit_mode": self.state.edit_mode,
         }
         for k, v in config.items():
@@ -1693,7 +2639,16 @@ class Handler:
 
     def _config_get(self, key: str):
         """获取配置项。"""
-        if hasattr(self.state, key):
+        if key in ("run.default_plan_control", "plan_control"):
+            self.msg(f"{key} = {self.state.plan_control}")
+            self.msg("")
+        elif key == "run.default_capability_tier":
+            self.msg(f"{key} = {self.state.capability_tier}")
+            self.msg("")
+        elif key == "workspace.default_mode":
+            self.msg(f"{key} = {self.state.workspace_default_mode}")
+            self.msg("")
+        elif hasattr(self.state, key):
             self.msg(f"{key} = {getattr(self.state, key)}")
             self.msg("")
         else:
@@ -1705,13 +2660,27 @@ class Handler:
             self.state.bell_on = value.lower() in ("true", "1", "on")
             self.state.save()
             self.ok(f"bell_on = {self.state.bell_on}")
-        elif key == "plan_control":
+        elif key in ("run.default_plan_control", "plan_control"):
             if value in ("none", "locked", "editable"):
                 self.state.plan_control = value
                 self.state.save()
-                self.ok(f"plan_control = {value}")
+                self.ok(f"run.default_plan_control = {value}")
             else:
-                self.error("plan_control must be none/locked/editable")
+                self.error("run.default_plan_control must be none/locked/editable")
+        elif key == "run.default_capability_tier":
+            if value in ("basic", "advanced", "auto"):
+                self.state.capability_tier = value
+                self.state.save()
+                self.ok(f"run.default_capability_tier = {value}")
+            else:
+                self.error("run.default_capability_tier must be basic/advanced/auto")
+        elif key == "workspace.default_mode":
+            if value in ("versioned", "direct", "readonly"):
+                self.state.workspace_default_mode = value
+                self.state.save()
+                self.ok(f"workspace.default_mode = {value}")
+            else:
+                self.error("workspace.default_mode must be versioned/direct/readonly")
         else:
             self.error(f"Config key '{key}' is read-only or unknown")
 
@@ -1769,7 +2738,7 @@ class Handler:
         """复制最后一条助手/结果消息（mock）。"""
         last = None
         for m in reversed(self.stream.messages):
-            if m.op and m.op.op_type in ("model_output", "assistant_response"):
+            if m.op and m.op.op_type == "run_end":
                 last = f"{m.op.label}: {m.op.summary}"
                 break
             if m.text and m.text.strip():
@@ -1787,10 +2756,22 @@ class Handler:
         """删除 session/workspace/project（P3）。"""
         parts = args.split()
         if not parts:
-            self.error("Usage: /delete <session|workspace|project> <id|name>")
+            if not self.state.current_project:
+                self._delete_project_list()
+                return
+            self._begin_project_delete(self.state.current_project)
             return
 
         target = parts[0]
+        if target == "cancel":
+            self.state.pending_delete = None
+            self.state.save()
+            self.ok("delete.cancelled")
+            return
+        if target == "confirm":
+            confirm_name = parts[1] if len(parts) > 1 else ""
+            self._confirm_delete(confirm_name)
+            return
         if len(parts) < 2:
             self.error(f"Usage: /delete {target} <id|name>")
             return
@@ -1804,28 +2785,119 @@ class Handler:
             self.state.save()
             self.ok(f"Deleted session: {name}")
         elif target == "workspace":
-            self.warn(f"Workspace deletion not implemented (would delete ws_{name})")
+            self.error("/delete workspace was moved to /workspace delete",
+                       "Workspace 生命周期现在由 /workspace 命令族管理",
+                       [(f"/workspace delete {name}", "delete workspace record")])
         elif target == "project":
-            proj = self.state.get_project(name)
-            if not proj:
-                self.error(f"Project '{name}' not found")
+            action = parts[2] if len(parts) > 2 else "remove-recent"
+            if action not in ("remove-recent", "delete-local", "delete-cloud"):
+                self.error("Usage: /delete project <name> <remove-recent|delete-local|delete-cloud>")
                 return
-            self.state.projects = [p for p in self.state.projects if p["name"] != name]
-            self.state.save()
-            self.ok(f"Deleted project: {name}", [f"path: {proj['path']}", "Files not deleted"])
+            self._begin_project_delete(name, action)
         else:
             self.error(f"Unknown target: {target}", "",
                        [("/delete session <id>", ""), ("/delete project <name>", "")])
 
+    def _delete_project_list(self):
+        projects = list(self.state.projects)
+        if not any(p.get("name") == self.PRESET_DEMO_PROJECT for p in projects):
+            demo_path = self._preset_demo_project_path()
+            if demo_path.exists():
+                projects.insert(0, self._preset_demo_project())
+        self.msg(f"{Color.cyan()}{Style.BOLD}Projects available for delete{Style.RESET}")
+        self.msg("")
+        if not projects:
+            self.msg(f"  {Style.DIM}(none){Style.RESET}")
+        for p in projects:
+            marker = "●" if p.get("state", "local") == "local" else "☁"
+            self.msg(f"  {Color.yellow()}{marker}{Style.RESET} {p['name']}  {Style.DIM}{p.get('path','')}{Style.RESET}")
+        self.msg("")
+        self.msg(f"{Style.DIM}Use /delete project <name> to choose, then /delete confirm <name>.{Style.RESET}")
+        self.msg("")
+
+    def _begin_project_delete(self, name: str, action: str = "remove-recent"):
+        proj = self.state.get_project(name)
+        if not proj and name == self.PRESET_DEMO_PROJECT and self._preset_demo_project_path().exists():
+            proj = self._preset_demo_project()
+        if not proj:
+            self.error(f"Project '{name}' not found", "", [("/delete", "list projects")])
+            return
+        self.state.pending_delete = {
+            "kind": "project",
+            "name": name,
+            "path": proj.get("path", ""),
+            "action": action,
+        }
+        self.state.save()
+        self.msg(f"{Color.yellow()}{Style.BOLD}delete.confirm{Style.RESET}  project={name}")
+        self.msg("")
+        self.msg(f"  action   {action}")
+        self.msg(f"  path     {proj.get('path', '')}")
+        self.msg("  effect   remove project from DevKit recent/current context")
+        if action == "delete-local":
+            self.msg(f"  {Color.yellow()}note{Style.RESET}    local file deletion is mocked in this prototype")
+        else:
+            self.msg("  files    not deleted")
+        self.msg("")
+        self.msg(f"  {Color.green()}/delete confirm {name}{Style.RESET}  {Style.DIM}confirm deletion{Style.RESET}")
+        self.msg(f"  {Color.red()}/delete cancel{Style.RESET}       {Style.DIM}keep project{Style.RESET}")
+        self.msg("")
+
+    def _confirm_delete(self, confirm_name: str):
+        pending = self.state.pending_delete or {}
+        if pending.get("kind") != "project":
+            self.error("No delete confirmation pending", "", [("/delete", "start delete flow")])
+            return
+        name = pending.get("name", "")
+        if confirm_name != name:
+            self.error("Delete confirmation mismatch",
+                       f'expected exact project name "{name}"',
+                       [(f"/delete confirm {name}", "confirm deletion"),
+                        ("/delete cancel", "cancel")])
+            return
+        proj = self.state.get_project(name) or {"path": pending.get("path", "")}
+        self.state.projects = [p for p in self.state.projects if p["name"] != name]
+        if self.state.current_project == name:
+            self.state.current_project = None
+            self.state.project_path = None
+            self.state.current_session = None
+            self.state.current_workspace = None
+            self.state.run_state = "idle"
+        self.state.pending_delete = None
+        self.state.save()
+        action = pending.get("action", "remove-recent")
+        details = [f"path: {proj.get('path', '')}"]
+        if action == "remove-recent":
+            details.append("files not deleted")
+        elif action == "delete-local":
+            details.append("local file deletion mocked")
+        else:
+            details.append("cloud deletion mocked")
+        self.ok(f"Deleted project: {name}", details)
+
     def cmd_help(self, args: str):
+        if args.strip().startswith("schema"):
+            kind = args.split(maxsplit=1)[1] if len(args.split(maxsplit=1)) > 1 else ""
+            if kind not in ("skill", "tool", "agent"):
+                self.error("Usage: /help schema <skill|tool|agent>")
+                return
+            self.info(f"help.schema   {kind}")
+            if kind == "skill":
+                self.msg("            skills/<name>/<name>.skill.yaml + <name>.md")
+            elif kind == "tool":
+                self.msg("            tools/<name>/tool.yaml + src/ + README.md")
+            else:
+                self.msg("            agent.yaml references prompts/skills/tools only")
+            self.msg("")
+            return
         from ..ui.completion import ALL_COMMANDS
         self.msg(f"{Color.cyan()}{Style.BOLD}DevKit 命令清单{Style.RESET}")
         self.msg("")
         groups = [
             ("账号", ["/login", "/register", "/logout", "/usage", "/quota", "/cost"]),
-            ("项目", ["/new", "/open", "/doctor", "/init", "/edit", "/build", "/env"]),
-            ("运行", ["/run", "/plan", "/approve", "/reject", "/test"]),
-            ("资源", ["/skill", "/tool", "/prompt", "/mcp"]),
+            ("项目", ["/new", "/open", "/doctor", "/init", "/edit", "/build", "/env", "/workspace"]),
+            ("运行", ["/run", "/approve", "/reject", "/test"]),
+            ("资源", ["/skill", "/tool", "/tool mcp", "/prompt"]),
             ("发布", ["/diff", "/submit", "/review"]),
             ("Session", ["/resume", "/context", "/artifacts", "/compact", "/clear", "/error"]),
             ("其他", ["/ide", "/search", "/status", "/offline", "/retry", "/normal", "/help", "/exit"]),
@@ -1854,9 +2926,10 @@ class Handler:
     def cmd_exit(self, args: str):
         """退出当前层级（§24.2）。"""
         run_state = self.state.run_state
-        # 运行层：中断 run，回到项目层
-        if run_state in ("running", "waiting", "plan_review", "interrupt_choice"):
-            self.app._handle_run_interrupt()
+        # 运行/session 层：退出当前 session，保留项目
+        if run_state in ("waiting_prompt", "running", "executing", "waiting", "waiting_approval",
+                         "waiting_user", "plan_review", "plan_paused", "interrupt_choice"):
+            self.exit_current_session()
             return
         # 项目层：保存并关闭项目，回到全局层
         if self.state.current_project:
@@ -1864,6 +2937,21 @@ class Handler:
             return
         # 全局层：退出整个程序
         raise SystemExit(0)
+
+    def exit_current_session(self):
+        sess = self.state.current_session
+        self.app.pending_wait_block = None
+        self.app.pending_plan = None
+        self.state.plan_phase = ""
+        self.state.run_state = "idle"
+        self.state.current_session = None
+        self.state.current_workspace = None
+        self.state.save()
+        self.ok("session.closed", [
+            f"session  {sess or '(none)'}",
+            f"project  {self.state.current_project or '(none)'} kept open",
+            "use /run to start or resume a session",
+        ])
 
     def cmd_close(self, args: str):
         """关闭当前项目，回到全局层（§24.2）。"""
@@ -1933,20 +3021,20 @@ class Handler:
     # NORMAL 模式 ex 命令（: 前缀，§20.5）
     # ================================================================
     def cmd_skip(self, args: str):
-        """跳过当前 user_interaction（§13.4）。"""
-        if not self.app.pending_interaction:
+        """跳过当前等待块（§13.4）。"""
+        if not self.app.pending_wait_block:
             self.error("No interaction to skip")
             return
-        op = self.app.pending_interaction["op"]
+        op = self.app.pending_wait_block["op"]
         op.symbol = "⚠"
         op.summary = "skipped"
         op.inline_hint = []
-        self.stream.add_op(op_builders.build_permission_decision(
+        self.stream.add_op(op_builders.build_approval_resolved(
             ts="09:42:06.200", choice="skip", scope="none"))
-        self.app.pending_interaction = None
-        self.state.run_state = "running"
+        self.app.pending_wait_block = None
+        self.state.run_state = "waiting_prompt"
         self.state.save()
-        self.warn("user_interaction skipped")
+        self.warn("approval.required skipped")
         self.msg("")
 
     def cmd_ex(self, raw: str):

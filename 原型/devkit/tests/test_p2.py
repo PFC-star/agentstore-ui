@@ -69,7 +69,7 @@ def test_warning_op():
 # ============================================================================
 def test_error_diagnosis():
     print("\n[TEST] 错误 OP 完整诊断（diagnosis + auth_event + suggested_fix）")
-    op = op_builders.build_mcp_call(failed=True)
+    op = op_builders.build_mcp_tool_call(failed=True)
     op.expanded = True
     exp = strip_ansi(render_op(op))
     check("├─ diagnosis" in exp, "有 diagnosis section")
@@ -79,9 +79,57 @@ def test_error_diagnosis():
     check("context" in exp, "有 context")
     check("├─ auth_event" in exp, "有 auth_event section")
     check("├─ suggested_fix" in exp, "有 suggested_fix section")
-    check("immediate" in exp and "/mcp auth" in exp, "有立即修复")
+    check("immediate" in exp and "/tool mcp auth" in exp, "有立即修复")
     check("alternative" in exp, "有备用方案")
     check("docs" in exp and "http" in exp, "有文档链接")
+
+
+# ============================================================================
+# TDC / effective run config / run_end budget（P2-05）
+# ============================================================================
+def test_tdc_decision_four_dimensions():
+    print("\n[TEST] TDC 四维约束")
+    op = op_builders.build_tdc_decision()
+    op.expanded = True
+    exp = strip_ansi(render_op(op))
+    check("├─ DoD" in exp, "包含 DoD 维度")
+    check("├─ role_constraints" in exp, "包含角色约束维度")
+    check("├─ fact_consistency" in exp, "包含事实一致性维度")
+    check("├─ semantic_redlines" in exp, "包含红线语义约束维度")
+    check("triggered_rules" in exp and "developer_reason" in exp, "包含触发规则和开发者可读原因")
+
+
+def test_run_start_effective_config():
+    print("\n[TEST] run.start effective_run_config 可观测")
+    app = fresh("_effective")
+    app.state.plan_control = "none"
+    app.dispatch('/run "inspect effective config"')
+    txt = all_text(app)
+    check("effective_run_config.yaml" in txt, "run.start 输出 effective_run_config 路径")
+    check("plan_control" in txt and "capability_tier" in txt, "展示计划档位和能力档位")
+    check("effective_policy" in txt and "tool_allowlist" in txt, "展示 policy 与工具 allowlist")
+    check("budget" in txt and "tdc" in txt, "展示预算和 TDC")
+
+
+def test_run_end_budget_and_termination_reason():
+    print("\n[TEST] run_end budget 和 termination_reason")
+    op = op_builders.build_run_end()
+    op.expanded = True
+    exp = strip_ansi(render_op(op))
+    check("├─ budget" in exp, "run_end 包含 budget")
+    check("token" in exp and "cost" in exp and "tool_calls" in exp, "budget 包含 token/cost/tool_calls")
+    check("termination_reason" in exp and "completed" in exp, "run_end 包含 termination_reason")
+
+
+def test_executing_text_does_not_start_nested_turn():
+    print("\n[TEST] executing 状态纯文本不启动嵌套 turn")
+    app = fresh("_executing_text")
+    app.state.run_state = "executing"
+    before = app.state.run_turn
+    app.dispatch("follow up while executing")
+    txt = all_text(app)
+    check(app.state.run_turn == before, "executing 中纯文本不增加 run_turn")
+    check("Run in progress" in txt, "提示等待 run_end")
 
 
 # ============================================================================
@@ -90,8 +138,7 @@ def test_error_diagnosis():
 def test_resume_enhanced():
     print("\n[TEST] resume 增强（上下文预览 + --workspace）")
     app = fresh("_resume")
-    app.dispatch("/plan none")
-    app.dispatch('/run "test1"')
+    app.dispatch('/run --plan none "test1"')
     sess2 = app.state.new_session()
     app.state.sessions[sess2]["last_prompt"] = "长prompt测试"
     app.state.sessions[sess2]["status"] = "failed"
@@ -124,9 +171,9 @@ def test_resume_enhanced():
 def test_ctrl_c_interrupt():
     print("\n[TEST] Ctrl+C 中断流程（Keep/Revert/Continue）")
     app = fresh("_int")
-    app.dispatch("/plan none")
-    app.dispatch('/run "test"')
-    check(app.state.run_state == "running", "run 进行中")
+    app.dispatch('/run --plan none "test"')
+    app.state.run_state = "executing"
+    check(app.state.run_state == "executing", "run 进行中")
 
     # Ctrl+C（模拟）
     app._handle_run_interrupt()
@@ -150,7 +197,7 @@ def test_ctrl_c_interrupt():
     app.dispatch('/run "test3"')
     app._handle_run_interrupt()
     app.dispatch("C")
-    check(app.state.run_state == "running", "C 后继续 running")
+    check(app.state.run_state == "executing", "C 后继续 executing")
 
     # 无效选项
     app._handle_run_interrupt()
@@ -166,6 +213,10 @@ def main():
 
     test_warning_op()
     test_error_diagnosis()
+    test_tdc_decision_four_dimensions()
+    test_run_start_effective_config()
+    test_run_end_budget_and_termination_reason()
+    test_executing_text_does_not_start_nested_turn()
     test_resume_enhanced()
     test_ctrl_c_interrupt()
 

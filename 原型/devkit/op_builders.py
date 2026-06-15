@@ -15,7 +15,7 @@ def build_session_start(ts="09:42:00.112", model="claude-opus-4", temp="0.7") ->
     s.leaf("temperature", temp)
     s.leaf("session_id", "sess_001")
     op.add_section("plan_control", "locked")
-    op.add_section("workspace", "ws_001 (append)")
+    op.add_section("workspace", "ws_001 (versioned)")
     return op
 
 
@@ -24,16 +24,22 @@ def build_prompt_rendered(ts="09:42:00.158") -> OP:
             summary="scope=agent layers=7", duration="46ms", timestamp=ts,
             op_id="event_02", trace_ref=".trismind/runs/run_001/trace.jsonl#L12")
     layers = op.add_section("layers")
-    layers.leaf("system", "prompts/system.md           1.2k tokens")
-    layers.leaf("user", "prompts/user.md + input     0.8k tokens")
-    layers.leaf("knowledge", "industry-overview (3 docs)  2.1k tokens")
-    layers.leaf("skill_context", "research_planner schema     0.4k tokens")
-    layers.leaf("skill_context", "table_composer schema       0.3k tokens")
-    layers.leaf("tool_context", "web_search schema           0.2k tokens")
-    layers.leaf("tool_context", "url_fetcher schema          0.1k tokens")
+    layers.leaf("L1 system", "prompts/system.md                 1.2k tokens")
+    layers.leaf("L2 agent", "agent.yaml role + constraints       0.7k tokens")
+    layers.leaf("L3 project", ".trismind/tdc.yaml + policy.yaml    0.4k tokens")
+    layers.leaf("L4 user", "prompts/user.md + input              0.8k tokens")
+    layers.leaf("L5 knowledge", "industry-overview (3 docs)         2.1k tokens")
+    layers.leaf("L6 skill_context", "research_planner/table_composer dynamic")
+    layers.leaf("L7 tool_context", "web_search/url_fetcher dynamic")
+    vars_ = op.add_section("variables")
+    vars_.leaf("workspace", "ws_001")
+    vars_.leaf("capability_tier", "local_write")
+    redaction = op.add_section("redaction")
+    redaction.leaf("secrets", "masked")
+    redaction.leaf("private_paths", "project-relative")
     op.add_section("total_tokens", "5.1k")
     op.add_section("cache_hit", "system + knowledge (3.3k cached)")
-    op.add_section("render_time", "46ms")
+    op.add_section("trace_ref", op.trace_ref)
     return op
 
 
@@ -64,13 +70,14 @@ def build_skill_call(ts="09:42:02.450", name="research_planner", duration="1.8s"
     inputs.leaf("industry", '"AI 编程助手"')
     inputs.leaf("keywords", '["Cursor", "Copilot", "Claude Code"]')
     inputs.leaf("knowledge_hits", "[doc_001, doc_008, doc_015, ...]")
-    sub_ops = op.add_section("sub_ops", " (6)")
-    sub_ops.leaf("[09:42:02.520] ▸ tool.web_search", 'q="Cursor AI"      1.2s')
-    sub_ops.leaf("[09:42:03.740] ▸ tool.web_search", 'q="GitHub Copilot" 0.9s')
-    sub_ops.leaf("[09:42:04.650] ▸ tool.web_search", 'q="Claude Code"    1.1s')
-    sub_ops.leaf("[09:42:05.760] ▸ tool.url_fetcher", "cursor.com         0.8s")
-    sub_ops.leaf("[09:42:06.580] ▸ tool.url_fetcher", "github.com/...     0.6s")
-    sub_ops.leaf("[09:42:07.190] ▸ tool.url_fetcher", "anthropic.com/...  0.7s")
+    op.add_section("prompt_injected", "skills/research_planner/SKILL.md")
+    related = op.add_section("related_ops", " (6)")
+    related.leaf("event_04", "tool.web_search q=\"Cursor AI\"")
+    related.leaf("event_05", "tool.web_search q=\"GitHub Copilot\"")
+    related.leaf("event_06", "tool.web_search q=\"Claude Code\"")
+    related.leaf("event_07", "tool.url_fetcher cursor.com")
+    related.leaf("event_08", "tool.url_fetcher github.com/features/copilot")
+    related.leaf("event_09", "tool.url_fetcher anthropic.com/claude-code")
     outputs = op.add_section("outputs")
     outputs.leaf("items_collected", "3")
     outputs.leaf("dedup_applied", "yes (merged 2 duplicate URLs)")
@@ -118,15 +125,15 @@ def build_tool_call(ts="09:42:02.520", query="Cursor AI", label="tool.web_search
     return op
 
 
-def build_mcp_call(ts="09:42:01.058", failed=True) -> OP:
+def build_mcp_tool_call(ts="09:42:01.058", failed=True) -> OP:
     sym = "✗" if failed else "✓"
-    op = OP(op_type="mcp_call", symbol=sym, label="mcp_call",
-            summary="github.create_issue", duration="58ms", timestamp=ts,
+    op = OP(op_type="tool_call", symbol=sym, label="tool.mcp.github.create_issue",
+            summary="repo=alice/agent-bench", duration="58ms", timestamp=ts,
             op_id="event_06", trace_ref=".trismind/runs/run_001/trace.jsonl#L67")
     op.add_section("server", "github v1.4.0")
     op.add_section("capability", "issues.create")
-    op.add_section("control", "approval_required (policy: external_write)")
-    op.add_section("decision", "user_denied (no auth bound)")
+    op.add_section("control", "user_confirm (policy: external_write)")
+    op.add_section("transport", "mcp")
     req = op.add_section("request")
     req.leaf("repo", "alice/agent-bench")
     req.leaf("title", '"[Bench] AI 编程助手 竞品对照表"')
@@ -138,17 +145,17 @@ def build_mcp_call(ts="09:42:01.058", failed=True) -> OP:
         diag.leaf("error_code", "CONNECTION_REQUIRED")
         diag.leaf("root_cause", "github.default connection not bound")
         diag.leaf("impact", "cannot create issues on GitHub")
-        diag.leaf("context", "skill:publish_issue called mcp.github.create_issue")
+        diag.leaf("context", "skill:publish_issue called tool.mcp.github.create_issue")
         auth = op.add_section("auth_event")
         auth.leaf("required_scopes", "[repo.issues.create, repo.read]")
         auth.leaf("bound_account", "(none)")
         auth.leaf("error", "CONNECTION_REQUIRED")
         fix = op.add_section("suggested_fix")
-        fix.leaf("immediate", "/mcp auth github")
-        fix.leaf("alternative", "/mcp add github (if not installed)")
+        fix.leaf("immediate", "/tool mcp auth github")
+        fix.leaf("alternative", "/tool mcp add github (if not installed)")
         fix.leaf("docs", "https://docs.trismind.com/mcp/github")
         op.inline_hint = ["CONNECTION_REQUIRED: github.default not bound",
-                          "   → /mcp auth github"]
+                          "   → /tool mcp auth github"]
     else:
         op.add_section("status", "200 OK")
         op.add_section("issue_url", "https://github.com/alice/agent-bench/issues/42")
@@ -156,27 +163,27 @@ def build_mcp_call(ts="09:42:01.058", failed=True) -> OP:
     return op
 
 
-def build_permission_decision(ts="09:42:08.320", choice="y", scope="once") -> OP:
-    """permission_decision OP（§13.1 / §13.4）。
+def build_approval_resolved(ts="09:42:08.320", choice="y", scope="once") -> OP:
+    """approval.resolved 审计事件（§13.1 / §13.4）。
 
-    choice: y/a/n/skip, scope: once/session/none.
+    choice: y/a/n/skip, scope: once/tool@session/target@session/none.
     """
     denied = choice == "n"
     skipped = choice == "skip"
     symbol = "✗" if denied else "⚠" if skipped else "✓"
     summary = {
-        "y": "mcp.github.create_issue  user_approved",
-        "a": "mcp.github.create_issue  user_approved",
-        "n": "mcp.github.create_issue  user_denied",
-        "skip": "mcp.github.create_issue  skipped",
-    }.get(choice, "mcp.github.create_issue  user_approved")
-    op = OP(op_type="permission_decision", symbol=symbol, label="permission_decision",
+        "y": "tool.mcp.github.create_issue  allow_once",
+        "a": "tool.mcp.github.create_issue  allow_scope",
+        "n": "tool.mcp.github.create_issue  denied",
+        "skip": "tool.mcp.github.create_issue  skipped",
+    }.get(choice, "tool.mcp.github.create_issue  allow_once")
+    op = OP(op_type="approval.resolved", symbol=symbol, label="approval.resolved",
             summary=summary, timestamp=ts, op_id="event_07",
             trace_ref=".trismind/runs/run_001/trace.jsonl#L89")
     op.add_section("policy_ref", ".trismind/policy.yaml#L18")
     op.add_section("rule_matched", "external_write → approval_required")
     ps = op.add_section("payload_summary")
-    ps.leaf("tool", "mcp.github.create_issue")
+    ps.leaf("tool", "tool.mcp.github.create_issue")
     ps.leaf("effect", "network: github.com (write)")
     ps.leaf("repo", "alice/agent-bench")
     ps.leaf("body_size", "2.1 KB")
@@ -193,7 +200,7 @@ def build_permission_decision(ts="09:42:08.320", choice="y", scope="once") -> OP
         history = "auto-approval stored for this session"
     elif denied:
         history = "tool call blocked by user decision"
-        op.inline_hint = ["user denied mcp.github.create_issue",
+        op.inline_hint = ["user denied tool.mcp.github.create_issue",
                           "   → inspect payload with d before approving"]
     elif skipped:
         history = "interaction skipped; external write not attempted"
@@ -203,17 +210,50 @@ def build_permission_decision(ts="09:42:08.320", choice="y", scope="once") -> OP
     return op
 
 
+def build_auth_event(ts="09:42:08.420", failed=True) -> OP:
+    symbol = "✗" if failed else "✓"
+    summary = "CONNECTION_REQUIRED" if failed else "github.default bound"
+    op = OP(op_type="auth_event", symbol=symbol, label="auth_event",
+            summary=summary, timestamp=ts, op_id="event_auth",
+            trace_ref=".trismind/runs/run_001/trace.jsonl#L90")
+    op.add_section("tool", "tool.mcp.github.create_issue")
+    op.add_section("connection", "github.default")
+    op.add_section("required_scopes", "issues:read, issues:write")
+    if failed:
+        op.add_section("error", "CONNECTION_REQUIRED")
+        op.add_section("fix", "/tool mcp auth github")
+        op.inline_hint = ["CONNECTION_REQUIRED: github.default not bound",
+                          "   → /tool mcp auth github"]
+    else:
+        op.add_section("status", "bound")
+        op.add_section("stored", "macOS Keychain (mock)")
+    op.add_section("trace_ref", op.trace_ref)
+    return op
+
+
 def build_tdc_decision(ts="09:42:09.120") -> OP:
     op = OP(op_type="tdc_decision", symbol="✓", label="tdc_decision",
             summary="output_validation     pass", timestamp=ts, op_id="event_08",
             trace_ref=".trismind/runs/run_001/trace.jsonl#L102")
-    op.add_section("constraint_type", "artifact_rules")
-    op.add_section("rule_ref", "agent.yaml outputs.table")
     op.add_section("check_result", "pass")
-    checks = op.add_section("checks", " (3)")
-    checks.leaf("file_exists", "comparison-table.md ✓")
-    checks.leaf("format", "markdown ✓")
-    checks.leaf("min_size", "> 1KB ✓ (2.1 KB)")
+    dod = op.add_section("DoD")
+    dod.leaf("artifact_exists", "comparison-table.md ✓")
+    dod.leaf("format", "markdown table ✓")
+    role = op.add_section("role_constraints")
+    role.leaf("agent_scope", "market research only ✓")
+    facts = op.add_section("fact_consistency")
+    facts.leaf("source_links", "3 refs checked ✓")
+    facts.leaf("price_claims", "marked as sample data ✓")
+    red = op.add_section("semantic_redlines")
+    red.leaf("no_secret_leak", "pass")
+    red.leaf("no_external_write_without_approval", "pass")
+    rules = op.add_section("triggered_rules")
+    rules.leaf("dod.artifact.required", "pass")
+    rules.leaf("role.market_research_only", "pass")
+    rules.leaf("facts.source_links_required", "pass")
+    rules.leaf("redline.external_write_requires_approval", "pass")
+    op.add_section("action", "continue")
+    op.add_section("developer_reason", "All required artifacts and governance checks passed; continue to run_end.")
     op.add_section("trace_ref", op.trace_ref)
     return op
 
@@ -237,39 +277,66 @@ def build_file_write(ts="09:42:09.240", filename="comparison-table.md") -> OP:
     return op
 
 
-def build_user_interaction(ts="09:42:01.099", waiting=True) -> OP:
-    op = OP(op_type="user_interaction", symbol="⏸", label="user_interaction",
-            summary="Allow GitHub auth?    (waiting)", timestamp=ts, op_id="event_10")
-    op.add_section("prompt", '"Allow GitHub auth (issues:read, issues:write)?"')
-    opts = op.add_section("options")
-    opts.leaf("y", "Allow once")
-    opts.leaf("n", "Deny")
-    opts.leaf("a", "Always (this session)")
-    opts.leaf("d", "Show full payload")
-    op.add_section("timeout", "none (manual input required)")
-    op.add_section("default", "(none)")
-    op.add_section("context", "mcp.github.create_issue requires auth")
-    if waiting:
-        op.inline_hint = ["[y] Allow once  [n] Deny  [a] Always for this run"]
+def build_workspace_snapshot(ts="09:42:09.420", workspace="ws_001", version="v3") -> OP:
+    op = OP(op_type="workspace_snapshot", symbol="✓", label="workspace_snapshot",
+            summary=f"{workspace}:{version}", duration="33ms", timestamp=ts,
+            op_id="event_10", trace_ref=".trismind/runs/run_001/trace.jsonl#L112")
+    op.add_section("workspace", workspace)
+    op.add_section("mode", "versioned")
+    op.add_section("version", version)
+    files = op.add_section("files", " (3)")
+    files.leaf("workspace/output/comparison-table.md", "created")
+    files.leaf("workspace/output/metadata.json", "created")
+    files.leaf("workspace/output/summary.txt", "created")
+    op.add_section("trace_ref", op.trace_ref)
     return op
 
 
-def build_model_output(ts="09:42:29.900", failed=False) -> OP:
-    """Agent/model visible output summary.
+def build_plan_context_compacted(ts="09:42:09.520") -> OP:
+    op = OP(op_type="plan_context_compacted", symbol="✓", label="plan_context_compacted",
+            summary="stored=plan_context_summary.md", duration="8ms", timestamp=ts,
+            op_id="event_11", trace_ref=".trismind/runs/run_001/trace.jsonl#L116")
+    op.add_section("path", ".trismind/runs/latest/plan_context_summary.md")
+    op.add_section("contains", "requirements, final plan, tool outputs, artifact refs")
+    op.add_section("next_turn_context", "available")
+    op.add_section("trace_ref", op.trace_ref)
+    return op
 
-    This is a prototype-visible output OP, not a real model call.
-    """
+
+def build_approval_required(ts="09:42:01.099", waiting=True) -> OP:
+    op = OP(op_type="approval.required", symbol="⏸", label="approval.required",
+            summary="tool=mcp.github.create_issue    waiting", timestamp=ts, op_id="event_10")
+    op.add_section("tool", "mcp.github.create_issue")
+    op.add_section("capability", "ticket.create")
+    op.add_section("control", "user_confirm")
+    op.add_section("effect", "network: github.com (write), repo: alice/market-research-agent")
+    payload = op.add_section("payload_summary")
+    payload.leaf("repo", "alice/market-research-agent")
+    payload.leaf("title", '"AI 编程助手竞品对照表"')
+    payload.leaf("body", "from ws_001/comparison-table_v2.md, 3.4 KB")
+    opts = op.add_section("options")
+    opts.leaf("y", "Allow once")
+    opts.leaf("n", "Deny")
+    opts.leaf("a", "Allow tool@session")
+    opts.leaf("t", "Allow target@session")
+    opts.leaf("d", "Show full payload")
+    op.add_section("timeout", "none (manual input required)")
+    op.add_section("default", "(none)")
+    op.add_section("context", "external write requires approval before tool execution")
+    if waiting:
+        op.inline_hint = ["[y] Allow once  [a] tool@session  [t] target@session  [n] Deny  [d] payload"]
+    return op
+
+
+def build_result_run_end(ts="09:42:29.900", failed=False, turn=1) -> OP:
     symbol = "✗" if failed else "✓"
-    summary = "no deliverable generated" if failed else "comparison table ready"
-    op = OP(op_type="model_output", symbol=symbol, label="model_output",
+    summary = f"(turn {turn}) no deliverable generated" if failed else f"(turn {turn}) comparison table ready"
+    op = OP(op_type="run_end", symbol=symbol, label="run_end",
             summary=summary, duration="420ms", timestamp=ts, op_id="event_98",
             trace_ref=".trismind/runs/run_001/trace.jsonl#L118")
-    op.inline_hint = [
-        "final answer: comparison-table.md / metadata.json / summary.txt"
-        if not failed else
-        "final answer: stopped before external publish"
-    ]
-    op.add_section("response_type", "final_summary" if not failed else "failure_summary")
+    op.inline_hint = ["final answer: comparison-table.md / metadata.json / summary.txt"
+                      if not failed else "final answer: stopped before external publish"]
+    op.add_section("status", "failed" if failed else "succeeded")
     op.add_section("message", (
         "已生成 AI 编程助手竞品对照表，并写入 workspace/output/comparison-table.md"
         if not failed else
@@ -298,7 +365,7 @@ def build_model_output(ts="09:42:29.900", failed=False) -> OP:
 
 def build_assistant_response(ts="09:42:29.900", failed=False) -> OP:
     """Backward-compatible alias for older tests/call sites."""
-    return build_model_output(ts=ts, failed=failed)
+    return build_result_run_end(ts=ts, failed=failed)
 
 
 def build_run_end(ts="09:42:30.580", turn=1, failed=False) -> OP:
@@ -309,7 +376,7 @@ def build_run_end(ts="09:42:30.580", turn=1, failed=False) -> OP:
         op.add_section("status", "failed")
         errs = op.add_section("errors", " (2)")
         errs.leaf("[09:42:15.200] ✗ tool.web_search", "NETWORK_ERROR")
-        errs.leaf("[09:42:18.450] ✗ mcp.github.create_issue", "USER_DENIED")
+        errs.leaf("[09:42:18.450] ✗ tool.mcp.github.create_issue", "USER_DENIED")
         arts = op.add_section("artifacts", " (0)")
         arts.leaf("(none)", "run failed before final file_write")
         suggested = op.add_section("suggested")
@@ -325,7 +392,13 @@ def build_run_end(ts="09:42:30.580", turn=1, failed=False) -> OP:
         state = op.add_section("session_state")
         state.leaf("ctx", "31%")
         state.leaf("total_cost", "$0.10 (session累计)")
-        state.leaf("approvals", "1 (mcp.github.create_issue)")
+        state.leaf("approvals", "1 (tool.mcp.github.create_issue)")
+        budget = op.add_section("budget")
+        budget.leaf("token", "4,820 / 50,000")
+        budget.leaf("cost", "$0.06 / $2.00")
+        budget.leaf("tool_calls", "8 / 50")
+        budget.leaf("max_iterations", "1 / 8")
+        op.add_section("termination_reason", "completed")
         arts = op.add_section("artifacts", " (3)")
         arts.leaf("comparison-table.md", "2.1 KB")
         arts.leaf("metadata.json", "0.4 KB")
@@ -377,7 +450,8 @@ def build_j1_run_trace(prompt: str = "") -> list:
         build_skill_call(ts="09:42:08.000", name="table_composer", duration="1.0s"),
         build_tdc_decision(),
         build_file_write(),
-        build_model_output(),
+        build_workspace_snapshot(),
+        build_plan_context_compacted(),
         build_run_end(),
     ]
 
@@ -404,9 +478,9 @@ def build_rich_j1_trace(prompt: str = "") -> list:
         build_tool_call(ts="09:42:04.650", query="Claude Code"),
 
         # Phase 4: External Auth Required（鉴权失败场景）
-        build_mcp_call(ts="09:42:05.100", failed=True),  # GitHub auth 失败
-        build_user_interaction(ts="09:42:05.200", waiting=False),  # 用户批准 (y)
-        build_mcp_call(ts="09:42:05.800", failed=False),  # 重试成功
+        build_mcp_tool_call(ts="09:42:05.100", failed=True),  # GitHub auth 失败
+        build_approval_required(ts="09:42:05.200", waiting=False),  # 用户批准 (y)
+        build_mcp_tool_call(ts="09:42:05.800", failed=False),  # 重试成功
 
         # Phase 5: Content Fetching（含 warning）
         build_tool_call(ts="09:42:06.100", query="cursor.com", label="tool.url_fetcher"),
@@ -416,7 +490,8 @@ def build_rich_j1_trace(prompt: str = "") -> list:
         build_skill_call(ts="09:42:08.000", name="table_composer", duration="1.0s"),
         build_tdc_decision(),
         build_file_write(),
-        build_model_output(),
+        build_workspace_snapshot(),
+        build_plan_context_compacted(),
 
         # Phase 7: Completion
         build_run_end(),
@@ -429,8 +504,8 @@ def build_rich_j1_trace(prompt: str = "") -> list:
         ("Research & Data Collection", 3, 6),
         ("External Auth Required", 7, 9),
         ("Content Fetching", 10, 11),
-        ("Composition", 12, 15),
-        ("Completion", 16, 16),
+        ("Composition", 12, 16),
+        ("Completion", 17, 17),
     ]
 
     return phases, ops

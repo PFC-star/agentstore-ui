@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-DevKit Interactive Prototype v0.4 — 兼容入口
+DevKit Interactive Prototype v0.4.2 — 兼容入口
 ============================================
 
 实现已重构为模块化包 `devkit/`（见 devkit/app.py）。
@@ -10,13 +10,19 @@ DevKit Interactive Prototype v0.4 — 兼容入口
 
 旧版单文件实现保存在 devkit_v04_legacy.py。
 
-对照规范：项目管理/devkit产品交互设计.md v0.4
-核心修复（相对 legacy）：
-  - Waterfall 改为 ├─ │ └─ 树状渲染（§13.1，13 种 OP 类型）
+对照规范：项目管理/devkit产品交互设计.md v0.4.2
+当前主路径：
+  - /run --plan 与 /run plan-* 负责计划控制；/plan 仅保留迁移提示
+  - /tool mcp ... 负责 MCP 管理；/mcp 仅保留迁移提示
+  - Waterfall 使用 tool_call / approval.required / approval.resolved / run_end
+  - Workspace 使用 versioned/direct/readonly
+
+兼容说明（相对 legacy）：
+  - Waterfall 改为 ├─ │ └─ 树状渲染（§13.1）
   - INSERT 模式改为 readchar 逐字符行编辑器（支持实时补全 / 前缀检测）
   - 新增 @file / !bash / #memo 前缀（§3.3）
   - 新增 fzf 风命令补全下拉 + 模糊匹配 + Levenshtein 纠错（§5）
-  - 新增 plan_control 三档 + Plan 审阅块 + /approve /reject（§3.2 / §13.2）
+  - 新增 /run plan 控制 + Kiro 三阶段 editable plan + /approve /reject
   - 补全 NORMAL 模式键位（jk/gg/G/Enter/o/c/E/W/?）
 """
 

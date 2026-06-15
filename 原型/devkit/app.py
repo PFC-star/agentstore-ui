@@ -45,13 +45,15 @@ class DevKitApp:
 
         # NORMAL 模式光标
         self.cursor_msg_idx = -1
+        self.normal_pending_key = ""
+        self.plan_clipboard_step = None
 
         # plan 待批
         self.pending_plan = None
 
-        # user_interaction 待答（§13.4）
+        # 等待块待答（approval.required / user.ask，§13.4）
         # {op: OP, options: set, default: str, on_answer: callable}
-        self.pending_interaction = None
+        self.pending_wait_block = None
 
         # 文件监听（可选，无 watchdog 时降级）
         self.file_observer = None
@@ -82,17 +84,17 @@ class DevKitApp:
         global_cmds = {
             "login", "register", "logout", "status", "help", "version", "upgrade",
             "config", "theme", "search", "alias", "new", "open", "exit", "quit",
-            "page", "offline", "retry",
+            "page", "offline", "retry", "delete",
         }
         # 项目层命令（需要项目才可用）
         project_cmds = {
             "run", "test", "build", "edit", "init", "doctor", "env",
-            "skill", "tool", "prompt", "mcp", "plan", "diff", "submit", "review",
+            "skill", "tool", "prompt", "workspace", "diff", "submit", "review",
             "resume", "fork", "rewind", "compact", "context", "artifacts", "export",
-            "delete", "ide", "close", "usage", "quota", "cost", "copy", "agent",
+            "ide", "close", "usage", "quota", "cost", "copy", "agent",
         }
-        # 运行层禁用命令（run 进行中不可用）
-        run_disabled = {"submit", "build", "test", "edit", "doctor", "diff"}
+        # 运行层禁用命令（实际执行中不可用；run_end 后等待下一轮 prompt 不禁用）
+        run_disabled = {"submit", "build", "test", "edit", "doctor"}
 
         # 登录检查
         login_required = {"submit", "review", "usage", "quota", "cost"}
@@ -104,7 +106,7 @@ class DevKitApp:
             return False, "offline"
         if cmd in project_cmds and not self.state.current_project:
             return False, "no project"
-        if cmd in run_disabled and self.state.run_state == "running":
+        if cmd in run_disabled and self.state.run_state == "executing":
             return False, "run in progress"
         return True, ""
 
@@ -114,8 +116,16 @@ class DevKitApp:
     def show_banner(self):
         s = self.stream
         # 启动时重置 run_state（避免残留 running/waiting）
-        if self.state.run_state in ("running", "waiting", "interrupt_choice"):
+        if self.state.run_state in ("running", "executing", "waiting", "waiting_approval", "waiting_user", "interrupt_choice"):
             self.state.run_state = "idle"
+            self.state.save()
+        if not self.state.current_project and os.path.exists(os.path.join(os.getcwd(), "agent.yaml")):
+            name = os.path.basename(os.getcwd()) or "agent"
+            self.state.add_project(name, os.getcwd(), "detected")
+            self.state.current_project = name
+            self.state.project_path = os.getcwd()
+            if not self.state.current_session:
+                self.state.new_session()
             self.state.save()
 
         if not self.state.logged_in and not self.state.current_project:
@@ -127,7 +137,6 @@ class DevKitApp:
             s.add(f"  {Color.cyan()}Session{Style.RESET}    一次连续对话的上下文（可恢复）", navigable=False)
             s.add(f"  {Color.cyan()}Workspace{Style.RESET}  一次运行的产物目录（可追加或重写）", navigable=False)
             s.add("", navigable=False)
-            import os
             cwd = os.getcwd()
             s.add(f"  {Style.DIM}当前目录：{cwd}{Style.RESET}", navigable=False)
             s.add("", navigable=False)
@@ -169,11 +178,11 @@ class DevKitApp:
             self.handle_interrupt_choice(raw)
             return
 
-        # user_interaction 待答：纯应答（非 / 命令）直接交给 resolver（§13.4）
-        if self.pending_interaction and not raw.startswith("/"):
+        # 等待块待答：纯应答（非 / 命令）直接交给 resolver（§13.4）
+        if self.pending_wait_block and not raw.startswith("/"):
             self.stream.add(f"{Color.green()}{Style.BOLD}devkit ▸{Style.RESET} {raw}",
                             msg_type="command", navigable=False)
-            self.handler.resolve_interaction(raw)
+            self.handler.resolve_wait_block(raw)
             nav = self.stream.navigable_ops()
             self.cursor_msg_idx = nav[-1] if nav else -1
             return
@@ -292,11 +301,25 @@ class DevKitApp:
                         f"total {len(self.state.session_memo)} memo(s)"])
 
     def _dispatch_text(self, raw: str):
-        # Run 进行中：追加 prompt（多轮）；否则提示
-        if self.state.run_state == "running":
+        if raw.strip().lower() == "exit" and self.state.run_state in (
+            "waiting_prompt", "running", "executing", "waiting_approval",
+            "waiting_user", "plan_review", "plan_paused", "interrupt_choice",
+        ):
+            self.handler.exit_current_session()
+            return
+        if self.state.run_state == "plan_review" and self.state.plan_phase == "requirement":
+            self.handler.confirm_requirement(raw)
+            return
+        # run_end 后等待下一轮：追加 prompt（多轮）。真实执行中不启动嵌套 run。
+        if self.state.run_state in ("waiting_prompt", "running"):
             self.handler.info(f"turn {self.state.run_turn + 1}   appending prompt to {self.state.current_session}")
             self.handler.msg("")
             self.handler._execute_run(raw)
+        elif self.state.run_state == "executing":
+            self.handler.error("Run in progress",
+                               "当前 turn 仍在执行中；请等待 run_end 后再输入下一轮 prompt",
+                               [("/diff", "inspect partial changes"),
+                                ("/run --end", "end current run")])
         else:
             self.handler.error("纯文本仅在 /run 进行中作为追加 prompt",
                                "当前没有正在进行的 run",
@@ -358,7 +381,7 @@ class DevKitApp:
         elif choice == "C":
             self.handler.info("Continue run")
             self.handler.msg("")
-            self.state.run_state = "running"
+            self.state.run_state = "executing"
         self.state.save()
 
     # ================================================================
@@ -434,14 +457,16 @@ class DevKitApp:
         run_state = self.state.run_state
 
         # Prompt prefix varies by state
-        if run_state == "waiting" and self.pending_interaction:
+        if run_state in ("waiting", "waiting_approval", "waiting_user") and self.pending_wait_block:
             prompt_sym = f"{Color.yellow()}⏸ devkit ▸{Style.RESET} "
         elif run_state == "plan_review":
             prompt_sym = f"{Color.yellow()}⏸ devkit ▸{Style.RESET} "
         elif run_state == "interrupt_choice":
             prompt_sym = f"{Color.red()}⚡ devkit ▸{Style.RESET} "
-        elif run_state == "running":
+        elif run_state == "executing":
             prompt_sym = f"{Color.blue()}▸ devkit ▸{Style.RESET} "
+        elif run_state == "waiting_prompt":
+            prompt_sym = f"{Color.green()}{Style.BOLD}devkit ▸{Style.RESET} "
         else:
             prompt_sym = f"{Color.green()}{Style.BOLD}devkit ▸{Style.RESET} "
 
@@ -522,10 +547,6 @@ class DevKitApp:
                              completion_open=self.comp_open)
 
         if act.kind == "submit":
-            if self.comp_open and self.completions:
-                # 有选中补全：先确认补全而非提交
-                self._accept_completion()
-                return
             text = act.text
             print()
             le.set_text(self.editor, "")
@@ -564,12 +585,13 @@ class DevKitApp:
         elif act.kind == "to_normal":
             self._switch_mode("NORMAL")
             nav = self.stream.navigable_ops()
-            self.cursor_msg_idx = nav[-1] if nav else -1
+            plan_idx = self._latest_editable_plan_index()
+            self.cursor_msg_idx = plan_idx if plan_idx is not None else (nav[-1] if nav else -1)
         elif act.kind == "recall":
             le.set_text(self.editor, self.last_input)
         elif act.kind == "interrupt":
             # Ctrl+C 中断处理（§19.4）
-            if self.state.run_state == "running":
+            if self.state.run_state == "executing":
                 self._handle_run_interrupt()
             else:
                 le.set_text(self.editor, "")
@@ -611,6 +633,9 @@ class DevKitApp:
         raw = readchar.readkey()
         key = le.normalize_readchar_key(raw)
         nav = self.stream.navigable_ops()
+
+        if self._handle_plan_normal_key(key):
+            return
 
         if key == "i" or key == "a":
             self._switch_mode("INSERT")
@@ -662,6 +687,124 @@ class DevKitApp:
             self._show_cheatsheet()
         elif key == "q":
             self.running = False
+
+    def _current_plan_message(self):
+        if 0 <= self.cursor_msg_idx < len(self.stream.messages):
+            m = self.stream.messages[self.cursor_msg_idx]
+            if m.plan and m.plan.control == "editable" and self.state.run_state == "plan_review":
+                return m
+        return None
+
+    def _latest_editable_plan_index(self):
+        if self.state.run_state != "plan_review":
+            return None
+        for i in range(len(self.stream.messages) - 1, -1, -1):
+            m = self.stream.messages[i]
+            if m.plan and m.plan.control == "editable":
+                return i
+        return None
+
+    def _handle_plan_normal_key(self, key: str) -> bool:
+        plan_keys = {"j", "k", le.KEY_DOWN, le.KEY_UP, le.KEY_ENTER, "\n", "o", "a", "d", "p"}
+        if key in plan_keys and not self._current_plan_message():
+            if 0 <= self.cursor_msg_idx < len(self.stream.messages):
+                current = self.stream.messages[self.cursor_msg_idx]
+                if current.op:
+                    return False
+            plan_idx = self._latest_editable_plan_index()
+            if plan_idx is not None:
+                self.cursor_msg_idx = plan_idx
+        m = self._current_plan_message()
+        if not m:
+            self.normal_pending_key = ""
+            return False
+        plan = m.plan
+        if not plan.steps:
+            return False
+
+        if self.normal_pending_key == "d":
+            self.normal_pending_key = ""
+            if key == "d":
+                idx = max(0, min(len(plan.steps) - 1, plan.selected_step - 1))
+                removed = plan.steps.pop(idx)
+                self.plan_clipboard_step = removed.clone()
+                plan.modified = True
+                plan.renumber()
+                self.handler.ok("plan.step_deleted", [
+                    f"step={removed.id}",
+                    "copied_to_clipboard",
+                    f"plan.validate       ok ({len(plan.steps)} steps)",
+                ])
+                return True
+            return True
+
+        if key in ("j", le.KEY_DOWN):
+            plan.selected_step = min(len(plan.steps), plan.selected_step + 1)
+            return True
+        if key in ("k", le.KEY_UP):
+            plan.selected_step = max(1, plan.selected_step - 1)
+            return True
+        if key in (le.KEY_ENTER, "\n", "o"):
+            step = plan.steps[plan.selected_step - 1]
+            self.handler.info(f"plan.step_edit   step={step.id} {step.type}.{step.target}")
+            self.handler.msg("┌─ Edit step ────────────────────────────────────────────────┐")
+            self.handler.msg(f"│ target      {step.target:<48} │")
+            self.handler.msg(f"│ type        {step.type:<48} │")
+            self.handler.msg("│ count    ▸  10                                             │")
+            self.handler.msg("│ market   ▸  en-US                                          │")
+            self.handler.msg("│ Tab 下一字段   Esc 保存   Ctrl+C 取消                      │")
+            self.handler.msg("└─────────────────────────────────────────────────────────────┘")
+            self.handler.msg("")
+            step.note = (step.note + " " if step.note else "") + "count=5"
+            step.modified = True
+            plan.modified = True
+            self.handler.ok("plan.step_updated", [
+                f"step={step.id} param=count 10→5",
+                f"file     .trismind/runs/{plan.run_id}/plan.yaml",
+            ])
+            return True
+        if key == "a":
+            insert_at = plan.selected_step
+            new_step = self._clone_plan_clipboard_or_default()
+            plan.steps.insert(insert_at, new_step)
+            plan.modified = True
+            plan.renumber()
+            plan.selected_step = insert_at + 1
+            self.handler.ok("plan.step_inserted", [
+                f"after={insert_at} new_step={plan.selected_step} {new_step.type}.{new_step.target}",
+                f"plan.validate       ok ({len(plan.steps)} steps)",
+            ])
+            return True
+        if key == "d":
+            self.normal_pending_key = "d"
+            return True
+        if key == "p":
+            if not self.plan_clipboard_step:
+                self.handler.error("Plan clipboard is empty")
+                return True
+            insert_at = min(len(plan.steps), plan.selected_step)
+            restored = self.plan_clipboard_step.clone()
+            restored.modified = True
+            plan.steps.insert(insert_at, restored)
+            plan.modified = True
+            plan.renumber()
+            plan.selected_step = insert_at + 1
+            self.handler.ok("plan.step_pasted", [
+                f"before={plan.selected_step}",
+                f"restored={restored.type}.{restored.target}",
+                f"plan.validate       ok ({len(plan.steps)} steps)",
+            ])
+            return True
+        return False
+
+    def _clone_plan_clipboard_or_default(self):
+        if self.plan_clipboard_step:
+            s = self.plan_clipboard_step.clone()
+        else:
+            from .models import PlanStep
+            s = PlanStep(0, "tool", "url_fetcher", "url=https://cursor.com/pricing", modified=True)
+        s.modified = True
+        return s
 
     def _ex_input(self, readchar):
         """NORMAL 模式 ex 命令行的逐字符输入。"""
@@ -787,14 +930,20 @@ class DevKitApp:
             (f"{Color.cyan()}{Style.BOLD}NORMAL 模式键位{Style.RESET}", None),
             ("", None),
             ("移动", [
-                ("j / ↑", "上一项（更旧的 OP）"),
-                ("k / ↓", "下一项（更新的 OP）"),
+                ("j / ↓", "下一项（更新的 OP / plan 下一步）"),
+                ("k / ↑", "上一项（更旧的 OP / plan 上一步）"),
                 ("gg / G", "顶部 / 底部"),
             ]),
             ("展开折叠", [
                 ("Enter / o", "展开当前 OP（有 sections 时）"),
                 ("c", "折叠当前 OP"),
                 ("Esc", "折叠 + 回 INSERT"),
+            ]),
+            ("Editable plan", [
+                ("j / k", "选择计划步骤"),
+                ("Enter", "编辑当前步骤"),
+                ("a", "插入步骤"),
+                ("dd / p", "删除到剪贴板 / 粘贴恢复"),
             ]),
             ("跳转", [
                 ("E", "下一个 ✗ 错误 OP（自动展开）"),

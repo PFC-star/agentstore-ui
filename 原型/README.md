@@ -80,23 +80,16 @@ python test_startup.py
 - `/help` - 命令清单
 - `/exit` - 退出
 
-## 缺失的命令（待实现）
+## v0.4.2 当前主路径
 
-### P0（MVP 必须）
-- `/edit <file>` - 打开文件编辑
-- `/skill new <name>` - 生成 skill 骨架
-- `/tool new <name>` - 生成 tool 骨架
-- `/prompt new <name>` - 生成 prompt 骨架
-
-### P1（建议实现）
-- `/diff` - 显示改动对比
-- `/rewind` - 回滚操作
-- `/resume` - 恢复 session
-
-### P2（后续迭代）
-- `/env set` - 环境变量
-- `/mcp add/auth` - MCP 配置
-- `/offline` - 离线模式
+- `/run --plan none|locked|editable "<prompt>"` - 启动 run
+- `/run plan-add|plan-del|plan-move|plan-reset|plan-edit` - 编辑 task phase plan
+- `/tool mcp add/auth/list/status ...` - MCP 配置
+- `/workspace list/show/new/edit/download/upload/archive/delete/clean` - Workspace 管理
+- `/skill new <name>` - 生成目录化 skill 骨架
+- `/tool new <name> --kind http|custom` - 生成目录化 tool 骨架
+- `/prompt new <name>` / `/prompt render-preview <name>` - Prompt 管理
+- `/diff` - 未连接 IDE 时终端展示，连接 IDE 时优先打开 IDE diff
 
 ## 交互特性
 
@@ -177,7 +170,7 @@ rm ~/.devkit_prototype_state.json
 - 测试 J2 旅程的 13 个步骤
 
 ### Phase 3: 高级功能（后续迭代）
-- 配置管理（/env, /mcp）
+- 配置管理（/env, /tool mcp）
 - 离线模式
 - 命令补全 UI
 - Plan 编辑模式

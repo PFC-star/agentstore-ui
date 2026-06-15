@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """
+LEGACY TEST - not part of v0.4.2 focused acceptance.
+Uses old top-level /mcp compatibility path; current path is /tool mcp ...
+
 测试 /mcp 命令功能
 """
 

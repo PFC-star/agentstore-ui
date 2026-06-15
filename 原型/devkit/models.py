@@ -1,7 +1,7 @@
 """DevKit 数据模型。
 
 核心是 OP / Section / Field 三级结构，支撑 Waterfall 树状渲染（§13.1）。
-旧实现用扁平 dict（extra_info），无法表达 inputs/sub_ops/outputs 这种多级嵌套。
+旧实现用扁平 dict（extra_info），无法表达 inputs/related_ops/outputs 这种多级嵌套。
 """
 
 from dataclasses import dataclass, field
@@ -9,14 +9,14 @@ from typing import Optional, List, Dict, Any, Union
 
 
 # ============================================================================
-# Waterfall OP 模型（§13.1 的 13 种 OP 类型）
+# Waterfall OP 模型（§13.1）
 # ============================================================================
 
 OP_TYPES = [
     "session_start", "prompt_rendered", "knowledge_retrieval",
-    "skill_call", "tool_call", "mcp_call", "model_output",
-    "auth_event", "user_interaction", "permission_decision",
-    "tdc_decision", "file_write", "workspace_snapshot", "run_end",
+    "skill_call", "tool_call", "auth_event", "approval.required",
+    "approval.resolved", "user.ask", "tdc_decision", "file_write",
+    "workspace_snapshot", "plan_context_compacted", "run_end",
 ]
 
 
@@ -26,7 +26,7 @@ class Field_:
     key: str
     value: str = ""
 
-    # 若该字段本身是一个嵌套子树（如 sub_ops 里的每个 op），用 children
+    # 若该字段本身是一个嵌套子树（如 related_ops 里的每个 op），用 children
     children: List["Node"] = field(default_factory=list)
 
 
@@ -139,7 +139,8 @@ class ExecutionPlan:
     control: str = "locked"   # none / locked / editable
     modified: bool = False    # 整体是否被编辑过
     run_id: str = ""
-    # 原始提案快照（/plan reset 恢复用）
+    selected_step: int = 1     # NORMAL 模式下 plan 内部光标
+    # 原始提案快照（/run plan-reset 恢复用）
     original: List[PlanStep] = field(default_factory=list)
 
     def snapshot(self):
@@ -157,6 +158,10 @@ class ExecutionPlan:
         """重排 step id 为连续 1..N。"""
         for i, s in enumerate(self.steps, 1):
             s.id = i
+        if self.steps:
+            self.selected_step = max(1, min(self.selected_step, len(self.steps)))
+        else:
+            self.selected_step = 1
 
 
 # ============================================================================
