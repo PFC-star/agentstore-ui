@@ -2,7 +2,7 @@
 #
 # 这个文件只保留开发者最常编辑的 Agent 产品描述。
 # 组件挂载、Prompt、知识源、Skill、Tool、运行默认值、治理入口和测试索引
-# 都放在 `trismind/agent.yaml`，并优先由 DevKit CLI/UI 修改。
+# 都放在 `trismind/generated/agent.yaml`，并只能由 DevKit CLI/UI 生成或同步。
 
 # 配置 schema 版本。DevKit 用它识别这是 Agent metadata 文件。
 schema_version: agent.trismind.dev/v0.4
@@ -31,4 +31,4 @@ metadata:
 
 # Agent 组件和运行装配入口。
 # 它本质上属于 Agent 内容，但由 CLI/UI 管理，不在主清单里展开。
-assembly: trismind/agent.yaml
+assembly: trismind/generated/agent.yaml

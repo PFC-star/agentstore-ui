@@ -623,7 +623,7 @@ output = "schemas/output.json"
 [permissions]
 required_capabilities = ["web.read"]
 permission_relevant_parameters = ["query", "domains"]
-default_control = "auto_allow"
+default_control = "auto_permissions"
 audit_level = "standard"
 
 [runtime]
@@ -653,7 +653,7 @@ id = "builtin.web_search"
 type = "builtin"
 required_capabilities = ["web.read"]
 domains = ["allowlist_or_policy"]
-default_control = "auto_allow"
+default_control = "auto_permissions"
 ```
 
 `mcp` 接入：
@@ -964,7 +964,7 @@ Tool 权限元数据应从“动作标签”升级为“能力权限 + 参数范
 
 - 权限来源优先级：平台安全底线 > 企业配置 > 用户配置 > 开发者默认配置 > 平台默认建议
 - 禁止优先于允许，上层配置优先于下层配置，范围取交集，阈值取更严格值
-- 确认 / 审批强度按 `auto_allow < user_confirm < admin_approval < dual_approval < deny` 递增
+- 确认 / 审批强度按 `auto_permissions < user_confirm < admin_approval < dual_approval < deny` 递增
 - 最终生成 `effective_policy`，运行时只信任 `effective_policy`
 - 高风险事件（`R3/R4`）必须在 tracing 中单独记录权限决策、确认 / 审批链路、参数摘要和执行结果
 
@@ -1190,7 +1190,7 @@ allow = ["web.read", "workspace.read", "workspace.write"]
 deny = ["message.send", "payment.pay", "workspace.delete"]
 
 [controls]
-default = "auto_allow"
+default = "auto_permissions"
 high_risk = "user_confirm"
 ```
 

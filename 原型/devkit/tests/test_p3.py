@@ -98,20 +98,21 @@ def test_env_commands():
     check("BING_API_KEY" not in app.state.env_vars, "/env remove 删除变量")
 
 
-def test_open_cloud_mock():
-    print("\n[TEST] /open cloud/missing mock")
+def test_open_local_mock():
+    print("\n[TEST] /open local/unavailable mock")
     if state_mod.STATE_FILE.exists():
         state_mod.STATE_FILE.unlink()
     app = DevKitApp()
     app.dispatch("/open")
     txt = all_text(app)
     check("market-research-agent-demo" in txt, "/open 无项目显示 preset demo")
-    check("cloud-demo-agent" in txt and "missing-local-agent" in txt, "/open 无项目显示 cloud/missing")
-    target = os.path.join(tempfile.gettempdir(), "p3_cloud_download")
+    check("missing-local-agent" in txt and "unavailable" in txt, "/open 无项目显示本地不可用记录")
+    target = os.path.join(tempfile.gettempdir(), "p3_local_open")
     if os.path.exists(target):
         shutil.rmtree(target)
-    app.dispatch(f"/open cloud-demo-agent --download {target}")
-    check(app.state.current_project == "cloud-demo-agent", "cloud project 下载后打开")
+    os.makedirs(target, exist_ok=True)
+    app.dispatch(f"/open {target}")
+    check(app.state.current_project == "p3_local_open", "本地路径项目可打开")
 
 
 def test_open_market_research_demo_preset():
@@ -122,20 +123,23 @@ def test_open_market_research_demo_preset():
     app.dispatch("/open market-research-agent-demo")
     root = app.state.project_path
     check(app.state.current_project == "market-research-agent-demo", "preset demo 可直接打开")
-    if os.path.exists(os.path.join(os.path.expanduser("~/agents"), "market-research-agent-demo")):
-        check(root == os.path.join(os.path.expanduser("~/agents"), "market-research-agent-demo"),
-              "preset demo 优先打开 ~/agents 正常目录")
-    check(root and os.path.exists(os.path.join(root, "agent.yaml")), "preset demo 包含 agent.yaml")
-    check(os.path.exists(os.path.join(root, "skills", "research_planner", "research_planner.skill.yaml")),
-          "preset demo 包含 research_planner skill")
+    check("AgentStore/原型/demo_projects/market-research-agent-demo" in root,
+          "preset demo 优先打开仓库内预置目录")
+    check(root and (os.path.exists(os.path.join(root, "agent.yaml")) or
+                    os.path.exists(os.path.join(root, "metadata.yaml"))),
+          "preset demo 包含 Agent 入口配置")
+    check(os.path.exists(os.path.join(root, "skills", "research-planner", "SKILL.md")) or
+          os.path.exists(os.path.join(root, "skills", "research_planner", "SKILL.md")),
+          "preset demo 包含 research_planner SKILL.md")
     check(os.path.exists(os.path.join(root, "tools", "report_quality_checker", "report_quality_checker.py")),
           "preset demo 包含 custom tool 源码")
     check(os.path.exists(os.path.join(root, "docs", "config-field-reference.md")),
           "preset demo 包含字段说明文档")
-    with open(os.path.join(root, "agent.yaml"), encoding="utf-8") as f:
+    config_entry = os.path.join(root, "metadata.yaml") if os.path.exists(os.path.join(root, "metadata.yaml")) else os.path.join(root, "agent.yaml")
+    with open(config_entry, encoding="utf-8") as f:
         agent = f.read()
-    check("demo_scenarios:" in agent and "field_reference:" in agent and "submission:" in agent,
-          "preset agent.yaml 包含演示场景、字段说明引用和提交配置")
+    check("metadata:" in agent or "demo_scenarios:" in agent,
+          "preset Agent 入口包含元数据或演示配置")
     txt = all_text(app)
     check("Demo docs: docs/config-field-reference.md" in txt, "open 后提示字段说明文档")
 
@@ -144,13 +148,16 @@ def test_resource_scaffolds_and_tool_remove():
     print("\n[TEST] /skill new /tool new scaffold + /tool remove")
     app = fresh("_resource")
     root = app.state.project_path
+    app.dispatch("/tool")
+    check("Tool Control Page" in all_text(app) and "mcp" in all_text(app), "/tool 默认进入 Tool 控制页")
+    app.dispatch("/skill")
+    check("Skill Control Page" in all_text(app) and "SKILL.md" in all_text(app), "/skill 默认进入 Skill 控制页")
     app.dispatch("/skill new research_planner")
     for rel in [
-        "skills/research_planner/research_planner.skill.yaml",
-        "skills/research_planner/research_planner.md",
+        "skills/research_planner/SKILL.md",
         "skills/research_planner/scripts",
         "skills/research_planner/templates",
-        "skills/research_planner/reference",
+        "skills/research_planner/references",
     ]:
         check(os.path.exists(os.path.join(root, rel)), f"skill scaffold 生成 {rel}")
     app.dispatch("/tool new web_search --kind http")
@@ -162,15 +169,26 @@ def test_resource_scaffolds_and_tool_remove():
         check(os.path.exists(os.path.join(root, rel)), f"tool scaffold 生成 {rel}")
     app.dispatch("/tool remove web_search")
     check(not os.path.exists(os.path.join(root, "tools", "web_search")), "/tool remove 删除工具目录")
+    app.dispatch("/tool import ./examples/tools/csv_writer")
+    check("tool.import rejected" in all_text(app), "/tool import 拒绝相对路径")
+    app.dispatch("/tool import shared_tools.csv_writer")
+    check(os.path.exists(os.path.join(root, "tools", "csv_writer", "tool.yaml")),
+          "/tool import project.tool 成功")
+    app.dispatch("/policy show")
+    app.dispatch("/policy validate")
+    txt = all_text(app)
+    check("Policy" in txt and "policy.validate" in txt, "/policy show/validate 可用")
 
 
 def test_prompt_render_preview_clarity():
     print("\n[TEST] /prompt render-preview clarity")
     app = fresh("_prompt_preview")
-    app.dispatch("/prompt new system")
+    app.dispatch("/prompt new user")
+    check("Only L5 Agent system prompt" in all_text(app), "/prompt new user 被拒绝")
+    app.dispatch("/prompt init system")
     app.dispatch("/prompt render-preview system")
     txt = all_text(app)
-    check("single-file preview" in txt and "does not simulate full L1-L7" in txt,
+    check("L5 Agent system" in txt and "single-file preview" in txt and "does not simulate full L1-L7" in txt,
           "render-preview 明确说明不是完整 L1-L7")
     check("Variables" in txt and "Redaction" in txt and "Preview (first 8 lines)" in txt,
           "render-preview 展示变量、脱敏和预览")
@@ -250,15 +268,33 @@ def test_config():
     check(app.state.workspace_default_mode == "readonly", "workspace.default_mode 已设置")
 
 
+def test_sync_generated_configs():
+    print("\n[TEST] /sync generated configs")
+    app = fresh("_sync")
+    app.dispatch("/tool new web_search --kind http")
+    app.dispatch("/tool mcp add")
+    app.dispatch("/sync")
+    root = app.state.project_path
+    for rel in [
+        "trismind/generated/agent.yaml",
+        "trismind/generated/mcp/github.yaml",
+        "trismind/generated/effective_policy.yaml",
+        "trismind/generated/tools/web_search/tool.yaml",
+    ]:
+        check(os.path.exists(os.path.join(root, rel)), f"/sync 生成 {rel}")
+    with open(os.path.join(root, "trismind/generated/agent.yaml"), encoding="utf-8") as f:
+        check("DO NOT EDIT BY HAND" in f.read(), "generated agent.yaml 标记不可手改")
+
+
 def test_workspace_commands():
     print("\n[TEST] /workspace 命令族")
     app = fresh("_workspace")
     app.dispatch("/workspace list")
     txt = all_text(app)
     check("Workspaces" in txt and "ws_001" in txt, "workspace list 显示当前 workspace")
-    app.dispatch("/workspace new direct")
+    app.dispatch("/workspace init direct")
     new_ws = app.state.current_workspace
-    check(app.state.workspace_mode == "direct", "workspace new direct 切换模式")
+    check(app.state.workspace_mode == "direct", "workspace init direct 切换模式")
     app.dispatch(f"/workspace edit {new_ws} mode=readonly")
     check(app.state.workspace_mode == "readonly", "workspace edit 可改 mode")
     app.dispatch(f"/workspace show {new_ws}")
@@ -266,13 +302,15 @@ def test_workspace_commands():
     check("Workspace" in txt and "readonly" in txt, "workspace show 显示详情")
     app.dispatch(f"/workspace clean {new_ws}")
     check("workspace.clean" in all_text(app), "workspace clean 可用")
+    app.dispatch(f"/workspace reset {new_ws}")
+    check("workspace.reset" in all_text(app), "workspace reset 可用")
 
 
 def test_test_and_diff_commands():
     print("\n[TEST] /test --case 和 /diff IDE")
     app = fresh("_testdiff")
     app.dispatch("/test new smoke")
-    check(os.path.exists(os.path.join(app.state.project_path, "test", "cases", "smoke.test.yaml")),
+    check(os.path.exists(os.path.join(app.state.project_path, "test", "smoke.test.yaml")),
           "test new 写入 case 文件")
     app.dispatch("/test --case smoke")
     check("case=smoke" in all_text(app), "/test --case 可用")
@@ -283,19 +321,19 @@ def test_test_and_diff_commands():
 
 
 def test_init_governance_files():
-    print("\n[TEST] /init 补齐治理文件且不覆盖 agent.yaml")
+    print("\n[TEST] /init 补齐治理文件且不覆盖开发者源文件")
     app = fresh("_init")
-    agent_path = os.path.join(app.state.project_path, "agent.yaml")
-    with open(agent_path, "w") as f:
-        f.write("name: custom\n")
-    for rel in [".trismind/policy.yaml", ".trismind/tdc.yaml", ".trismind/mcp.yaml"]:
+    metadata_path = os.path.join(app.state.project_path, "metadata.yaml")
+    with open(metadata_path, "w") as f:
+        f.write("metadata:\n  name: custom\n")
+    for rel in ["trismind/policy.yaml", "trismind/project.yaml", "trismind/config.toml"]:
         full = os.path.join(app.state.project_path, rel)
         if os.path.exists(full):
             os.unlink(full)
     app.dispatch("/init")
-    with open(agent_path) as f:
-        check("name: custom" in f.read(), "/init 不覆盖已有 agent.yaml")
-    for rel in [".trismind/policy.yaml", ".trismind/tdc.yaml", ".trismind/mcp.yaml"]:
+    with open(metadata_path) as f:
+        check("name: custom" in f.read(), "/init 不覆盖已有 metadata.yaml")
+    for rel in ["trismind/policy.yaml", "trismind/project.yaml", "trismind/config.toml", "trismind/generated"]:
         check(os.path.exists(os.path.join(app.state.project_path, rel)), f"/init 补齐 {rel}")
 
 
@@ -361,16 +399,41 @@ def test_command_matrix_and_common_handlers():
 def test_completion_and_help_spec():
     print("\n[TEST] completion/help v0.4.2 命令清单")
     cmds = [c for c, _ in ALL_COMMANDS]
-    check("/plan" not in cmds and "/mcp" not in cmds, "顶层命令不含 /plan /mcp")
+    check("/plan" not in cmds and "/mcp" not in cmds and "/register" not in cmds, "顶层命令不含 /plan /mcp /register")
     check("/workspace" in cmds, "顶层命令包含 /workspace")
-    check("tool" in PARAM_SPECS and any("mcp auth" in x[0] for x in PARAM_SPECS["tool"]), "/tool mcp 参数提示存在")
+    check("/sync" in cmds and "sync" in PARAM_SPECS, "/sync 命令与参数提示存在")
+    check("tool" in PARAM_SPECS and any("mcp reload" in x[0] for x in PARAM_SPECS["tool"]), "/tool mcp reload 参数提示存在")
+    check(any(x[0] == "mcp add" for x in PARAM_SPECS["tool"]), "/tool mcp 作为参数候选可发现")
     check("workspace" in PARAM_SPECS, "/workspace 参数提示存在")
+    check("/policy" in cmds and "policy" in PARAM_SPECS, "/policy 命令与参数提示存在")
     reg = CommandRegistry()
     suggestions = [c.text for c in reg.suggest("/wor")]
     check("/workspace" in suggestions, "/workspace 可补全")
     app = fresh("_help")
     app.dispatch("/help schema tool")
     check("help.schema" in all_text(app) and "tool.yaml" in all_text(app), "/help schema tool 可用")
+
+
+def test_mcp_reload_and_run_prompt_label():
+    print("\n[TEST] MCP reload + run prompt label")
+    app = fresh("_mcp_reload")
+    check(app._prompt_label() == "p", "项目层角标使用项目名")
+    app.dispatch("/tool mcp")
+    check("MCP Control Page" in all_text(app) and "remote HTTP" in all_text(app) and "local stdio" in all_text(app),
+          "/tool mcp 页面展示 HTTP/stdio 来源")
+    app.dispatch("/tool mcp add")
+    app.dispatch("/tool mcp reload github")
+    txt = all_text(app)
+    check("mcp.reloaded" in txt and "schema refreshed" in txt and "server package unchanged" in txt,
+          "/tool mcp reload 刷新 schema 且不升级 server 包")
+    app.dispatch("/run")
+    check(app._prompt_label().startswith("run:sess_"), "进入 Run 后角标使用 run:<session>")
+    app.dispatch("追加一轮 prompt")
+    check("run:sess_" in all_text(app), "Run 层回显使用 run:<session> ▸")
+    app.handler.exit_current_session()
+    check(app._prompt_label() == "p", "退出 Run 后角标恢复项目名")
+    app.dispatch("/close")
+    check(app._prompt_label() == "devkit", "无项目时角标使用 devkit")
 
 
 def main():
@@ -380,13 +443,14 @@ def main():
 
     test_delete()
     test_env_commands()
-    test_open_cloud_mock()
+    test_open_local_mock()
     test_open_market_research_demo_preset()
     test_resource_scaffolds_and_tool_remove()
     test_prompt_render_preview_clarity()
     test_completion_enter_submits_full_command()
     test_export()
     test_config()
+    test_sync_generated_configs()
     test_workspace_commands()
     test_test_and_diff_commands()
     test_init_governance_files()
@@ -394,6 +458,7 @@ def main():
     test_alias()
     test_command_matrix_and_common_handlers()
     test_completion_and_help_spec()
+    test_mcp_reload_and_run_prompt_label()
 
     print("\n" + "=" * 60)
     if _fails:

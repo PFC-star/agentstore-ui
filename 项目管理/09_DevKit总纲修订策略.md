@@ -425,7 +425,7 @@ User / Developer consent
 3. 开发者不能修改 builtin 工具权限；
 4. 开发者模式只保留粗粒度配置；
 5. 自定义工具参数范围由开发者在工具内部固定，并接受平台审核；
-6. P0 只保留 `auto_allow / user_confirm / deny`，不引入复杂审批角色；
+6. P0 只保留 `auto_permissions / user_confirm / deny`，不引入复杂审批角色；
 7. 企业只定义组织级上限，不编辑工具参数。
 
 建议替换当前 `permission_profile` 描述，将其改成与 `07_Agent工具权限矩阵设计.md` 一致的结构：
@@ -457,7 +457,7 @@ effective_policy
 确认策略 P0 建议只写：
 
 ```text
-auto_allow / user_confirm / deny
+auto_permissions / user_confirm / deny
 ```
 
 企业可禁用能力、模式或 Agent，但不在 DevKit P0 里提供额外确认角色配置。

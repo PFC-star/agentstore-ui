@@ -424,7 +424,7 @@ Skill 可调用 Builtin / MCP / Custom Tool 及其他 Skill；可调用范围由
 
 | 控制策略 | 含义 | 适用场景 |
 |---|---|---|
-| `auto_allow` | 在 `effective_policy` 内自动放行 | 低风险只读、受限写入、测试 mock |
+| `auto_permissions` | 在 `effective_policy` 内自动放行 | 低风险只读、受限写入、测试 mock |
 | `user_confirm` | 执行前向用户展示动作/参数/风险，等待批准（approval） | 外发、写入、覆盖、业务对象变更 |
 | `deny` | 当前策略下拒绝调用 | 支付、删除、越权路径、未授权连接 |
 
@@ -451,7 +451,7 @@ workspace:
   write_paths: ["workspace/output/**"]
   allow_overwrite: false
 controls:
-  default: auto_allow
+  default: auto_permissions
   high_risk: user_confirm
 ```
 
@@ -465,8 +465,8 @@ controls:
 
 | 风险等级 | 典型能力权限 | 默认控制 |
 |---|---|---|
-| `R0` | `agent.plan`、`agent.ask`、`user.ask` | `auto_allow` |
-| `R1` | `workspace.read`、`knowledge.read`、受限 `web.read` | `auto_allow` + 审计 |
+| `R0` | `agent.plan`、`agent.ask`、`user.ask` | `auto_permissions` |
+| `R1` | `workspace.read`、`knowledge.read`、受限 `web.read` | `auto_permissions` + 审计 |
 | `R2` | `workspace.write`、`data.export`、`sandbox.execute` | 参数范围校验 + 审计 |
 | `R3` | `message.send`、`content.publish`、`ticket.create/update` | `user_confirm` |
 | `R4` | `workspace.delete`、`external.delete`、`order.*`、`payment.*`、`identity.act_as_user` | `deny` 或强确认 |

@@ -81,12 +81,12 @@ builtin 工具由平台提供，平台固定其：
 开发者可以实现自定义工具，但外部模式只控制工具调用策略：
 
 ```text
-custom_tool.control = auto_allow / user_confirm / deny
+custom_tool.control = auto_permissions / user_confirm / deny
 ```
 
 含义：
 
-- `auto_allow`：当前模式下允许自动调用；
+- `auto_permissions`：当前模式下允许自动调用；
 - `user_confirm`：当前模式下允许调用，但执行前必须由用户确认；
 - `deny`：当前模式下禁止调用。
 
@@ -131,7 +131,7 @@ custom_tool.control = auto_allow / user_confirm / deny
 控制策略只保留：
 
 ```text
-auto_allow
+auto_permissions
 user_confirm
 deny
 ```
@@ -375,7 +375,7 @@ builtin 工具权限完全由平台固定。
 
 ```text
 custom_tools:
-  crm.lookup_customer: auto_allow
+  crm.lookup_customer: auto_permissions
   crm.update_customer_stage: user_confirm
   stripe.create_payment: deny
 ```
@@ -389,8 +389,8 @@ custom_tools:
 ```text
 capabilities: enabled / disabled
 capability_scopes: common scopes only
-custom_tools: auto_allow / user_confirm / deny
-control: auto_allow / user_confirm / deny
+custom_tools: auto_permissions / user_confirm / deny
+control: auto_permissions / user_confirm / deny
 ```
 
 模式中不表达：
@@ -458,7 +458,7 @@ control: auto_allow / user_confirm / deny
    - `sandbox.execute.network_enabled`
    - `message.send.require_user_confirm`
 3. **自定义工具控制策略**
-  - 例如 `crm.lookup_customer = auto_allow`、`crm.update_customer_stage = user_confirm`、`stripe.create_payment = deny`。
+  - 例如 `crm.lookup_customer = auto_permissions`、`crm.update_customer_stage = user_confirm`、`stripe.create_payment = deny`。
 4. **用户确认策略**
    - 对高影响能力或工具要求 `user_confirm`。
 5. **用户可读说明**
@@ -569,7 +569,7 @@ control: auto_allow / user_confirm / deny
 
 模式配置：
 
-- 低影响查询类自定义工具可配置为 `auto_allow`；
+- 低影响查询类自定义工具可配置为 `auto_permissions`；
 - 创建、更新类自定义工具通常配置为 `user_confirm`；
 - 不在当前模式内使用的自定义工具配置为 `deny`。
 
@@ -792,7 +792,7 @@ send_message(to, body)
 开发者模式只能控制：
 
 - 是否允许 `external.update`；
-- `crm.update_customer_stage` 的控制策略是 `auto_allow`、`user_confirm` 还是 `deny`。
+- `crm.update_customer_stage` 的控制策略是 `auto_permissions`、`user_confirm` 还是 `deny`。
 
 工具内部固定：
 
@@ -866,7 +866,7 @@ send_message(to, body)
 开发者模式只能控制：
 
 - 是否允许对应工单能力；
-- 具体工单工具的控制策略是 `auto_allow`、`user_confirm` 还是 `deny`。
+- 具体工单工具的控制策略是 `auto_permissions`、`user_confirm` 还是 `deny`。
 
 工具内部固定：
 

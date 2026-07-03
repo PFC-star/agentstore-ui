@@ -410,7 +410,7 @@
             op: 'builtin.web_search', icon: '🔎', status: 'ok', time: '09:42:01.000', dur: '612ms',
             summary: 'web_search success',
             sections: [
-              { title: 'TOOL & POLICY', open: true, content: 'tool_name: builtin.web_search\ntool_type: builtin\npolicy: capability=web.read, control=auto_allow, risk=R1' },
+              { title: 'TOOL & POLICY', open: true, content: 'tool_name: builtin.web_search\ntool_type: builtin\npolicy: capability=web.read, control=auto_permissions, risk=R1' },
               { title: 'INPUT', open: false, content: '{\n  "query": "DevKit terminal trace governance best practices 2026",\n  "limit": 5,\n  "domains": ["official", "trusted_docs"],\n  "lang": "zh-CN"\n}' },
               { title: 'OUTPUT', open: false, content: '[\n  {"title":"DevKit Terminal TUI Guidelines","url":"https://.../tui","score":0.92},\n  {"title":"Permission Profile Design","url":"https://.../policy","score":0.89},\n  {"title":"Trace Event Conventions","url":"https://.../trace","score":0.87}\n]' },
               { title: 'SIDE EFFECTS', open: false, content: 'none' },
@@ -473,7 +473,7 @@
             op: 'builtin.workspace_file.write', icon: '✍️', status: 'ok', time: '09:42:01.878', dur: '148ms',
             summary: 'workspace_file.write success',
             sections: [
-              { title: 'TOOL & POLICY', open: true, content: 'tool_name: builtin.workspace_file.write\ntool_type: builtin\npolicy: capability=workspace.write, control=auto_allow, risk=R2' },
+              { title: 'TOOL & POLICY', open: true, content: 'tool_name: builtin.workspace_file.write\ntool_type: builtin\npolicy: capability=workspace.write, control=auto_permissions, risk=R2' },
               { title: 'INPUT', open: false, content: '{\n  "path":"workspace/output/report.md",\n  "content":"# 2026 AI IDE 竞品分析报告\\n\\n## Executive Summary\\n...",\n  "overwrite": false\n}' },
               { title: 'OUTPUT', open: false, content: '{\n  "written": true,\n  "path": "workspace/output/report.md",\n  "bytes": 18642,\n  "encoding": "utf-8",\n  "overwrite": false\n}' },
               { title: 'SIDE EFFECTS', open: false, content: 'file_write: workspace/output/report.md' },

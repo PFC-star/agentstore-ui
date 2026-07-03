@@ -82,14 +82,14 @@ class DevKitApp:
         """命令可用性检查（§24.1 三层作用域）。"""
         # 全局层命令（始终可用）
         global_cmds = {
-            "login", "register", "logout", "status", "help", "version", "upgrade",
+            "login", "logout", "status", "help", "version", "upgrade",
             "config", "theme", "search", "alias", "new", "open", "exit", "quit",
             "page", "offline", "retry", "delete",
         }
         # 项目层命令（需要项目才可用）
         project_cmds = {
             "run", "test", "build", "edit", "init", "doctor", "env",
-            "skill", "tool", "prompt", "workspace", "diff", "submit", "review",
+            "skill", "tool", "prompt", "policy", "workspace", "diff", "submit", "review",
             "resume", "fork", "rewind", "compact", "context", "artifacts", "export",
             "ide", "close", "usage", "quota", "cost", "copy", "agent",
         }
@@ -110,14 +110,30 @@ class DevKitApp:
             return False, "run in progress"
         return True, ""
 
+    def _prompt_label(self) -> str:
+        run_states = {
+            "waiting_prompt", "running", "executing", "waiting", "waiting_approval",
+            "waiting_user", "plan_review", "plan_paused", "interrupt_choice",
+        }
+        if self.state.run_state in run_states and self.state.current_session:
+            return f"run:{self.state.current_session}"
+        return self.state.current_project or "devkit"
+
+    def _prompt_echo(self) -> str:
+        return f"{Color.green()}{Style.BOLD}{self._prompt_label()} ▸{Style.RESET}"
+
     # ================================================================
     # Banner
     # ================================================================
     def show_banner(self):
         s = self.stream
-        # 启动时重置 run_state（避免残留 running/waiting）
-        if self.state.run_state in ("running", "executing", "waiting", "waiting_approval", "waiting_user", "interrupt_choice"):
+        # 启动时重置 run/session 状态，避免上次 run_end 的 waiting_prompt 污染输入角标。
+        if self.state.run_state in (
+            "waiting_prompt", "running", "executing", "waiting", "waiting_approval",
+            "waiting_user", "plan_review", "plan_paused", "interrupt_choice",
+        ):
             self.state.run_state = "idle"
+            self.state.current_session = None
             self.state.save()
         if not self.state.current_project and os.path.exists(os.path.join(os.getcwd(), "agent.yaml")):
             name = os.path.basename(os.getcwd()) or "agent"
@@ -180,7 +196,7 @@ class DevKitApp:
 
         # 等待块待答：纯应答（非 / 命令）直接交给 resolver（§13.4）
         if self.pending_wait_block and not raw.startswith("/"):
-            self.stream.add(f"{Color.green()}{Style.BOLD}devkit ▸{Style.RESET} {raw}",
+            self.stream.add(f"{self._prompt_echo()} {raw}",
                             msg_type="command", navigable=False)
             self.handler.resolve_wait_block(raw)
             nav = self.stream.navigable_ops()
@@ -190,7 +206,7 @@ class DevKitApp:
         prefix = px.detect_prefix(raw)
 
         # 回显
-        self.stream.add(f"{Color.green()}{Style.BOLD}devkit ▸{Style.RESET} {raw}",
+        self.stream.add(f"{self._prompt_echo()} {raw}",
                         msg_type="command", navigable=False)
         self.stream.add("", navigable=False)
 
@@ -368,15 +384,21 @@ class DevKitApp:
             self.handler.msg("")
             return
         if choice == "K":
-            self.handler.ok("Keep changes", ["run 已终止，保留产物"])
+            summary = self.handler._write_plan_context_summary("interrupt_keep")
+            self.handler.ok("Keep changes", [
+                "run 已终止，保留产物",
+                f"plan_context_summary  {summary.relative_to(self.state.project_path)}"])
             self.state.run_state = "idle"
         elif choice == "R":
+            summary = self.handler._write_plan_context_summary("interrupt_revert")
             self.handler.info("Revert changes")
             self.handler.msg("            回滚本次 run 的文件改动...")
             self.handler.msg("")
             # 这里应该真实回滚（git restore / 删除 workspace 产物）
             # 原型简化：仅标记
-            self.handler.ok("Reverted", ["本次 run 的改动已撤销"])
+            self.handler.ok("Reverted", [
+                "本次 run 的改动已撤销",
+                f"plan_context_summary  {summary.relative_to(self.state.project_path)}"])
             self.state.run_state = "idle"
         elif choice == "C":
             self.handler.info("Continue run")
@@ -458,17 +480,17 @@ class DevKitApp:
 
         # Prompt prefix varies by state
         if run_state in ("waiting", "waiting_approval", "waiting_user") and self.pending_wait_block:
-            prompt_sym = f"{Color.yellow()}⏸ devkit ▸{Style.RESET} "
+            prompt_sym = f"{Color.yellow()}⏸ {self._prompt_label()} ▸{Style.RESET} "
         elif run_state == "plan_review":
-            prompt_sym = f"{Color.yellow()}⏸ devkit ▸{Style.RESET} "
+            prompt_sym = f"{Color.yellow()}⏸ {self._prompt_label()} ▸{Style.RESET} "
         elif run_state == "interrupt_choice":
-            prompt_sym = f"{Color.red()}⚡ devkit ▸{Style.RESET} "
+            prompt_sym = f"{Color.red()}⚡ {self._prompt_label()} ▸{Style.RESET} "
         elif run_state == "executing":
-            prompt_sym = f"{Color.blue()}▸ devkit ▸{Style.RESET} "
+            prompt_sym = f"{Color.blue()}▸ {self._prompt_label()} ▸{Style.RESET} "
         elif run_state == "waiting_prompt":
-            prompt_sym = f"{Color.green()}{Style.BOLD}devkit ▸{Style.RESET} "
+            prompt_sym = f"{Color.green()}{Style.BOLD}{self._prompt_label()} ▸{Style.RESET} "
         else:
-            prompt_sym = f"{Color.green()}{Style.BOLD}devkit ▸{Style.RESET} "
+            prompt_sym = f"{Color.green()}{Style.BOLD}{self._prompt_label()} ▸{Style.RESET} "
 
         buf = self.editor.buffer
         print(f"{prompt_sym}{buf}", end="")

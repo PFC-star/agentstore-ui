@@ -242,7 +242,7 @@ run_end
 **改造动作**
 
 1. 将 `pending_interaction` 重命名或扩展为 `pending_wait_block`，支持 `approval.required` 与 `user.ask`。
-2. 将策略值统一为 `auto_allow/user_confirm/deny`。
+2. 将策略值统一为 `auto_permissions/user_confirm/deny`。
 3. 增加 approval scope 数据结构：
    - once
    - tool@session
@@ -319,7 +319,7 @@ run_end
   - `workspace/`
 - 目录存在且非空时，必须显示写入清单并只补齐缺失文件；覆盖 DevKit 文件需要显式确认。
 - `agent.yaml` 只保存引用关系和少量元信息，不保存权限策略和工具参数边界。
-- 权限策略使用 `auto_allow/user_confirm/deny`，不使用高风险等级作为开发者配置主轴。
+- 权限策略使用 `auto_permissions/user_confirm/deny`，不使用高风险等级作为开发者配置主轴。
 - DevKit 不提供 AI 写业务配置，只生成静态骨架，内容由开发者 `/edit`。
 
 **当前实现**
@@ -333,7 +333,7 @@ run_end
 **改造动作**
 
 1. `_create_project()` 与 `cmd_init()` 改成“检查 → 列出 will write → 补齐缺失 → 不覆盖”的统一流程。
-2. 增加默认 `policy.yaml`，控制策略只用 `auto_allow/user_confirm/deny`。
+2. 增加默认 `policy.yaml`，控制策略只用 `auto_permissions/user_confirm/deny`。
 3. 增加默认 `tdc.yaml`，覆盖 DoD、角色、事实一致性、红线语义四类占位。
 4. 增加默认 `.trismind/mcp.yaml`，包含 server 声明、export allowlist、auth ref 占位。
 5. `_agent_stub()` 对齐 v0.4.2 示例：metadata、prompts 引用、skills enabled、tools builtin/custom/mcp 引用、run 默认项；权限不放入 agent.yaml。
@@ -692,14 +692,14 @@ CI/JSON/复杂 watch 不作为交互主命令展示。
 **规范目标**
 
 - `agent.yaml` 只控制启用/引用，不控制权限和具体参数。
-- `.trismind/policy.yaml` 使用 `auto_allow/user_confirm/deny`。
+- `.trismind/policy.yaml` 使用 `auto_permissions/user_confirm/deny`。
 - Builtin 工具权限不可修改。
 
 **当前实现**
 
 - `_agent_stub()` 非新 schema。
 - 无 `.trismind/policy.yaml` 生成。
-- 无 `auto_allow/user_confirm/deny` policy 文件。
+- 无 `auto_permissions/user_confirm/deny` policy 文件。
 
 **改造动作**
 

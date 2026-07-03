@@ -20,11 +20,12 @@ Prefer DevKit CLI/UI or generated updates:
 - tool imports
 - run defaults
 - policy reference
-- MCP references under `tools/mcp/`
+- MCP references
 - tests
 
-Those Agent assembly fields live in `trismind/agent.yaml`. The file belongs to
-the Agent, but it is not intended to be hand-maintained field by field.
+Those Agent assembly fields live in generated files under `trismind/generated/`.
+Generated YAML is read-only for developers and is refreshed by `/sync` or
+`/build`.
 
 ## metadata.yaml
 
@@ -52,7 +53,10 @@ Intentionally omitted:
 
 - `assembly`: Path to the CLI-managed Agent assembly file.
 
-## trismind/agent.yaml
+## trismind/generated/agent.yaml
+
+Generated Agent assembly. Do not edit by hand. Update developer sources, then
+run `/sync agent` or `/build`.
 
 - `version`: Assembly schema version.
 - `managed_by`: Owner of this file. This demo uses `devkit`.
@@ -60,10 +64,10 @@ Intentionally omitted:
 ### prompts
 
 - `prompts.system`: Runtime system prompt mount.
-- `prompts.user`: Runtime user prompt mount.
 
-Prompt mounts are treated like skills and tools: they are Agent components and
-should be maintained by CLI/UI where possible.
+`prompts/system.md` is the only developer-editable Prompt file. Runtime user
+input is supplied by `/run` and test `prompt` templates, not by a
+developer-created user prompt file.
 
 ### knowledge
 
@@ -93,7 +97,8 @@ runtime behavior. See https://agentskills.io/specification.
 - `tools.mcp[]`: Enabled MCP tool names.
 
 Tool details such as schema, entry, network rules, and rate limits belong in
-each `tools/<name>/tool.yaml` or `tools/mcp/mcp.yaml`, not in the assembly list.
+developer source files or generated contracts under
+`trismind/generated/tools/<name>/tool.yaml`, not in the assembly list.
 
 ### run
 
@@ -116,20 +121,24 @@ Removed from Agent assembly:
 
 ### mcp
 
-- `mcp`: Path to MCP server/export configuration under `tools/mcp/`.
+- `mcp.servers_dir`: Directory for generated per-server MCP config,
+  `trismind/generated/mcp/`.
+- `mcp.servers.<name>`: Path to a single generated MCP server config, such as
+  `trismind/generated/mcp/github.yaml`.
 
 ### tests
 
-- `tests.cases`: Test case files included in the demo.
+- `tests`: Test case files included in the demo. Test YAML files live directly under `test/`, not `test/cases/`.
 
 ## trismind/config.toml
 
 - `[project].name`: DevKit project id.
 - `[project].profile`: Demo/runtime profile name.
 - `[files].metadata`: Developer-editable metadata file.
-- `[files].agent`: CLI-managed Agent assembly file.
+- `[files].agent`: Generated Agent assembly file.
 - `[files].policy`: Permission policy file.
-- `[files].mcp`: MCP file under `tools/mcp/`.
+- `[files].mcp_dir`: Directory containing generated MCP server files.
+- `[files].mcp.<name>`: Generated MCP file for one server.
 - `[ui].default_view`: Initial stream view for the demo.
 - `[ui].show_effective_run_config`: Whether `/run` displays effective config details before execution.
 
@@ -141,8 +150,10 @@ Policy follows the DevKit V2 permission model:
 capability -> policy -> effective_policy -> runtime enforcement
 ```
 
-This demo intentionally does not define tool-level permission controls in
-`policy.yaml`. Tool enablement is handled by `trismind/agent.yaml -> tools`.
+Tool enablement is handled by `trismind/generated/agent.yaml -> tools`.
+Capability and callable control strategies are centralized here so generated
+tool contracts and `trismind/generated/mcp/<server>.yaml` do not hard-code
+allow/deny decisions.
 
 Control values:
 
@@ -173,16 +184,47 @@ Examples:
 Workspace read/write paths are intentionally not configured here. They are
 controlled when a workspace is mounted for a run.
 
-## tools/mcp/mcp.yaml
+## trismind/generated/mcp/<server>.yaml
+
+Generated MCP server/export configuration. Each MCP server has its own file,
+for example `trismind/generated/mcp/github.yaml`. Do not edit these files by
+hand. Use `/tool mcp ...` to change MCP project state, then `/sync mcp <name>`
+or `/build` to refresh the generated file.
 
 - `version`: MCP config schema version.
-- `servers.<name>`: MCP server declaration.
-- `transport`: MCP transport type.
-- `endpoint`: Remote endpoint for the server.
-- `auth_ref`: Reference to a stored credential, never the credential value itself.
-- `tools.<tool>.capability`: Capability required by this MCP tool.
-- `tools.<tool>.control`: Runtime control strategy.
-- `tools.<tool>.enabled`: Whether the tool is exposed to this Agent.
+- `server`: MCP server name.
+- `transport`: MCP transport type, currently `streamable_http` or `stdio`;
+  legacy `sse` can appear only in compatibility imports with a migration
+  warning.
+- `url`: Remote streamable HTTP endpoint for the server.
+- `command` / `args` / `cwd`: Local stdio server launch fields.
+- `env` / `env_vars`: Explicit environment variables or allowlisted inherited
+  environment variables for local stdio servers.
+- `auth.connection_ref`: Unified auth connection reference stored in keychain or vault.
+- `auth.token_env`, `auth.http_headers`, `auth.env_http_headers`: HTTP auth/header
+  references. Values must remain references, never inline secrets.
+- `auth.oauth.login_command`: DevKit command that binds or refreshes the server connection.
+- `instructions`: Server instructions surfaced to the model/runtime.
+- `approval_mode`, `enabled_tools`, `disabled_tools`, `startup_timeout_sec`,
+  `tool_timeout_sec`: Runtime discovery and tool gating metadata.
+- `exported_tools.<tool>.capability`: Capability required by this MCP tool.
+- `exported_tools.<tool>.enabled`: Whether the tool is exposed to this Agent.
+
+Runtime control for MCP tools is resolved from `trismind/policy.yaml`, such as
+`callable_overrides.mcp.github.create_issue: user_confirm`.
+
+### Unified Auth
+
+MCP, HTTP tools, and Custom Tools all use references instead of inline secrets:
+
+- MCP remote HTTP: `auth.connection_ref`, `auth.token_env`, `auth.env_http_headers`.
+- HTTP tools: `http.auth.env` or a platform connection reference.
+- Custom Tools: environment allowlists or connection references declared by CLI/source.
+
+`/tool mcp auth <name>` binds or refreshes a server connection and stores the
+credential in OS keychain/vault. Runtime injection is handled by DevKit; policy
+still decides whether an action is `auto_permissions`, `user_confirm`, or
+`deny`.
 
 ## Skill Structure
 
@@ -222,7 +264,7 @@ Skill is active.
 
 ## Tool YAML
 
-- `id`: Tool id referenced from `trismind/agent.yaml`.
+- `id`: Tool id referenced from `trismind/generated/agent.yaml`.
 - `kind`: Tool kind, for example `http` or `custom`.
 - `interpreter`: Runtime required by a custom tool, such as Python 3.11.
 - `entry`: Source file for custom tools only.

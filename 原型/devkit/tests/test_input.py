@@ -104,9 +104,9 @@ def test_prefix_detect():
 
 def test_at_references():
     print("\n[TEST] @ 引用提取")
-    refs = px.extract_at_references("/run @workspace/input/brief.pdf 帮我整理 @agent.yaml")
+    refs = px.extract_at_references("/run @workspace/input/brief.pdf 帮我整理 @metadata.yaml")
     check("workspace/input/brief.pdf" in refs, "提取第一个 @ 引用")
-    check("agent.yaml" in refs, "提取第二个 @ 引用")
+    check("metadata.yaml" in refs, "提取第二个 @ 引用")
 
 
 def test_at_completion():

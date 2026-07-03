@@ -60,7 +60,7 @@ def test_j1_create_resources_prompt_doctor():
     app, root = fresh_project()
     check(app.state.current_project == "market-research-agent", "项目名固定为 market-research-agent")
     check(app.state.workspace_mode == "versioned", "默认 workspace mode=versioned")
-    for rel in ("agent.yaml", ".trismind/policy.yaml", ".trismind/tdc.yaml", ".trismind/mcp.yaml"):
+    for rel in ("metadata.yaml", "trismind/project.yaml", "trismind/policy.yaml", "trismind/config.toml"):
         check(os.path.exists(os.path.join(root, rel)), f"生成 {rel}")
 
     for cmd in (
@@ -68,11 +68,10 @@ def test_j1_create_resources_prompt_doctor():
         "/skill new table_composer",
         "/tool new web_search --kind http",
         "/tool new url_fetcher --kind http",
-        "/prompt new system",
-        "/prompt new user",
+        "/prompt init system",
     ):
         app.dispatch(cmd)
-    check(os.path.exists(os.path.join(root, "skills", "research_planner", "research_planner.skill.yaml")),
+    check(os.path.exists(os.path.join(root, "skills", "research_planner", "SKILL.md")),
           "research_planner skill 目录骨架")
     check(os.path.exists(os.path.join(root, "skills", "research_planner", "scripts")),
           "research_planner skill 包含 scripts/templates/reference")
@@ -81,6 +80,8 @@ def test_j1_create_resources_prompt_doctor():
     check(os.path.exists(os.path.join(root, "tools", "web_search", "src")),
           "web_search tool 包含 src 目录")
     check(os.path.exists(os.path.join(root, "prompts", "system.md")), "system prompt 文件")
+    app.dispatch("/prompt new user")
+    check("Only L5 Agent system prompt" in all_text(app), "非 L5 prompt 创建被拒绝")
 
     app.dispatch("/prompt list")
     app.dispatch("/prompt render-preview system")
@@ -88,8 +89,13 @@ def test_j1_create_resources_prompt_doctor():
     check("Prompt" in txt and "L1" in txt and "L7" in txt, "prompt list 展示 L1-L7")
     check("prompt.rendered" in txt and "redaction" in txt, "render-preview 展示变量与脱敏")
     app.dispatch("/doctor")
+    app.dispatch("/policy show")
+    app.dispatch("/policy validate")
+    app.dispatch("/sync")
     txt = all_text(app)
     check("doctor.run" in txt and "effective_policy" in txt and "registry_refs" in txt, "doctor 覆盖治理与引用")
+    check("Policy" in txt and "policy.validate" in txt, "policy show/validate 覆盖治理入口")
+    check(os.path.exists(os.path.join(root, "trismind", "generated", "agent.yaml")), "/sync 生成 generated agent.yaml")
 
 
 def test_j2_editable_plan_and_partial_run():
@@ -152,7 +158,10 @@ def test_j3_mcp_approval_auth():
     app, _ = fresh_project()
     app.dispatch("/tool mcp add")
     txt = all_text(app)
-    check("mcp.discover" in txt and "mcp.installed" in txt, "/tool mcp add 展示 discover/install")
+    check("mcp.discover" in txt and "mcp.installed" in txt and "remote HTTP" in txt and "local stdio" in txt,
+          "/tool mcp add 展示 HTTP/stdio 来源")
+    app.dispatch("/tool mcp reload github")
+    check("mcp.reloaded" in all_text(app), "/tool mcp reload 可用")
 
     app.dispatch('/run --plan none "生成竞品对照表"')
     app.dispatch("需要发布到 GitHub issue")
@@ -175,25 +184,20 @@ def test_j3_mcp_approval_auth():
 
 
 def test_j4_workspace_states():
-    print("\n[TEST] J4 workspace local/cloud/missing/local+cloud")
+    print("\n[TEST] J4 workspace local/unavailable/archive/delete")
     app, _ = fresh_project()
-    app.dispatch("/workspace upload ws_001")
+    app.dispatch("/workspace init direct")
+    tmp_ws = app.state.current_workspace
+    app.dispatch("/workspace switch ws_001")
     app.dispatch("/workspace list")
     txt = all_text(app)
-    check("local+cloud" in txt, "upload 后 ws_001 为 local+cloud")
-    check("ws_cloud_017" in txt and "cloud" in txt, "list 显示 cloud mock workspace")
-    check("ws_old_manual" in txt and "missing" in txt, "list 显示 missing mock workspace")
-    app.dispatch("/run --workspace ws_cloud_017")
-    check(app.state.run_state == "waiting_user" and app.pending_wait_block, "/run 选择 cloud workspace 后等待下载路径")
+    check("ws_001" in txt and "local" in txt, "list 显示本地 workspace")
+    check("ws_old_manual" in txt and "unavailable" in txt, "list 显示 unavailable workspace")
+    app.dispatch("/run --workspace ws_old_manual")
     txt = all_text(app)
-    check("workspace.download_path" in txt and "ws_cloud_017" in txt, "下载路径等待块展示 cloud-only workspace")
-    app.dispatch("workspace/ws_cloud_017")
-    check(app.state.current_workspace == "ws_cloud_017", "输入下载路径后恢复 cloud workspace session")
-    app.dispatch("/workspace download ws_cloud_017 workspace/ws_cloud_017")
-    check(app.state.workspaces["ws_cloud_017"]["state"] == "local+cloud", "download cloud workspace 后变 local+cloud")
-    app.dispatch("/workspace new versioned")
-    tmp_ws = app.state.current_workspace
-    app.dispatch("/workspace new versioned")
+    check("workspace" in txt and "unavailable" in txt, "/run 选择 unavailable workspace 后拒绝")
+    app.dispatch("/workspace archive ws_old_manual")
+    check(app.state.workspaces["ws_old_manual"]["archived"] is True, "workspace archive 标记 archived")
     app.dispatch(f"/workspace delete {tmp_ws}")
     check(tmp_ws not in app.state.workspaces, "DevKit 删除 workspace 后从 registry 移除")
 
@@ -201,6 +205,23 @@ def test_j4_workspace_states():
 def test_j5_review_diff_resubmit():
     print("\n[TEST] J5 submit/review/fix/diff/resubmit")
     app, _ = fresh_project()
+    app.dispatch("/tool new web_search --kind http")
+    app.dispatch("/sync")
+    agent_path = os.path.join(app.state.project_path, "trismind", "generated", "agent.yaml")
+    with open(agent_path, "a", encoding="utf-8") as f:
+        f.write("\n# enabled for submit preflight demo\n")
+        f.write("web_search\n")
+    app.dispatch("/submit --bump patch")
+    txt = all_text(app)
+    check("submit.preflight failed" in txt and "network.allowed_hosts is empty" in txt,
+          "submit 预检能阻止缺少 allowed_hosts 的启用工具")
+    tool_path = os.path.join(app.state.project_path, "tools", "web_search", "tool.yaml")
+    with open(tool_path, encoding="utf-8") as f:
+        tool_text = f.read()
+    tool_text = tool_text.replace("allowed_hosts: []", "allowed_hosts:\n    - api.bing.microsoft.com")
+    tool_text = tool_text.replace("methods: [GET]\n", "methods: [GET]\n  rate_limit:\n    requests_per_minute: 30\n")
+    with open(tool_path, "w", encoding="utf-8") as f:
+        f.write(tool_text)
     app.dispatch("/submit --bump patch")
     app.dispatch("/review --watch")
     app.dispatch("/review")
@@ -208,8 +229,8 @@ def test_j5_review_diff_resubmit():
     check("CHANGES_REQUESTED" in txt or "changes requested" in txt.lower(), "review watch 展示变更请求")
     check("tools/web_search/tool.yaml" in txt and "skills/table_composer" in txt, "review 反馈有文件定位")
     app.dispatch("/edit tools/web_search/tool.yaml")
-    app.dispatch("/edit skills/table_composer/table_composer.skill.yaml")
-    app.dispatch("/edit agent.yaml")
+    app.dispatch("/edit skills/table_composer/SKILL.md")
+    app.dispatch("/edit trismind/project.yaml")
     app.dispatch("/test --failed")
     app.dispatch("/diff --since=submit")
     app.dispatch("/submit --bump patch")

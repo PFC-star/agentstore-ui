@@ -150,12 +150,13 @@ def _safe_output_dir(output_dir: str) -> Path:
 def _safe_basename(basename: str) -> str:
     """Restrict filenames so a caller cannot escape output_dir."""
     value = basename.strip()
-    if not value:
-        raise ValueError("basename must not be empty.")
+    
+    if not value or value in {".", ".."}:
+        raise ValueError("basename must not be empty, '.', or '..'.")
+    
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", value):
-        raise ValueError("basename may contain only letters, numbers, dots, dashes, and underscores.")
-    if value in {".", ".."}:
-        raise ValueError("basename must not be . or ...")
+        raise ValueError("basename may contain only letters, numbers, dots, dashes, and underscores, and must be 1-80 characters.")
+    
     return value
 
 

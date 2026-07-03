@@ -12,7 +12,7 @@ This is a complete Custom Tool example for developers.
 ## Development Notes
 
 - Keep `tool.yaml` complete enough for developers to inspect. Generated fields should be updated by CLI from source, not hand-edited.
-- Put capability declarations in `@tool(...)`; CLI sync writes them into `tool.yaml` for readability. Do not put `allow`, `user_confirm`, `deny`, `auto_permissions`, or `auto_allow` in a custom tool definition.
+- Put capability declarations in `@tool(...)`; CLI sync writes them into `tool.yaml` for readability. Do not put `allow`, `user_confirm`, `deny`, or `auto_permissions` in a custom tool definition.
 - Put `allow`/`deny`/`user_confirm` strategy in `trismind/policy.yaml`.
 - Prefer Python type annotations and docstrings over hand-written YAML schemas.
 - Use the `interpreter` block to tell DevKit which runtime should execute the tool.

@@ -3,6 +3,10 @@
 DevKit Interactive Prototype — Simple ANSI Version
 ===================================================
 
+LEGACY / NOT CURRENT:
+当前 DevKit 主实现是 `原型/devkit/`。本文件只作为早期简单 ANSI 原型留档，
+不再作为命令矩阵、MCP 流程或开发者旅程的实现依据。
+
 使用 ANSI 转义序列 + 标准输入输出，最大兼容性。
 无需任何第三方库，纯 Python 标准库实现。
 

@@ -128,7 +128,7 @@
      allow_overwrite: false
    
    controls:
-     default: auto_allow
+     default: auto_permissions
      high_risk: user_confirm
      forbidden: deny
    ```
@@ -157,7 +157,7 @@
    - 避免信息过载，特别是大 body 场景
 
 2. **分级确认机制**
-   - 低风险（R0-R1）：`auto_allow`，不拦截
+   - 低风险（R0-R1）：`auto_permissions`，不拦截
    - 中风险（R2）：`user_confirm`，显示简化 payload
    - 高风险（R3）：`user_confirm`，显示完整 payload + 风险警告
    - 极高风险（R4）：强制单次确认，不可会话级放行

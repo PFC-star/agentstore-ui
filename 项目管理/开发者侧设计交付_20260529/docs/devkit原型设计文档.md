@@ -246,7 +246,7 @@
   │   detail
   │     tool_name: builtin.web_search
   │     tool_type: builtin
-  │     policy: capability=web.read, control=auto_allow, risk=R1
+  │     policy: capability=web.read, control=auto_permissions, risk=R1
   │
   │     input（完整）
   │       {
@@ -270,7 +270,7 @@
   │   detail
   │     tool_name: builtin.text_search
   │     tool_type: builtin
-  │     policy: capability=workspace.read, control=auto_allow, risk=R1
+  │     policy: capability=workspace.read, control=auto_permissions, risk=R1
   │
   │     input（完整）
   │       {
@@ -375,7 +375,7 @@
       detail
         tool_name: builtin.workspace_file.write
         tool_type: builtin
-        policy: capability=workspace.write, control=auto_allow, risk=R2
+        policy: capability=workspace.write, control=auto_permissions, risk=R2
 
         input（完整）
           {
@@ -541,7 +541,7 @@ Footer
   "tool_type": "builtin",
   "policy": {
     "capability": "web.read",
-    "control": "auto_allow",
+    "control": "auto_permissions",
     "risk": "R1"
   },
   "auth": {
@@ -567,7 +567,7 @@ Footer
   "tool_type": "builtin",
   "policy": {
     "capability": "workspace.read",
-    "control": "auto_allow",
+    "control": "auto_permissions",
     "risk": "R1"
   },
   "auth": {

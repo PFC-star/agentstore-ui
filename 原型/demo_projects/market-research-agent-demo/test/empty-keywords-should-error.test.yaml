@@ -1,13 +1,14 @@
 # 负向测试：用户没有提供行业或竞品时，Agent 不应猜测需求并继续运行。
-# 这个用例对应 trismind/agent.yaml -> tests.cases 中的第二个测试引用。
+# 这个用例对应 trismind/generated/agent.yaml -> tests 中的第二个测试引用。
 id: empty-keywords-should-error
 description: Reject empty industry and competitors before planning or tool calls.
-input:
+prompt: |
+  Create a market research comparison table for {{industry}}.
+  Compare {{competitors}} across {{dimensions}}.
+variables:
   industry: ""
-  competitors: []
-  dimensions:
-    - positioning
-    - pricing
+  competitors: ""
+  dimensions: positioning, pricing
 assertions:
   # 输入校验应先失败，而不是进入检索或写文件阶段。
   - run_end.status == failed

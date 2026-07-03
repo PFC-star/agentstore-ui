@@ -4,12 +4,15 @@ name = "market-research-agent-demo"
 profile = "demo"
 
 [files]
-# Config file index. Agent assembly belongs to the Agent, but is managed by CLI/UI
-# instead of being expanded into the developer-edited root metadata.yaml.
+# Config file index. Generated YAML is read-only for developers and refreshed
+# by DevKit through /sync or /build.
 metadata = "metadata.yaml"
-agent = "trismind/agent.yaml"
+agent = "trismind/generated/agent.yaml"
 policy = "trismind/policy.yaml"
-mcp = "tools/mcp/mcp.yaml"
+mcp_dir = "trismind/generated/mcp"
+
+[files.mcp]
+github = "trismind/generated/mcp/github.yaml"
 
 [ui]
 default_view = "waterfall"

@@ -1,7 +1,7 @@
 # Agent permission policy.
 #
 # 这个文件支持开发者手动编辑。它只描述 Agent 的能力权限和网络访问策略：
-# - 不做工具级权限字段：工具是否启用由 `trismind/agent.yaml -> tools` 决定。
+# - 不做工具级权限字段：工具是否启用由 `trismind/generated/agent.yaml -> tools` 决定。
 # - 不做 workspace 路径控制：workspace 读写边界由每次挂载 workspace 时的属性决定。
 # - 不做 approval UI 字段定义：确认弹窗展示内容由平台统一生成。
 #
@@ -121,3 +121,10 @@ network:
       allow_hosts:
         - github.com
       methods: [POST]
+
+# callable_overrides 用于按具体 callable 收紧策略，不能放宽平台或企业上限。
+# MCP 文件只声明 server/tool 暴露边界；这些控制策略在这里集中治理。
+callable_overrides:
+  mcp.github.get_repo: auto_permissions
+  mcp.github.create_issue: user_confirm
+  mcp.github.delete_repo: deny

@@ -7,9 +7,9 @@
 这个 demo 按“谁编辑、怎么编辑、逻辑职责”拆分配置。
 
 - `metadata.yaml`：开发者主要编辑入口，只放最小产品描述和 Agent 装配入口。每个字段都带注释。
-- `trismind/agent.yaml`：Agent 组件和运行装配，包含 `prompts`、`knowledge`、`skills`、`tools`、`run`、`policy` 引用、`mcp`、`tests`。它本质上仍属于 Agent，但应由 DevKit CLI/UI 修改或自动生成。
+- `trismind/project.yaml`：开发者可编辑的项目级源配置，保存作者名、组织和全局变量名。
+- `trismind/generated/`：DevKit 生成的只读配置目录，包含 `agent.yaml`、`effective_policy.yaml`、`mcp/<server>.yaml` 和 generated tool contracts。不要手动编辑，使用 `/sync` 或 `/build` 更新。
 - `trismind/policy.yaml`：开发者可手动编辑的权限策略。只控制能力权限和网络策略，不控制具体工具启用，也不控制 workspace 挂载路径。
-- `tools/mcp/mcp.yaml`：MCP Server 和外部工具暴露策略。
 - `trismind/config.toml`：本地项目索引和 UI 默认配置。
 
 `version` 不放在 `metadata.yaml`，提交/发布时通过版本选项生成或 bump。
@@ -20,9 +20,9 @@
 ## 推荐阅读顺序
 
 1. 先看 `metadata.yaml`，理解开发者需要维护的最小产品信息。
-2. 再看 `trismind/agent.yaml`，理解 CLI/UI 管理的 Agent 组件和运行默认值。
-3. 然后看 `trismind/policy.yaml` 和 `tools/mcp/mcp.yaml`，理解能力权限、网络策略和 MCP 外部工具暴露边界。
-4. 最后看 `skills/`、`tools/`、`test/cases/` 和 `workspace/output/`，分别对应能力实现、工具契约、测试用例和示例产物。
+2. 再看 `trismind/project.yaml` 和 `trismind/policy.yaml`，理解开发者可编辑源配置。
+3. 然后看 `trismind/generated/agent.yaml` 和 `trismind/generated/mcp/github.yaml`，理解 DevKit 生成的 Agent 装配和 MCP 外部工具暴露边界。
+4. 最后看 `skills/`、`tools/`、`test/` 和 `workspace/output/`，分别对应能力实现、工具契约、测试用例和示例产物。
 
 ## Demo Flow
 
@@ -41,15 +41,17 @@
 ## Structure
 
 - `metadata.yaml` defines the developer-editable Agent metadata.
-- `trismind/agent.yaml` groups CLI-managed Agent assembly.
+- `trismind/project.yaml` defines developer-editable project-level source values.
+- `trismind/generated/agent.yaml` groups platform-managed Agent assembly.
+- `trismind/generated/mcp/<server>.yaml` defines one generated MCP server/export boundary per server; policy controls live in `trismind/policy.yaml`.
 - `trismind/policy.yaml` defines capability permissions and network policy.
-- `tools/mcp/mcp.yaml` defines MCP server/export governance.
 - `skills/` contains mature `SKILL.md` skill definitions. The editing reference is https://agentskills.io/specification.
 - `skills/full-market-research-workflow/` is a complete skill example with `SKILL.md`, `agents/`, `references/`, `scripts/`, `templates/`, and `assets/`.
 - `tools/` contains tool definitions and custom tool source.
 - `tools/market_research_exporter/` is a complete Custom Tool example with a readable `tool.yaml`, generated schema metadata, interpreter metadata, `@tool` code-as-schema Python code, examples, tests, and developer notes.
-- `prompts/` contains runtime system and user prompt templates.
+- `prompts/system.md` is the only developer-editable L5 Agent system prompt.
+- MCP and other external credentials use unified auth references (`connection_ref`, keychain/env refs). Generated MCP files never contain plaintext secrets, and runtime allow/confirm/deny still resolves through `trismind/policy.yaml` and `trismind/generated/effective_policy.yaml`.
 - `knowledge/` contains demo-static facts used by the market research flow.
-- `test/cases/` contains repeatable DevKit test cases.
+- `test/` contains repeatable DevKit test cases.
 - `workspace/` contains input/output/shared sample artifacts.
 - `docs/config-field-reference.md` explains the current configuration shape.

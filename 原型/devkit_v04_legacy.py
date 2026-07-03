@@ -3,6 +3,10 @@
 DevKit Interactive Prototype v0.4
 ==================================
 
+LEGACY / NOT CURRENT:
+当前 DevKit 主实现是 `原型/devkit/`。本文件保留早期 v0.4 单文件原型，
+不再作为命令矩阵、MCP 流程或开发者旅程的实现依据。
+
 按照 devkit产品交互设计.md v0.4 规范实现。
 
 核心特性：
