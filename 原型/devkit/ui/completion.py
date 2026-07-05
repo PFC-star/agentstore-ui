@@ -73,19 +73,20 @@ def levenshtein(a: str, b: str) -> int:
 ALL_COMMANDS: List[Tuple[str, str]] = [
     ("/login", "Login to developer center"),
     ("/logout", "Logout current account"),
-    ("/status", "Show current status"),
     ("/usage", "Show quota and usage"),
     ("/quota", "Show quota & limits"),
     ("/cost", "Show cost summary"),
     ("/doctor", "Environment diagnostics"),
+    ("/version", "Show DevKit and Agent Core versions"),
     ("/upgrade", "Check for updates"),
     ("/ide", "Connect IDE"),
     ("/search", "Search across projects"),
     ("/help", "Show all commands"),
-    ("/theme", "Theme settings"),
+    ("/alias", "Manage command aliases"),
     ("/config", "Configuration"),
     ("/new", "Create new project"),
     ("/open", "Open existing project"),
+    ("/close", "Close current project"),
     ("/delete", "Delete project"),
     ("/init", "Initialize/repair project files"),
     ("/sync", "Regenerate platform-managed configs"),
@@ -98,6 +99,7 @@ ALL_COMMANDS: List[Tuple[str, str]] = [
     ("/skill", "Manage skills"),
     ("/tool", "Manage tools"),
     ("/prompt", "Manage prompts"),
+    ("/knowledge", "Manage knowledge sources"),
     ("/policy", "Inspect and validate policy"),
     ("/workspace", "Manage workspaces"),
     ("/approve", "Approve execution plan"),
@@ -105,7 +107,6 @@ ALL_COMMANDS: List[Tuple[str, str]] = [
     ("/env", "Manage environment variables"),
     ("/resume", "Resume interrupted session"),
     ("/rewind", "Rewind changes"),
-    ("/clear", "Clear stream"),
     ("/compact", "Compact session context"),
     ("/context", "Show context usage"),
     ("/copy", "Copy last message"),
@@ -116,11 +117,7 @@ ALL_COMMANDS: List[Tuple[str, str]] = [
     ("/error", "Jump to errors"),
     ("/agent", "Agent metadata actions"),
     ("/skip", "Skip current interaction"),
-    ("/offline", "Offline status"),
-    ("/retry", "Retry after network recovery"),
-    ("/normal", "Switch to NORMAL mode"),
     ("/exit", "Exit DevKit"),
-    ("/quit", "Exit DevKit"),
 ]
 
 # 参数提示（§5.1）
@@ -180,10 +177,20 @@ PARAM_SPECS: Dict[str, List[Tuple[str, str]]] = {
         ("render-preview system", "preview L5 Agent system prompt"),
         ("validate system", "validate prompts/system.md"),
     ],
+    "knowledge": [
+        ("list", "list knowledge sources"),
+        ("add <path>", "add file or directory source"),
+        ("edit <path>", "edit a knowledge file"),
+        ("remove <path>", "remove source"),
+        ("validate", "validate source readability"),
+        ("preview <path>", "preview indexed text"),
+        ("reindex", "rebuild generated index"),
+    ],
     "sync": [
         ("agent", "regenerate trismind/generated/agent.yaml"),
         ("tool <name>", "regenerate generated tool contract"),
         ("mcp <name>", "regenerate generated MCP config"),
+        ("knowledge", "regenerate generated knowledge index"),
     ],
     "skill": [
         ("new <name>", "create skills/<name>/SKILL.md"),
@@ -202,13 +209,15 @@ PARAM_SPECS: Dict[str, List[Tuple[str, str]]] = {
     "workspace": [
         ("list", "list project workspaces"),
         ("show <id>", "show workspace details"),
-        ("init <mode>", "versioned | direct | readonly"),
+        ("init", "open mode/path wizard"),
+        ("init <mode> --path <path>", "versioned | direct | readonly"),
         ("switch <id>", "switch active workspace"),
-        ("edit <id> mode=<mode>", "change workspace mode"),
-        ("archive <id>", "archive workspace"),
+        ("mode <id> <mode>", "change workspace mode"),
         ("delete <id>", "remove workspace record"),
-        ("clean <id>", "remove transient workspace cache"),
-        ("reset <id>", "clear run artifacts, keep registry"),
+        ("prune-missing", "remove missing workspace records"),
+        ("snapshot <message>", "capture current workspace state"),
+        ("revert <snapshot>", "restore current workspace state"),
+        ("diff <id>", "show workspace changes"),
     ],
     "env": [
         ("list", "list project environment variables"),
@@ -243,20 +252,37 @@ class CommandRegistry:
             return self._param_suggest(input_text)
 
         query = input_text[1:]
+        priority = {
+            "help": 0,
+            "version": 1,
+            "workspace": 2,
+            "new": 3,
+            "open": 4,
+            "delete": 5,
+            "login": 6,
+            "logout": 7,
+            "upgrade": 8,
+            "exit": 9,
+        }
         results: List[Completion] = []
         for cmd, desc in ALL_COMMANDS:
             matched, score = fuzzy_match(query, cmd[1:])
             if matched:
                 avail, reason = self.availability_fn(cmd[1:])
+                if not avail:
+                    continue
                 results.append(Completion(
                     text=cmd, description=desc, score=score,
                     available=avail, reason=reason, kind="command"))
-        results.sort(key=lambda c: (-c.score, c.text))
+        results.sort(key=lambda c: (-c.score, priority.get(c.text[1:], 50), c.text))
         return results[:8]
 
     def _param_suggest(self, input_text: str) -> List[Completion]:
         parts = input_text[1:].split()
         cmd = parts[0] if parts else ""
+        avail, _ = self.availability_fn(cmd)
+        if not avail:
+            return []
         specs = PARAM_SPECS.get(cmd, [])
         if not specs:
             return []
@@ -276,6 +302,9 @@ class CommandRegistry:
         best = None
         best_dist = 3
         for cmd, _ in ALL_COMMANDS:
+            avail, _ = self.availability_fn(cmd[1:])
+            if not avail:
+                continue
             d = levenshtein(query, cmd[1:])
             if d < best_dist:
                 best_dist = d

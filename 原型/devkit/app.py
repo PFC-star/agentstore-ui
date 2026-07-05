@@ -79,35 +79,47 @@ class DevKitApp:
     # 命令可用性（补全下拉标记用）
     # ================================================================
     def _cmd_available(self, cmd: str):
-        """命令可用性检查（§24.1 三层作用域）。"""
-        # 全局层命令（始终可用）
-        global_cmds = {
-            "login", "logout", "status", "help", "version", "upgrade",
-            "config", "theme", "search", "alias", "new", "open", "exit", "quit",
-            "page", "offline", "retry", "delete",
+        """Scope-aware command availability for execution, help, and completion."""
+        global_cmds = {"help", "version", "upgrade", "login", "logout", "exit"}
+        devkit_cmds = global_cmds | {"new", "open", "delete", "workspace"}
+        project_cmds = global_cmds | {
+            "init", "doctor", "edit", "env", "config", "sync", "build",
+            "knowledge", "skill", "tool", "prompt", "policy", "workspace",
+            "test", "run", "resume", "diff", "submit", "review", "close",
+            "ide", "status", "usage", "quota", "cost", "copy", "agent",
+            "search", "alias", "new", "open", "delete", "export", "fork", "rewind",
+            "compact", "context", "artifacts", "update",
         }
-        # 项目层命令（需要项目才可用）
-        project_cmds = {
-            "run", "test", "build", "edit", "init", "doctor", "env",
-            "skill", "tool", "prompt", "policy", "workspace", "diff", "submit", "review",
-            "resume", "fork", "rewind", "compact", "context", "artifacts", "export",
-            "ide", "close", "usage", "quota", "cost", "copy", "agent",
-        }
-        # 运行层禁用命令（实际执行中不可用；run_end 后等待下一轮 prompt 不禁用）
-        run_disabled = {"submit", "build", "test", "edit", "doctor"}
+        page_cmds = project_cmds
+        run_cmds = global_cmds | {"approve", "reject", "skip", "run", "artifacts", "diff"}
 
         # 登录检查
         login_required = {"submit", "review", "usage", "quota", "cost"}
         online_required = {"submit", "review"}
 
+        run_layer_states = {"waiting_prompt", "running", "executing", "waiting", "waiting_approval",
+                            "waiting_user", "plan_review", "plan_paused", "interrupt_choice"}
+        if self.state.run_state in run_layer_states:
+            allowed = run_cmds
+            scope_reason = "run in progress"
+        elif self.state.current_scope == "page":
+            allowed = page_cmds
+            scope_reason = "page scope"
+        elif self.state.current_project:
+            allowed = project_cmds
+            scope_reason = "project scope"
+        else:
+            allowed = devkit_cmds
+            scope_reason = "devkit scope"
+
+        if cmd not in allowed:
+            return False, scope_reason
         if cmd in login_required and not self.state.logged_in:
             return False, "needs login"
         if cmd in online_required and not self.state.online:
             return False, "offline"
-        if cmd in project_cmds and not self.state.current_project:
+        if cmd in (project_cmds | page_cmds | run_cmds) and cmd not in devkit_cmds and not self.state.current_project:
             return False, "no project"
-        if cmd in run_disabled and self.state.run_state == "executing":
-            return False, "run in progress"
         return True, ""
 
     def _prompt_label(self) -> str:
@@ -117,6 +129,18 @@ class DevKitApp:
         }
         if self.state.run_state in run_states and self.state.current_session:
             return f"run:{self.state.current_session}"
+        if self.state.current_scope == "page" and self.state.current_page and self.state.current_page != "Project":
+            if self.state.current_page == "Workspace":
+                ws_id = self.state.current_workspace
+                info = self.state.workspaces.get(ws_id, {}) if ws_id else {}
+                if info.get("mode", self.state.workspace_mode) == "versioned":
+                    snapshots = info.get("snapshots", [])
+                    current = info.get("current_snapshot") or (snapshots[-1].get("id") if snapshots else "")
+                    if current:
+                        return f"Workspace({current})"
+            return self.state.current_page
+        if self.state.current_scope == "editor":
+            return "Editor"
         return self.state.current_project or "devkit"
 
     def _prompt_echo(self) -> str:
@@ -177,6 +201,14 @@ class DevKitApp:
     # ================================================================
     def dispatch(self, raw: str):
         raw = raw.rstrip("\n")
+        if not raw.strip() and self.state.pending_workspace:
+            self.stream.add(f"{Color.green()}{Style.BOLD}Workspace ▸{Style.RESET} ",
+                            msg_type="command", navigable=False)
+            self.stream.add("", navigable=False)
+            self.handler.resolve_pending_workspace("")
+            nav = self.stream.navigable_ops()
+            self.cursor_msg_idx = nav[-1] if nav else -1
+            return
         if not raw.strip():
             return
 
@@ -199,6 +231,33 @@ class DevKitApp:
             self.stream.add(f"{self._prompt_echo()} {raw}",
                             msg_type="command", navigable=False)
             self.handler.resolve_wait_block(raw)
+            nav = self.stream.navigable_ops()
+            self.cursor_msg_idx = nav[-1] if nav else -1
+            return
+
+        if self.state.pending_new:
+            self.stream.add(f"{Color.green()}{Style.BOLD}New project ▸{Style.RESET} {raw}",
+                            msg_type="command", navigable=False)
+            self.stream.add("", navigable=False)
+            self.handler.resolve_pending_new(raw)
+            nav = self.stream.navigable_ops()
+            self.cursor_msg_idx = nav[-1] if nav else -1
+            return
+
+        if self.state.pending_delete and not raw.startswith("/"):
+            self.stream.add(f"{Color.green()}{Style.BOLD}delete.confirm ▸{Style.RESET} {raw}",
+                            msg_type="command", navigable=False)
+            self.stream.add("", navigable=False)
+            self.handler.resolve_delete_answer(raw.strip().lower())
+            nav = self.stream.navigable_ops()
+            self.cursor_msg_idx = nav[-1] if nav else -1
+            return
+
+        if self.state.pending_workspace:
+            self.stream.add(f"{Color.green()}{Style.BOLD}Workspace ▸{Style.RESET} {raw}",
+                            msg_type="command", navigable=False)
+            self.stream.add("", navigable=False)
+            self.handler.resolve_pending_workspace(raw)
             nav = self.stream.navigable_ops()
             self.cursor_msg_idx = nav[-1] if nav else -1
             return
@@ -249,8 +308,8 @@ class DevKitApp:
                 elif reason == "offline":
                     self.stream.add(
                         f"{_C.gray()}{ts}{_S.RESET} {_C.red()}✗{_S.RESET} "
-                        f"Offline  /{name} requires network  "
-                        f"{_S.DIM}→ /retry{_S.RESET}")
+                        f"network.error NETWORK_OFFLINE  /{name} requires network  "
+                        f"{_S.DIM}try again when the network is available{_S.RESET}")
                 elif reason == "run in progress":
                     self.stream.add(
                         f"{_C.gray()}{ts}{_S.RESET} {_C.red()}✗{_S.RESET} "
@@ -317,6 +376,9 @@ class DevKitApp:
                         f"total {len(self.state.session_memo)} memo(s)"])
 
     def _dispatch_text(self, raw: str):
+        if self.state.current_scope == "page" and self.state.current_page == "Workspace":
+            self.handler.cmd_workspace(raw)
+            return
         if raw.strip().lower() == "exit" and self.state.run_state in (
             "waiting_prompt", "running", "executing", "waiting_approval",
             "waiting_user", "plan_review", "plan_paused", "interrupt_choice",
@@ -565,6 +627,10 @@ class DevKitApp:
     def _insert_loop(self, readchar):
         raw = readchar.readkey()
         key = le.normalize_readchar_key(raw)
+
+        if self._handle_pending_picker_key(key):
+            return
+
         act = le.process_key(self.editor, key, now=time.time(),
                              completion_open=self.comp_open)
 
@@ -626,6 +692,55 @@ class DevKitApp:
         else:
             # 普通编辑：刷新补全
             self._refresh_completions()
+
+    def _handle_pending_picker_key(self, key: str) -> bool:
+        picker_stages = {
+            "new": {"template"},
+            "workspace": {"init_mode", "mode", "switch", "revert"},
+        }
+        pending_kind = ""
+        pending_stage = ""
+        if self.state.pending_new:
+            pending_kind = "new"
+            pending_stage = self.state.pending_new.get("stage", "")
+        elif self.state.pending_workspace:
+            pending_kind = "workspace"
+            pending_stage = self.state.pending_workspace.get("stage", "")
+        if not pending_kind or pending_stage not in picker_stages.get(pending_kind, set()):
+            return False
+
+        picker_input = None
+        if key == le.KEY_UP:
+            picker_input = "up"
+        elif key == le.KEY_DOWN:
+            picker_input = "down"
+        elif key in ("j", "k"):
+            picker_input = key
+        elif key in (le.KEY_ENTER, "\n"):
+            picker_input = ""
+        elif key == le.KEY_ESC:
+            picker_input = "esc"
+
+        if picker_input is None:
+            return False
+
+        if pending_kind == "new":
+            self.stream.add(f"{Color.green()}{Style.BOLD}New project ▸{Style.RESET} {picker_input or 'Enter'}",
+                            msg_type="command", navigable=False)
+            self.stream.add("", navigable=False)
+            self.handler.resolve_pending_new(picker_input)
+        else:
+            self.stream.add(f"{Color.green()}{Style.BOLD}Workspace ▸{Style.RESET} {picker_input or 'Enter'}",
+                            msg_type="command", navigable=False)
+            self.stream.add("", navigable=False)
+            self.handler.resolve_pending_workspace(picker_input)
+
+        le.set_text(self.editor, "")
+        self.comp_open = False
+        self.completions = []
+        nav = self.stream.navigable_ops()
+        self.cursor_msg_idx = nav[-1] if nav else -1
+        return True
 
     def _accept_completion(self):
         chosen = self.completions[self.comp_index]

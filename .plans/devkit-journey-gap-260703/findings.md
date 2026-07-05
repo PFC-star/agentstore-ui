@@ -19,6 +19,18 @@
 - `/run` does not strictly parse `--session` and `--approval`, and picker output is incomplete.
 - Output style is inconsistent with §23 event/input/field/asset/next format.
 
+## Detailed Evidence Captured
+- `state.py` has no reliable page/editor scope model in the baseline shape; the prototype primarily tracks project/session/workspace/run state.
+- `app.py` prompt label distinguishes project/devkit/run only, while §23 requires Prompt/Knowledge/Skill/Tool/MCP/Workspace/Editor scopes.
+- `handlers.py` project seed and doctor logic still show the old `trismind/config.toml` and `trismind/project.yaml` assumptions.
+- `handlers.py` `/edit` behavior is external editor oriented and does not provide the §23 built-in Editor validation model.
+- `rg cmd_knowledge` found no Knowledge command handler.
+- `handlers.py` Tool flow creates and validates source `tool.yaml + src/`, conflicting with §23 `tool.py + README.md`.
+- `handlers.py` Workspace flow implements `archive/clean/reset` but not `snapshot/revert/diff/prune-missing`.
+- `handlers.py` Run parser handles `--plan`, `--new`, `--workspace`, `--capability`, and `--end`, but not strict `--session` and `--approval`.
+- Existing tests assert old behaviors, including `trismind/config.toml`, `tools/<name>/tool.yaml`, and `tools/<name>/src`.
+- `README.md` and historical prototype files still describe `/ai`, `?<text>`, and `/apply`, which conflict with the v0.4/§23 no-AI-assisted-development direction.
+
 ## Verification Baseline
 - Ran `./venv/bin/python -m devkit.tests.test_developer_journey` from `原型/`.
 - Result: all existing tests passed.

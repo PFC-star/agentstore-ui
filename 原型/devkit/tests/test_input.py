@@ -153,19 +153,25 @@ def test_command_suggest():
 
 
 def test_unavailable_marking():
-    print("\n[TEST] 上下文不可用标记")
+    print("\n[TEST] 上下文不可用命令不出现在补全")
     def avail(cmd):
         if cmd == "submit":
             return False, "offline"
         return True, ""
     reg = comp.CommandRegistry(avail)
     sugg = reg.suggest("/su")
-    sub = next((c for c in sugg if c.text == "/submit"), None)
-    check(sub is not None and not sub.available, "/submit 标记为不可用")
-    check(sub.reason == "offline", "不可用原因 offline")
-    # 渲染含删除线
-    out = comp.render_dropdown(sugg, 0)
-    check("offline" in strip_ansi(out), "下拉显示原因")
+    texts = [c.text for c in sugg]
+    check("/submit" not in texts, f"/submit 不出现在不可用补全: {texts}")
+    check(reg.suggest("/submit --") == [], "不可用命令不显示参数候选")
+
+
+def test_workspace_params_are_scope_current():
+    print("\n[TEST] workspace 参数补全符合 §23")
+    reg = comp.CommandRegistry()
+    texts = [c.text for c in reg.suggest("/workspace ")]
+    check("snapshot <id>" in texts and "prune-missing" in texts, "包含 snapshot/prune-missing")
+    check("archive <id>" not in texts and "clean <id>" not in texts and "reset <id>" not in texts,
+          "不再补全 archive/clean/reset")
 
 
 def test_dropdown_render():
@@ -200,6 +206,7 @@ def main():
     test_levenshtein_correction()
     test_command_suggest()
     test_unavailable_marking()
+    test_workspace_params_are_scope_current()
     test_dropdown_render()
 
     print("\n" + "=" * 60)

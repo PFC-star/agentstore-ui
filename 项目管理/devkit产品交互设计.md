@@ -6141,15 +6141,16 @@ market-research-agent/
 **菜单**
 
 ```text
-/new [name] [--template minimal|full|empty] [--path <dir>]
+/new
 /open [project|path]
-/delete <project>
-/login [--browser|--token]
+/delete project <project>
+/workspace list|init|show|switch|edit|delete|prune-missing|snapshot|revert|diff
+/login
 /logout
 /version
 /upgrade devkit|agent-core
-/help 或 ?
-/exit 或 /quit
+/help
+/exit
 ```
 
 **成功：启动与登录**
@@ -6161,13 +6162,12 @@ TrisMind DevKit v0.5.1   Not signed in · Online
 devkit ▸ /login
 [10:00:12] ✓ login.start
             input      /login
-            method     browser
-            url        https://dev.trismind.example.com/device/<redacted>
-            note       token will not be printed
+            url        http://localhost:53127/login?state=<redacted>
+            note       one login flow; no browser/token mode argument
 
 [10:00:31] ✓ login.success
             account    alice@example.com
-            next       /new market-research-agent
+            next       /new
 ```
 
 **版本、更新、帮助与退出**
@@ -6218,19 +6218,22 @@ TrisMind DevKit Help · devkit scope
 
 Command                         Usage                                      Description
 ────────────────────────────────────────────────────────────────────────────────────────
-/new                            /new <name> [--template minimal|full|empty] Create local Agent project
+/new                            /new                                      Create local Agent project through wizard
 /open                           /open [project|path]                       Open recent project or path
-/delete                         /delete <project>                          Delete local project after confirm
-/login                          /login [--browser|--token]                 Sign in to developer account
+/delete                         /delete project <project>                  Remove project from recent/current context
+/workspace                      /workspace list|init|show|switch|...       Manage workspace records
+/login                          /login                                    Sign in to developer account
 /logout                         /logout                                    Clear local account session
 /version                        /version                                   Show DevKit and Agent Core versions
 /upgrade                        /upgrade devkit|agent-core                 Check and install updates
-/help, ?                        /help                                      Show commands for current scope
-/exit, /quit                    /exit                                      Exit DevKit
+/help                           /help                                      Show commands for current scope
+/exit                           /exit                                      Exit DevKit
 
 Examples:
-  /new market-research-agent --template full
-  /open market-research-agent
+  /new
+  /open market-research-agent-demo
+  /delete project market-research-agent-demo
+  /workspace init versioned
   /upgrade devkit
 
 Run /help inside a project to see project commands.
@@ -6252,20 +6255,34 @@ devkit ▸ /exit confirm
 
 **成功：新建项目并写入 Full 资产**
 
-`/new` 先选择模板：
+`/new` 先选择模板。进入 template picker 后，下层交互接管 `↑↓/j/k/Enter/Esc`；外层 `devkit ▸` 不再把这些按键当作命令历史或文本输入：
 
 ```text
-devkit ▸ /new market-research-agent
-Template ▸
-  ○ Minimal   metadata.yaml + trismind/ + test/ + workspace/
-  ● Full      + skills/ tools/ prompts/ knowledge/
-  ○ Empty     metadata.yaml + trismind/
+devkit ▸ /new
+New Agent project
+
+Project name ▸
+  market-research-agent-demo
+
+Template picker
+
+  ○ Minimal  metadata.yaml + trismind/ + test/ + workspace/
+  ● Full     + skills/ tools/ prompts/ knowledge/
+  ○ Empty    metadata.yaml + trismind/
+
+Keys: ↑↓/j/k select · Enter confirm · Esc cancel · type minimal/full/empty
+
+New project ▸ Enter
+template selected  Full
+
+Project path ▸
+  ./market-research-agent-demo
 
 [10:02:00] ✓ project.created
-            input      /new market-research-agent
-            project    market-research-agent
+            input      /new
+            project    market-research-agent-demo
             template   full
-            path       ./market-research-agent
+            path       ./market-research-agent-demo
             wrote      metadata.yaml
             wrote      trismind/config.yaml
             wrote      trismind/policy.yaml
@@ -6284,28 +6301,45 @@ Template ▸
             created    workspace/
             created    trismind/generated/
 
-Open project now?
-  Yes, open market-research-agent
-  No, stay in devkit
+Open project now? y/n
 
-devkit ▸ /new answer no
+Open project now ▸ n
 [10:02:05] ✓ project.ready
-            project    market-research-agent
+            project    market-research-agent-demo
             opened     false
-            next       /open market-research-agent
+            next       /open market-research-agent-demo
 
 devkit ▸ _
 
-devkit ▸ /open market-research-agent
+devkit ▸ /open market-research-agent-demo
 [10:02:12] ✓ project.opened
-            project    market-research-agent
-            path       ./market-research-agent
+            project    market-research-agent-demo
+            path       ./market-research-agent-demo
             next       /doctor
 
-market-research-agent ▸ _
+market-research-agent-demo ▸ _
 ```
 
-`/new --template full` 写入的示例资产：
+如果输入路径非空，`/new` 不会直接失败，而是只询问是否继续覆盖 DevKit 模板文件；回答 `n` 后回到路径输入，直到路径为空或开发者回答 `y`：
+
+```text
+Project path ▸
+  ./market-research-agent-demo
+
+[10:02:00] ⚠ new.path.not_empty
+            path      ./market-research-agent-demo
+            effect    DevKit files may be overwritten; unrelated files are kept
+
+Overwrite DevKit files in this path? y/n
+
+Overwrite ▸ n
+Project path ▸
+  Enter another empty project path.
+
+Project path ▸ ./market-research-agent-demo-v2
+```
+
+`/new` 选择 Full 模板后写入的示例资产：
 
 ```yaml
 # metadata.yaml
@@ -6634,9 +6668,8 @@ tests:
 
 ```text
 market-research-agent ▸ /close
-[10:01:20] ✓ project.closed
-            project    market-research-agent
-            next       /open market-research-agent
+[10:01:20] ✓ Closed project: market-research-agent
+            Session saved.
 
 devkit ▸ /open market-research-agent
 [10:01:26] ✓ project.opened
@@ -6659,42 +6692,56 @@ devkit ▸ /open ./market-research-agent
             path       ./market-research-agent
             next       /doctor
 
-devkit ▸ /open ./not-found
+devkit ▸ /open ./market-research-agent
 [10:01:28] ✗ project.open.failed
             reason     path not found or missing metadata.yaml
             detail     current DevKit does not open arbitrary pages directly; use /open to enter a project first
             retry      /open <project>
 
-devkit ▸ /open ./scratch
-[10:01:32] ✗ project.open.failed
-            reason     metadata.yaml not found
-            path       ./scratch
-            fix        /init inside ./scratch, or /new market-research-agent --path ./scratch
 
-devkit ▸ /delete market-research-agent
-Delete project?
-  Project: market-research-agent
-  Path:    ./market-research-agent
-  This removes local project files and registry entry.
-  Type project name to confirm: market-research-agent
 
-[10:01:40] ✓ project.deleted
-            input      /delete market-research-agent
-            project    market-research-agent
-            removed    ./market-research-agent
-            next       /new or /open
+devkit ▸ /delete project market-research-agent
+delete.confirm  project=market-research-agent
 
-devkit ▸ /delete market-research-agent
-[10:01:45] ✗ project.delete.blocked
-            reason     project has active session records
-            detail     close or archive active sessions before deleting local files
-            retry      /delete market-research-agent
+  action   remove-recent
+  path     ./market-research-agent
+  effect   remove project from DevKit recent/current context
+  files    not deleted
 
-devkit ▸ /delete market
-[10:01:47] ✗ project.delete.ambiguous
-            reason     multiple projects match
-            matches    market-research-agent market-research-agent-demo
-            retry      /delete market-research-agent
+Confirm remove from recent/current context? y/n
+
+delete.confirm ▸ y
+[10:01:40] ✓ Removed project from DevKit: market-research-agent
+            path: ./market-research-agent
+            files not deleted
+
+devkit ▸ /delete project market-research-agent
+[10:01:45] ✗ delete.project.not_found
+            reason     project=market-research-agent is not in DevKit recent/current context
+            retry      /delete
+
+devkit ▸ /workspace list
+[10:01:47] ✓ workspace.list
+            scope      devkit
+            empty      true
+            usage      /workspace init <versioned|direct|readonly>
+
+devkit ▸ /workspace init versioned
+[10:01:50] ✓ workspace.created   ws_001
+            mode      versioned
+            state     local
+            policy    versioned snapshots enabled
+
+devkit ▸ /workspace snapshot ws_001
+[10:01:54] ✓ workspace.snapshot
+            workspace ws_001
+            snapshot  snap_1720000000
+            files     mocked manifest
+
+devkit ▸ /workspace diff ws_001
+[10:01:58] ▸ workspace.diff   ws_001
+            workspace/output/comparison-table.md   +18 / -2
+            workspace/metadata.json                 +7 / -0
 ```
 
 **失败态：命令自身问题与作用域问题**
@@ -6703,15 +6750,14 @@ devkit ▸ /delete market
 devkit ▸ /login
 [10:00:12] ✗ login.failed
             reason     browser auth timed out
-            retry      /login --token
+            retry      /login
 ```
 
 ```text
 devkit ▸ /new market-research-agent
-[10:01:00] ✗ project.create.failed
-            reason     target directory already exists
-            path       ./market-research-agent
-            retry      /open market-research-agent or choose a different name
+[10:01:00] ✗ new.arg.unexpected
+            reason     /new does not accept arguments
+            retry      /new
 ```
 
 ```text
@@ -6719,8 +6765,8 @@ devkit ▸ /run
 [10:01:50] ✗ command.unavailable
             scope      devkit
             reason     run requires an open project
-            available  /new /open /delete /login /logout /version /upgrade /help /exit
-            retry      /open market-research-agent
+            available  /new /open /delete project <project> /workspace /login /logout /version /upgrade /help /exit
+            retry      /open market-research-agent-demo
 ```
 
 ### 23.3 项目源文件、初始化、配置与诊断：`market-research-agent ▸`
@@ -6896,17 +6942,10 @@ market-research-agent ▸ /env set GITHUB_TOKEN
 ```yaml
 # trismind/config.yaml
 variables:                 # Prompt、测试和运行输入默认变量；可被运行参数覆盖
-  project:
-    name: string
-    display_name: string
   user:
     input: string
   workspace:
     root: string
-    input: string
-    output: string
-    temp: string
-    shared: string
   session:
     id: string
     turn: integer
@@ -6971,7 +7010,7 @@ market-research-agent ▸ /init --path ./existing-not-empty
 [10:04:07] ✗ project.init.blocked
             reason     target directory is not empty and has no metadata.yaml
             path       ./existing-not-empty
-            fix        choose an empty directory, or run /new market-research-agent --path <empty-dir>
+            fix        choose an empty directory, or run /new and enter a different path
 ```
 
 ```text
@@ -7068,6 +7107,7 @@ Rules:
 - Do not make buying recommendations, investment advice, or legal conclusions.
 - Keep CSV columns stable: vendor, price, positioning, team_size, source_url, confidence.
 
+# 暂时不支持
 {% if run.plan_control == "editable" %}
 Ask for clarification before executing ambiguous research steps or when the competitor list is incomplete.
 {% endif %}
@@ -7336,7 +7376,6 @@ Knowledge ▸ validate vendor-notes
 /policy show
 /policy edit
 /policy validate
-/policy explain <capability_or_callable>
 /policy test <capability_or_callable> [--host <host>] [--risk R1|R2|R3|R4]
 /edit policy                         # 快捷打开 trismind/policy.yaml
 ```
@@ -7354,7 +7393,6 @@ Actions:
   show
   edit
   validate
-  explain <capability_or_callable>
   test <capability_or_callable> [--host <host>] [--method <HTTP_METHOD>]
   back
   exit
@@ -7748,7 +7786,6 @@ Actions:
   list
   edit <name>
   validate [name]
-  schema <name>
   test <name> --input <json>
   remove <name>
   mcp
@@ -8089,16 +8126,16 @@ Workspace ▸ help
 Command          Usage                                      Description
 list             list                                       List registered workspaces.
 show             show <id>                                  Show workspace metadata and snapshots.
-init             init [--mode versioned|direct|readonly]    Create and mount a workspace.
+init             init                                       Open mode picker and path input, then mount.
+init             init <mode> [--path <path>]                Direct create when mode/path are known.
 switch           switch [id]                                Switch workspace; no id opens Workspace picker.
-edit             edit <id>                                  Edit workspace registry entry in built-in editor.
-delete           delete <id>                                Delete an unused workspace registry and files.
+mode             mode [id] [versioned|direct|readonly]      Switch workspace mode; no mode opens picker.
+delete           delete <id>                                Remove an unused workspace registry record.
 prune-missing    prune-missing                              Remove registry rows whose path is missing.
-snapshot         snapshot [--message <text>]                Create a manual snapshot.
-revert           revert [snapshot_id]                       Revert; no id opens snapshot picker.
-diff             diff [snapshot_a] [snapshot_b]             Compare snapshots.
-back             back                                       Return to project scope.
-exit             exit                                       Return to project scope.
+snapshot         snapshot [id] <message>                    Create a manual snapshot with commit-style message.
+revert           revert [id] [snapshot_id]                  Revert; no id opens snapshot picker.
+diff             diff [id]                                  Compare current workspace changes.
+back             back                                       Return to project or devkit scope.
 ```
 
 **模式规则**
@@ -8106,26 +8143,65 @@ exit             exit                                       Return to project sc
 - `direct`：直接写入当前文件，不保留版本化 snapshot。
 - `readonly`：禁止写入，适合只查看历史产物或保护输入目录。
 - 每轮 run/turn 结束时，versioned workspace 可自动 snapshot；默认 message 由 DevKit 生成，例如 `turn 2 completed: pricing report updated`。
-- `snapshot` 不传 `--message` 时进入 message 输入；开发者可手动覆盖自动 message。
-- `delete` 不能删除当前 mounted workspace；先 `switch` 或结束相关 session。
+- `snapshot` 需要 commit-style message，例如 `snapshot before pricing run`；若不传 message，则进入 message 输入器。
+- `mode` 只在 `versioned`、`direct`、`readonly` 三种模式之间切换；不要使用 `edit` 修改 workspace registry。
+- `delete` 不能删除当前 mounted workspace；删除非当前 workspace 时采用类似 `/delete project` 的 `y/n` 确认，只移除 registry 记录，不删除本地文件。
+- versioned 模式下，Workspace prompt 需要显示当前版本，例如 `Workspace(snap_001) ▸`，否则开发者无法判断当前挂载的是哪个版本。
+- 所有 picker 进入后都属于下层交互界面：`↑↓` 或 `j/k` 移动，`Enter` 确认，`Esc` 取消；这些按键不能被外层命令历史或普通文本输入抢走。
 
 **成功：init、snapshot、diff、revert**
 
 ```text
-Workspace ▸ init --mode versioned --path .trismind/workspaces/ws_008
-[10:18:20] ✓ workspace.initialized
+Workspace ▸ init
+Mode picker
+  ● versioned  default; snapshots, diff and revert enabled
+  ○ direct     direct writes, no versioned snapshots
+  ○ readonly   file writes blocked
+  keys         ↑↓/j/k select · Enter confirm · Esc cancel · type mode in prototype
+
+Workspace ▸ Enter
+Path ▸
+  .trismind/workspaces/ws_008
+
+[10:18:20] ✓ workspace.initialized   ws_008
             id         ws_008
             mode       versioned
             path       .trismind/workspaces/ws_008
             mounted    true
             next       snapshot
 
-Workspace ▸ snapshot
-Message ▸ initial empty workspace
+Workspace ▸ show
+Workspace ws_008
+  mode             versioned
+  state            local
+  path             .trismind/workspaces/ws_008
+  current_version  (none)
+  current_snapshot (none)
+  last_used        2026-07-04 23:52
+  archived         False
+
+  snapshots
+    (none)
+
+Workspace ▸ snapshot initial empty workspace
+
 [10:18:40] ✓ workspace.snapshot.created
             workspace  ws_008
             snapshot   snap_001
             message    initial empty workspace
+
+Workspace(snap_001) ▸ show ws_008
+Workspace ws_008
+  mode             versioned
+  state            local
+  path             .trismind/workspaces/ws_008
+  current_version  snap_001
+  current_snapshot snap_001
+  last_used        2026-07-04 23:52
+  archived         False
+
+  snapshots
+  * snap_001        2026-07-04 23:52:00  initial empty workspace
 
 [10:25:15] ✓ workspace.snapshot.created
             trigger    run.turn.completed
@@ -8134,37 +8210,71 @@ Message ▸ initial empty workspace
             message    turn 2 completed: pricing report updated
             artifacts  reports/ai-coding-assistants.md data/pricing.csv evidence/sources.jsonl
 
-Workspace ▸ snapshot
+Workspace(snap_002) ▸ snapshot turn 2 pricing update
 Message ▸ turn 2 pricing update
 [10:25:30] ✓ workspace.snapshot.created
             workspace  ws_008
             snapshot   snap_003
             message    turn 2 pricing update
 
-Workspace ▸ diff snap_001 snap_003
+Workspace(snap_003) ▸ diff snap_001 snap_003
 [10:25:40] ✓ workspace.diff
             added      reports/ai-coding-assistants.md
             added      data/pricing.csv
             added      evidence/sources.jsonl
+	```
+
+已知 mode/path 时也可以直达：
+
+```text
+Workspace ▸ init versioned --path .trismind/workspaces/ws_008
+[10:18:24] ✓ workspace.initialized   ws_008
+            mode      versioned
+            path      .trismind/workspaces/ws_008
+            mounted   true
 ```
 
 **无参数选择器**
 
 ```text
-Workspace ▸ revert
+Workspace(snap_003) ▸ revert
 [10:26:00] ▸ snapshot.picker
             title      Select snapshot to revert
             ● snap_003  turn 2 pricing update
             ○ snap_002  turn 2 completed: pricing report updated
             ○ snap_001  initial empty workspace
-            keys       ↑↓ select · Enter revert · Esc cancel
+            keys       ↑↓/j/k select · Enter revert · Esc cancel
 
-Workspace ▸ revert snap_001
+Workspace(snap_003) ▸ j
+[10:26:02] ▸ snapshot.picker
+            title      Select snapshot to revert
+            ○ snap_003  turn 2 pricing update
+            ● snap_002  turn 2 completed: pricing report updated
+            ○ snap_001  initial empty workspace
+
+Workspace(snap_003) ▸ j
+[10:26:04] ▸ snapshot.picker
+            title      Select snapshot to revert
+            ○ snap_003  turn 2 pricing update
+            ○ snap_002  turn 2 completed: pricing report updated
+            ● snap_001  initial empty workspace
+
+Workspace(snap_003) ▸ Enter
 [10:26:10] ✓ workspace.reverted
             workspace  ws_008
             to         snap_001
-            created    snap_004
-            note       revert is recorded as a new snapshot
+            message    initial empty workspace
+            effect     current workspace version moved to selected snapshot
+
+Workspace(snap_001) ▸ show
+Workspace ws_008
+  mode             versioned
+  state            local
+  path             .trismind/workspaces/ws_008
+  current_version  snap_001
+  current_snapshot snap_001
+  last_used        2026-07-04 23:56
+  archived         False
 ```
 
 ```text
@@ -8174,13 +8284,44 @@ Workspace ▸ switch
             ● ws_008  versioned  current    .trismind/workspaces/ws_008
             ○ ws_009  readonly   available  ./input-research
             ○ ws_010  direct     available  ./scratch
-            keys       ↑↓ select · Enter switch · Esc cancel
+            keys       ↑↓/j/k select · Enter switch · Esc cancel
 
-Workspace ▸ switch ws_009
+Workspace ▸ j
+[10:26:24] ▸ Workspace picker
+            title      Select workspace
+            ○ ws_008  versioned  current    .trismind/workspaces/ws_008
+            ● ws_009  readonly   available  ./input-research
+            ○ ws_010  direct     available  ./scratch
+
+Workspace ▸ Enter
 [10:26:28] ✓ workspace.switched
             previous   ws_008
             current    ws_009
             mode       readonly
+
+Workspace ▸ mode
+Mode picker · workspace=ws_009
+  ○ versioned  snapshots, diff and revert enabled
+  ○ direct     direct writes, no versioned snapshots
+  ● readonly   file writes blocked
+  keys         ↑↓/j/k select · Enter confirm · Esc cancel · type mode in prototype
+
+Workspace ▸ k
+Mode picker · workspace=ws_009
+  ○ versioned  snapshots, diff and revert enabled
+  ● direct     direct writes, no versioned snapshots
+  ○ readonly   file writes blocked
+
+Workspace ▸ k
+Mode picker · workspace=ws_009
+  ● versioned  snapshots, diff and revert enabled
+  ○ direct     direct writes, no versioned snapshots
+  ○ readonly   file writes blocked
+
+Workspace ▸ Enter
+[10:26:32] ✓ workspace.mode.switched   ws_009
+            from      readonly
+            to        versioned
 ```
 
 **清除 missing registry 记录**
@@ -8193,13 +8334,61 @@ Workspace ▸ prune-missing
             files      untouched
 ```
 
+**删除 workspace registry 记录**
+
+```text
+Workspace ▸ delete ws_010
+workspace.delete.confirm  workspace=ws_010
+
+  action   remove-workspace-record
+  path     ./scratch
+  files    not deleted
+
+Confirm remove from workspace registry? y/n
+
+Workspace ▸ y
+[10:26:50] ✓ workspace.deleted   ws_010
+            path      ./scratch
+            files     not deleted
+```
+
 **失败态**
 
 ```text
-Workspace ▸ snapshot --message "before run"
+Workspace ▸ snapshot before run
 [10:18:12] ✗ workspace.snapshot.failed
             reason     no mounted workspace
-            fix        init --mode versioned
+            fix        init
+```
+
+```text
+Workspace ▸ init
+Mode picker
+  ● versioned  default; snapshots, diff and revert enabled
+  ○ direct     direct writes, no versioned snapshots
+  ○ readonly   file writes blocked
+
+Workspace ▸ Enter
+Path ▸
+  ./existing-research-output
+
+[10:18:14] ⚠ workspace.path.not_empty
+            path      ./existing-research-output
+            effect    register and mount existing workspace path
+            files     not deleted
+
+Use this non-empty path? y/n
+
+Workspace ▸ n
+Path ▸
+  Enter another workspace path.
+```
+
+```text
+Workspace ▸ init experimental
+[10:18:15] ✗ workspace.mode.invalid
+            reason     mode must be versioned/direct/readonly
+            fix        init
 ```
 
 ```text
@@ -8213,7 +8402,7 @@ Workspace ▸ delete ws_008
 Workspace ▸ snapshot --message "direct mode checkpoint"
 [10:18:22] ✗ workspace.snapshot.unsupported
             reason     current workspace mode is direct
-            fix        init --mode versioned or switch a versioned workspace
+            fix        mode versioned or init
 ```
 
 ```text
@@ -9115,7 +9304,7 @@ devkit ▸ /exit
 | Skill 页面 | `Skill ▸` | 项目层 `/skill` | `new`、`import`、`list`、`edit`、`validate`、`remove`、`back`、`exit` |
 | Tool 页面 | `Tool ▸` | 项目层 `/tool` | `new`、`import`、`list`、`edit`、`validate`、`schema`、`test`、`remove`、`mcp`、`back`、`exit` |
 | MCP 页面 | `MCP ▸` | Tool 页面 `mcp` 或项目层 `/tool mcp` | `add`、`list`、`show`、`edit`、`status`、`auth`、`discovered`、`exports`、`schema`、`logs`、`reload`、`remove`、`back`、`exit` |
-| Workspace 页面 | `Workspace ▸` | 项目层 `/workspace` | `list`、`show`、`init`、`switch`、`edit`、`delete`、`prune-missing`、`snapshot`、`revert`、`diff`、`back`、`exit` |
+| Workspace 页面 | `Workspace ▸` 或 `Workspace(snap_001) ▸` | DevKit 层或项目层 `/workspace` | `list`、`show`、`init`、`switch`、`mode`、`delete`、`prune-missing`、`snapshot`、`revert`、`diff`、`back` |
 | Run INSERT 层 | `run:<session_id> ▸` | 项目层 `/run ...` 或项目层 `/resume ...` 成功后 | 普通文本、`/approve`、`/reject`、`/skip`、`/back`、`/run step`、`/run from`、`/run plan-*`、`/artifacts`、`/diff`、`/run --end`、`/exit` |
 | Run NORMAL 层 | `-- NORMAL --` | Run 层按 `Esc` | `j/k`、`Enter/o`、`c`、`E`、`W`、`T`、`/pattern`、`n/N`、`:write`、`:diff`、`:open-trace`、`:next-error`、`:q`、`Esc` |
 | 内置编辑器层 | `Editor ▸` | `/edit`、页面 `edit`、`/run plan-edit` | 终端内编辑、保存、退出、字段跳转；退出后 DevKit 执行校验 |

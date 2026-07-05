@@ -1,0 +1,7 @@
+version: 1
+server: github
+transport: streamable_http
+url: https://mcp.github.example.com/mcp
+exports:
+  - github.create_issue
+  - github.get_repo

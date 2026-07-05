@@ -41,7 +41,8 @@ def fresh_project(suffix=""):
     proj = os.path.join(tempfile.gettempdir(), f"p1_proj{suffix}")
     if os.path.exists(proj):
         shutil.rmtree(proj)
-    app.dispatch(f"/new p {proj} full")
+    app.dispatch(f"/new p --path {proj} --template full")
+    app.dispatch(f"/open {proj}")
     return app
 
 
@@ -197,23 +198,19 @@ def test_interaction_no():
     check(app.state.run_state == "waiting_prompt", "n 后 run_state 稳定等待下一轮")
 
 
-def test_interaction_always():
-    print("\n[TEST] approval.required 回答 a + 后续不拦截")
+def test_interaction_reject_session_scope():
+    print("\n[TEST] approval.required 拒绝 R4 session scope")
     app = fresh_project("_uia")
     app.state.plan_control = "none"
     app.dispatch('/run "publish issue"')
     app.dispatch("a")
-    check(f"{app.state.current_session}:mcp.github.create_issue" in app.state.auto_approved,
-          "a 记录当前 session 自动放行")
-    pd = [m.op for m in app.stream.messages if m.op and m.op.op_type == "approval.resolved"]
-    pd[-1].expanded = True
-    check(pd and "session" in strip_ansi(__import__("devkit.ui.waterfall", fromlist=["render_op"]).render_op(pd[-1])), "a 后 scope=session")
-    app.dispatch('/run "create another issue"')
-    check(app.state.run_state != "waiting_approval", "同工具不再拦截")
-
-    app.state.new_session()
-    app.dispatch('/run "create issue in new session"')
-    check(app.state.run_state == "waiting_approval", "新 session 仍需重新 approval")
+    check(f"{app.state.current_session}:mcp.github.create_issue" not in app.state.auto_approved,
+          "a 不记录当前 session 自动放行")
+    check(app.pending_wait_block is not None, "拒绝 session scope 后仍等待 y/n")
+    check("approval.rejected" in all_text(app) and "high risk action cannot be approved for entire session" in all_text(app),
+          "R4 session scope 输出拒绝原因")
+    app.dispatch("y")
+    check(app.state.run_state == "waiting_prompt", "y 后仍可 allow once 完成")
 
 
 def test_interaction_invalid_and_skip():
@@ -418,7 +415,7 @@ def main():
     test_ex_commands()
     test_interaction_yes()
     test_interaction_no()
-    test_interaction_always()
+    test_interaction_reject_session_scope()
     test_interaction_invalid_and_skip()
     test_interaction_payload()
     test_mode_animation()

@@ -70,3 +70,36 @@
 | Run needs session/workspace selection and parameters | §23.14 adds `/run --session --workspace --plan --approval`, picker flow, parameter-resolved flow, and all three plan modes with session/workspace/approval displayed. |
 | Market research demo needs consistent detailed examples | §23 now standardizes the demo around AI coding assistants, competitors Cursor/GitHub Copilot/Claude Code/Windsurf, outputs report/CSV/evidence log, and matching Prompt/Knowledge/Skill/Tool/Test/Run/Submit examples. |
 | Commands need detailed displays | Added or expanded command outputs for `/new`, `/open`, `/delete`, `/init`, `/edit`, `/config`, Prompt, Knowledge, Policy, Skill, Tool, MCP, Workspace, Sync, Test, Run and Submit/Review with success, failure and next-step states. |
+
+## Follow-up Coverage: DevKit Global Scope
+
+| Comment / Request | Coverage |
+|---|---|
+| `/login` should not distinguish browser/token | §23.2 and `cmd_login` now expose one `/login` flow and reject extra mode arguments. |
+| `/new` must not accept args | §23.2 and `cmd_new` now require `/new` with interactive name/template/path input. |
+| Non-empty `/new` path needs y/n overwrite loop | `pending_new` handles non-empty paths with `Overwrite...? y/n`; `n` returns to path input. |
+| New project should ask whether to open | Creation leaves the prompt in `devkit ▸` and asks `Open project now? y/n`; `y` opens, `n` stays global. |
+| `/close` should not suggest `/resume` | `cmd_close` now only reports `Session saved.` |
+| `/delete project` removes recent/current context only | §23.2 and `cmd_delete` now show `action remove-recent`, `files not deleted`, and use y/n confirmation. |
+| DevKit scope should hide project/run commands | `_cmd_available` and `/help` now restrict global scope to login/logout/new/open/delete project/version/upgrade/help/exit. |
+| Remove `/offline`, `/theme`, `/quit` from global behavior | Command tables and handlers were pruned; focused tests verify these are hidden/unavailable in `devkit ▸`. |
+| `/version` missing from devkit dropdown/help | Focused tests now assert `/version` appears in both `devkit ▸ /help` and `/` dropdown suggestions. |
+| Workspace should be fully available in devkit and project scope | `cmd_workspace` now uses the same list/show/init/switch/edit/delete/prune-missing/snapshot/revert/diff command surface outside and inside projects. |
+| `/new` wizard choices should not be entered as `devkit ▸` commands | Pending wizard input is rendered under `New project ▸` and §23.2 examples use wizard labels such as `Template selected Full` and `Open project now ▸ n`. |
+| Global `/delete session` example is invalid | §23.2 removed the `/delete session` wireframe and replaced it with devkit-scope workspace examples. |
+| Workspace page must actually open | `/workspace` now sets `current_page=Workspace`; page-local commands such as `list`, `init`, `mode`, `delete`, and `back` execute without a slash. |
+| Workspace init needs mode/path selection | `init` now prompts for mode and path; direct `init <mode> --path <path>` remains available. |
+| Workspace init non-empty path failure/confirmation | Non-empty paths produce `workspace.path.not_empty` and require y/n; `n` returns to path input, `y` registers and mounts existing path without deleting files. |
+| Workspace edit is not supported | `edit` now returns a replaced-command error; `mode [id] [versioned|direct|readonly]` is the supported mode-switch command. |
+| Workspace delete needs project-delete-like confirmation | `delete <id>` now asks y/n, blocks current mounted workspace, and removes only the registry record. |
+| Workspace show needs snapshot records | `show` now renders a `snapshots` section with empty state and recent snapshot rows. |
+| Snapshot UI needs a clearer wireframe | §23.10 now shows snapshot message input, created snapshot output, and subsequent `show` output with snapshot history. |
+| Mode selection should be picker-style | Workspace init/mode now render a `Mode picker` with selected marker, options and key hints; tests assert picker output. |
+| Workspace page should not expose `exit` or `edit` | §23.10 and §24 remove Workspace page-local `exit` and `edit`; the code only supports `back` for leaving the page and `mode` for mode changes. |
+| Mode picker must actually select | Workspace mode/init now keep pending picker state and support `j/k/Enter/Esc` plus typed fallback in the prototype. |
+| Switch/revert no-arg pickers must actually work | `switch` and `revert` now enter pending picker state; `j/k/Enter/Esc` select/cancel, and typed id fallback remains available. |
+| Snapshot needs commit-style message | `snapshot <message>` records the message on the current workspace; no-message usage opens a message input. |
+| `revert snap_<id>` should work | Revert now treats a first argument that is not a workspace id as the snapshot id for the current workspace and updates `current_snapshot/current_version`. |
+| Workspace prompt should show current version | In versioned mode, the Workspace page prompt becomes `Workspace(<snapshot_id>) ▸` after a snapshot/revert. |
+| Picker runtime bug | Root cause: INSERT mode handled `↑↓` as command history and `j/k` as ordinary text before pending pickers saw the key. `_insert_loop` now routes active picker keys to the pending resolver first. |
+| `/new` template should be a real picker | The template step now uses a stateful `Template picker` with default Full selection and supports `↑↓/j/k/Enter/Esc` plus typed fallback. |

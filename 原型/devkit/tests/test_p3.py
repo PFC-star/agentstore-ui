@@ -39,7 +39,8 @@ def fresh(suffix=""):
     proj = os.path.join(tempfile.gettempdir(), f"p3_proj{suffix}")
     if os.path.exists(proj):
         shutil.rmtree(proj)
-    app.dispatch(f"/new p {proj} full")
+    app.dispatch(f"/new p --path {proj} --template full")
+    app.dispatch(f"/open {proj}")
     return app
 
 
@@ -55,6 +56,7 @@ def test_delete():
     app = fresh("_del")
 
     # 创建多个 session
+    app.state.new_session()
     sess2 = app.state.new_session()
     check(len(app.state.sessions) == 2, "创建了 2 个 session")
 
@@ -112,7 +114,7 @@ def test_open_local_mock():
         shutil.rmtree(target)
     os.makedirs(target, exist_ok=True)
     app.dispatch(f"/open {target}")
-    check(app.state.current_project == "p3_local_open", "本地路径项目可打开")
+    check("project.open.rejected" in all_text(app), "缺 metadata.yaml 的本地路径会被拒绝")
 
 
 def test_open_market_research_demo_preset():
@@ -149,9 +151,9 @@ def test_resource_scaffolds_and_tool_remove():
     app = fresh("_resource")
     root = app.state.project_path
     app.dispatch("/tool")
-    check("Tool Control Page" in all_text(app) and "mcp" in all_text(app), "/tool 默认进入 Tool 控制页")
+    check("Tool ▸" in all_text(app) and "mcp" in all_text(app), "/tool 默认进入 Tool 控制页")
     app.dispatch("/skill")
-    check("Skill Control Page" in all_text(app) and "SKILL.md" in all_text(app), "/skill 默认进入 Skill 控制页")
+    check("Skill ▸" in all_text(app) and "SKILL.md" in all_text(app), "/skill 默认进入 Skill 控制页")
     app.dispatch("/skill new research_planner")
     for rel in [
         "skills/research_planner/SKILL.md",
@@ -162,9 +164,9 @@ def test_resource_scaffolds_and_tool_remove():
         check(os.path.exists(os.path.join(root, rel)), f"skill scaffold 生成 {rel}")
     app.dispatch("/tool new web_search --kind http")
     for rel in [
-        "tools/web_search/tool.yaml",
-        "tools/web_search/src",
+        "tools/web_search/tool.py",
         "tools/web_search/README.md",
+        "trismind/generated/tools/web_search/tool.yaml",
     ]:
         check(os.path.exists(os.path.join(root, rel)), f"tool scaffold 生成 {rel}")
     app.dispatch("/tool remove web_search")
@@ -172,7 +174,8 @@ def test_resource_scaffolds_and_tool_remove():
     app.dispatch("/tool import ./examples/tools/csv_writer")
     check("tool.import rejected" in all_text(app), "/tool import 拒绝相对路径")
     app.dispatch("/tool import shared_tools.csv_writer")
-    check(os.path.exists(os.path.join(root, "tools", "csv_writer", "tool.yaml")),
+    check(os.path.exists(os.path.join(root, "tools", "csv_writer", "tool.py")) and
+          os.path.exists(os.path.join(root, "trismind", "generated", "tools", "csv_writer", "tool.yaml")),
           "/tool import project.tool 成功")
     app.dispatch("/policy show")
     app.dispatch("/policy validate")
@@ -188,8 +191,8 @@ def test_prompt_render_preview_clarity():
     app.dispatch("/prompt init system")
     app.dispatch("/prompt render-preview system")
     txt = all_text(app)
-    check("L5 Agent system" in txt and "single-file preview" in txt and "does not simulate full L1-L7" in txt,
-          "render-preview 明确说明不是完整 L1-L7")
+    check("L5 Agent system" in txt and "L1-L7 composed preview" in txt,
+          "render-preview 展示 L1-L7 合成预览")
     check("Variables" in txt and "Redaction" in txt and "Preview (first 8 lines)" in txt,
           "render-preview 展示变量、脱敏和预览")
 
@@ -249,7 +252,7 @@ def test_config():
     app.dispatch("/config list")
     txt = all_text(app)
     check("Configuration" in txt, "/config list 显示配置")
-    check("bell_on" in txt, "包含 bell_on")
+    check("trismind/config.yaml" in txt, "显示 config.yaml 来源")
 
     # get
     app.dispatch("/config get run.default_plan_control")
@@ -257,11 +260,10 @@ def test_config():
     check("run.default_plan_control" in txt2, "/config get 返回值")
 
     # set
-    app.dispatch("/config set bell_on false")
-    check(app.state.bell_on == False, "bell_on 已设置为 False")
-
     app.dispatch("/config set run.default_plan_control editable")
     check(app.state.plan_control == "editable", "plan_control 已设置")
+    with open(os.path.join(app.state.project_path, "trismind", "config.yaml"), encoding="utf-8") as f:
+        check("default_plan_control: editable" in f.read(), "config.yaml 已写入 plan_control")
     app.dispatch("/config set run.default_capability_tier advanced")
     check(app.state.capability_tier == "advanced", "capability_tier 已设置")
     app.dispatch("/config set workspace.default_mode readonly")
@@ -300,10 +302,10 @@ def test_workspace_commands():
     app.dispatch(f"/workspace show {new_ws}")
     txt = all_text(app)
     check("Workspace" in txt and "readonly" in txt, "workspace show 显示详情")
-    app.dispatch(f"/workspace clean {new_ws}")
-    check("workspace.clean" in all_text(app), "workspace clean 可用")
-    app.dispatch(f"/workspace reset {new_ws}")
-    check("workspace.reset" in all_text(app), "workspace reset 可用")
+    app.dispatch(f"/workspace snapshot {new_ws}")
+    app.dispatch(f"/workspace diff {new_ws}")
+    check("workspace.snapshot" in all_text(app) and "workspace.diff" in all_text(app),
+          "workspace snapshot/diff 可用")
 
 
 def test_test_and_diff_commands():
@@ -326,14 +328,14 @@ def test_init_governance_files():
     metadata_path = os.path.join(app.state.project_path, "metadata.yaml")
     with open(metadata_path, "w") as f:
         f.write("metadata:\n  name: custom\n")
-    for rel in ["trismind/policy.yaml", "trismind/project.yaml", "trismind/config.toml"]:
+    for rel in ["trismind/policy.yaml", "trismind/project.yaml", "trismind/config.yaml"]:
         full = os.path.join(app.state.project_path, rel)
         if os.path.exists(full):
             os.unlink(full)
     app.dispatch("/init")
     with open(metadata_path) as f:
         check("name: custom" in f.read(), "/init 不覆盖已有 metadata.yaml")
-    for rel in ["trismind/policy.yaml", "trismind/project.yaml", "trismind/config.toml", "trismind/generated"]:
+    for rel in ["trismind/policy.yaml", "trismind/project.yaml", "trismind/config.yaml", "trismind/generated"]:
         check(os.path.exists(os.path.join(app.state.project_path, rel)), f"/init 补齐 {rel}")
 
 
@@ -421,6 +423,8 @@ def test_mcp_reload_and_run_prompt_label():
     app.dispatch("/tool mcp")
     check("MCP Control Page" in all_text(app) and "remote HTTP" in all_text(app) and "local stdio" in all_text(app),
           "/tool mcp 页面展示 HTTP/stdio 来源")
+    app.dispatch("/exit")
+    check(app._prompt_label() == "p", "退出页面后角标恢复项目名")
     app.dispatch("/tool mcp add")
     app.dispatch("/tool mcp reload github")
     txt = all_text(app)

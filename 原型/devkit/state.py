@@ -49,7 +49,11 @@ class AppState:
     plan_phase: str = ""                  # requirement / design / task
     run_turn: int = 0
     auto_approved: List[str] = field(default_factory=list)  # 本会话自动放行的工具
+    pending_new: Optional[Dict[str, Any]] = None             # line-based /new wizard block
     pending_delete: Optional[Dict[str, Any]] = None          # deletion confirmation block
+    pending_workspace: Optional[Dict[str, Any]] = None       # workspace wizard/confirm block
+    current_page: str = "Project"
+    current_scope: str = "project"          # project / page / run
 
     # IDE
     ide_name: Optional[str] = None

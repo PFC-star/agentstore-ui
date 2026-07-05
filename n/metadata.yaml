@@ -1,0 +1,6 @@
+schema_version: 1
+metadata:
+  name: market-research-agent-demo
+  display_name: market-research-agent-demo
+  description: Agent created with DevKit
+assembly: trismind/generated/agent.yaml
