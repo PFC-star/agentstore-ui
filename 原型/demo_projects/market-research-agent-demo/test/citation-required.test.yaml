@@ -1,0 +1,7 @@
+name: citation-required
+prompt: "Research {{variables.default_market}} and include source citations for each pricing claim."
+variables:
+  default_market: "AI coding assistants"
+  default_region: "US"
+  default_competitors: [Cursor, GitHub Copilot, Claude Code]
+  citation_required: true

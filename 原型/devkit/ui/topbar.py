@@ -78,6 +78,24 @@ def render_topbar(state, width: int = None) -> str:
     pc_color = plan_colors.get(state.plan_control, Color.gray())
     parts2.append(f"{pc_color}plan:{state.plan_control}{Style.RESET}")
 
+    approval = getattr(state, "approval_behavior", "confirm")
+    approval_colors = {
+        "auto": Color.green(),
+        "confirm": Color.yellow(),
+        "all": Color.magenta(),
+    }
+    approval_color = approval_colors.get(approval, Color.gray())
+    parts2.append(f"{approval_color}approval:{approval}{Style.RESET}")
+
+    capability = getattr(state, "capability_tier", "auto") or "auto"
+    capability_colors = {
+        "basic": Color.green(),
+        "advanced": Color.magenta(),
+        "auto": Color.cyan(),
+    }
+    capability_color = capability_colors.get(capability, Color.gray())
+    parts2.append(f"{capability_color}capability:{capability}{Style.RESET}")
+
     # review badge (if any)
     if getattr(state, 'review_status', None):
         badge_colors = {

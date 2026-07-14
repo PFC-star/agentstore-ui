@@ -167,15 +167,11 @@ def test_j1_create_resources_prompt_doctor():
 
 
 def test_j2_editable_plan_and_partial_run():
-    print("\n[TEST] J2 editable 三阶段、计划命令、单步/续跑")
+    print("\n[TEST] J2 editable 计划审阅、Editor、单步/续跑")
     app, _ = fresh_project()
     app.dispatch('/run --plan editable "做一份 AI 编程助手竞品分析"')
-    check(app.state.run_state == "plan_review" and app.state.plan_phase == "requirement",
-          "editable run 进入 requirement_phase")
-    app.dispatch("行业=AI编程助手 竞品=Cursor,Copilot,Claude Code 输出=Markdown表格 维度=定位,功能,定价,亮点,官网链接")
-    check(app.state.plan_phase == "design", "普通文本补充需求后进入 design_phase")
-    app.dispatch("/approve design")
-    check(app.state.plan_phase == "task", "/approve design 进入 task_phase")
+    check(app.state.run_state == "plan_review",
+          "editable run 进入 Plan 审阅")
     txt = all_text(app)
     check("Execution plan" in txt or "plan_control = editable" in txt, "显示可编辑执行计划")
     plan = app.pending_plan
@@ -185,7 +181,7 @@ def test_j2_editable_plan_and_partial_run():
     check(plan.selected_step == 2, "NORMAL j 可自动聚焦 editable plan 并下移")
     app._handle_plan_normal_key("\r")
     txt = all_text(app)
-    check("plan.step_updated" in txt and "Edit step" in txt, "NORMAL Enter 可编辑当前 plan step")
+    check("plan.action.removed" in txt, "NORMAL Enter 不再 inline 编辑当前 plan step")
     app.stream.add_op(__import__("devkit.op_builders", fromlist=["build_prompt_rendered"]).build_prompt_rendered())
     op_idx = len(app.stream.messages) - 1
     app.cursor_msg_idx = op_idx
@@ -193,22 +189,26 @@ def test_j2_editable_plan_and_partial_run():
     check(not handled and app.cursor_msg_idx == op_idx, "光标在 OP 上时 plan 快捷键不拦截瀑布流展开")
 
     app.dispatch("/run plan-add 'tdc citation_check min_sources=3'")
-    check(any(s.type == "tdc" and "citation_check" in s.target for s in app.pending_plan.steps),
-          "带引号 plan-add 能添加 tdc citation_check")
-    app.dispatch("/run plan-move 7 2")
-    app.dispatch("/run plan-del 2")
+    check("command.blocked" in all_text(app) or "run.command.removed" in all_text(app),
+          "run plan-add 不再执行旧计划修改")
+    app.dispatch("Other information")
+    app.dispatch("增加 citation_check min_sources=3 约束")
     txt = all_text(app)
-    check("plan.step_moved" in txt and "plan.step_deleted" in txt, "plan-move/plan-del 输出旅程文案")
+    check("plan.feedback.received" in txt and "citation_check" in txt,
+          "通过 Other information 对话补充计划约束")
 
-    app.dispatch("/run step 1")
+    app.dispatch("s")
+    check("plan.not_approved" in all_text(app), "Start execution 前不能单步")
+    app.dispatch("Start execution")
+    app.dispatch("s")
     check(app.state.run_state == "plan_paused", "/run step 后进入 plan_paused")
     txt = all_text(app)
-    check("plan.single_step" in txt and "knowledge_retrieval" in txt, "step 1 输出检索 OP")
-    app.dispatch("/run from 2")
+    check("plan.step.running" in txt and "knowledge_retrieval" in txt, "s 输出检索 OP")
+    app.dispatch("c")
     check(app.state.run_state == "waiting_prompt", "/run from 后完整续跑并等待下一轮")
     txt = all_text(app)
-    check("plan.partial_run" in txt and "workspace_snapshot" in txt and "run_end" in txt,
-          "from 输出 partial_run、workspace_snapshot 和 run_end")
+    check("plan.continue" in txt and "workspace_snapshot" in txt and "turn.completed" in txt,
+          "c 输出 plan.continue、workspace_snapshot 和 turn.completed")
 
 
 def test_session_exit_scope():

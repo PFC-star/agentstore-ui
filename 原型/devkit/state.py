@@ -42,16 +42,25 @@ class AppState:
 
     # 模式与运行
     edit_mode: str = "INSERT"             # INSERT / NORMAL
-    plan_control: str = "locked"          # none / locked / editable
+    plan_control: str = "none"            # none / locked / editable
+    approval_behavior: str = "confirm"    # auto / confirm / all
     capability_tier: str = "auto"         # basic / advanced / auto
+    run_mode_source: str = "run setup"    # run setup / explicit /run flags / explicit /mode
     workspace_default_mode: str = "versioned"
     run_state: str = "idle"               # idle / waiting_prompt / executing / waiting_approval / waiting_user / plan_review
     plan_phase: str = ""                  # requirement / design / task
     run_turn: int = 0
     auto_approved: List[str] = field(default_factory=list)  # 本会话自动放行的工具
     pending_new: Optional[Dict[str, Any]] = None             # line-based /new wizard block
+    pending_init: Optional[Dict[str, Any]] = None            # project init/repair wizard block
     pending_delete: Optional[Dict[str, Any]] = None          # deletion confirmation block
     pending_workspace: Optional[Dict[str, Any]] = None       # workspace wizard/confirm block
+    pending_test: Optional[Dict[str, Any]] = None            # project test picker block
+    pending_mcp: Optional[Dict[str, Any]] = None             # MCP add wizard/picker block
+    pending_tool_import: Optional[Dict[str, Any]] = None     # Tool import conflict picker block
+    pending_knowledge_add: Optional[Dict[str, Any]] = None   # Knowledge add conflict picker block
+    pending_editor: Optional[Dict[str, Any]] = None          # built-in editor block
+    pending_mode: Optional[Dict[str, Any]] = None            # Run Mode picker block
     current_page: str = "Project"
     current_scope: str = "project"          # project / page / run
 

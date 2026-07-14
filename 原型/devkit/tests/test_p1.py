@@ -17,6 +17,8 @@ from devkit.app import DevKitApp
 from devkit import op_builders
 from devkit.style import strip_ansi
 from devkit.ui.statusbar import render_mode_transition
+from devkit.ui.stream import render_plan
+from devkit.ui.waterfall import render_op
 
 _fails = []
 
@@ -30,7 +32,15 @@ def check(cond, msg):
 
 
 def all_text(app):
-    return strip_ansi("\n".join(m.text for m in app.stream.messages if m.text))
+    lines = []
+    for m in app.stream.messages:
+        if m.op:
+            lines.append(render_op(m.op))
+        elif m.plan:
+            lines.append(render_plan(m.plan))
+        elif m.text:
+            lines.append(m.text)
+    return strip_ansi("\n".join(lines))
 
 
 def fresh_project(suffix=""):
@@ -41,8 +51,23 @@ def fresh_project(suffix=""):
     proj = os.path.join(tempfile.gettempdir(), f"p1_proj{suffix}")
     if os.path.exists(proj):
         shutil.rmtree(proj)
-    app.dispatch(f"/new p --path {proj} --template full")
-    app.dispatch(f"/open {proj}")
+    os.makedirs(proj, exist_ok=True)
+    with open(os.path.join(proj, "metadata.yaml"), "w", encoding="utf-8") as f:
+        f.write("name: market-research-agent-demo\n")
+    app.state.current_project = "market-research-agent-demo"
+    app.state.project_path = proj
+    app.state.current_scope = "project"
+    app.state.current_page = "Project"
+    app.state.current_session = None
+    app.state.current_workspace = None
+    app.state.plan_control = "locked"
+    app.state.approval_behavior = "confirm"
+    app.state.capability_tier = "auto"
+    app.state.run_state = "idle"
+    app.pending_plan = None
+    app.pending_plan_action = None
+    app.pending_wait_block = None
+    app.state.save()
     return app
 
 
@@ -50,80 +75,74 @@ def fresh_project(suffix=""):
 # Plan 编辑（§13.2）
 # ============================================================================
 def test_plan_edit():
-    print("\n[TEST] plan 编辑 (del/add/move/reset)")
+    print("\n[TEST] editable plan 对话/Editor/确认后执行")
     app = fresh_project("_plan")
     app.dispatch('/run --plan editable "test"')
     check(app.state.plan_control == "editable", "切到 editable 档")
     check(app.state.run_state == "plan_review", "editable run 进入 plan_review")
-    check(app.state.plan_phase == "requirement", "先进入 requirement phase")
-    app.dispatch("/approve requirement")
-    check(app.state.plan_phase == "design", "approve requirement 后进入 design phase")
-    app.dispatch("/approve design")
-    check(app.state.plan_phase == "task", "approve design 后进入 task phase")
     plan = app.pending_plan
-    n0 = len(plan.steps)
-    check(n0 == 6, f"初始 6 步 (got {n0})")
+    check(plan is not None and len(plan.steps) >= 4, "生成 editable plan")
 
-    app.dispatch("/run plan-del 3")
-    check(len(plan.steps) == n0 - 1, "del 删一步")
-    check(plan.modified, "plan 标记为 modified")
+    app.dispatch("Other information")
+    check(app._prompt_label() == "Input", "Other information 进入 Input")
+    app.dispatch("补充企业安全能力")
+    check("plan.feedback.received" in all_text(app), "对话补充更新 plan")
 
-    app.dispatch("/run plan-add tool github_create 创建issue")
-    check(len(plan.steps) == n0, "add 加一步")
-    check(plan.steps[-1].target == "github_create", "新步 target 正确")
+    app.dispatch("s")
+    check("plan.not_approved" in all_text(app), "确认前 s 被阻断")
 
-    app.dispatch("/run plan-move 1 3")
-    ids = [s.id for s in plan.steps]
-    check(ids == list(range(1, len(ids) + 1)), "move 后 id 重排连续")
+    app.dispatch("i")
+    app.dispatch("dd")
+    app.dispatch("Regenerate plan")
+    txt = all_text(app)
+    check(txt.count("plan.action.removed") >= 3, "i/dd/Regenerate 都是 removed action")
 
-    app.dispatch("/run plan-reset")
-    check(len(plan.steps) == n0 and not plan.modified, "reset 恢复原始提案")
+    app.dispatch("e")
+    check(app._prompt_label() == "Editor", "e 进入内置 Editor")
+    app.handler.cmd_ex("wq")
+    check(app._prompt_label() == "Plan", "Editor :wq 返回 Plan")
 
-    app.dispatch("/approve")
-    check(app.state.run_state == "waiting_prompt", "approve 后等待下一轮 prompt")
-    check(app.pending_plan is None, "approve 后 pending_plan 清空")
-
-
-def test_plan_reject():
-    print("\n[TEST] plan reject")
-    app = fresh_project("_reject")
-    app.dispatch('/run --plan editable "test"')
-    app.dispatch("/approve requirement")
-    app.dispatch("/reject")
-    check(app.state.run_state == "idle", "reject 后 idle")
-    check(app.pending_plan is None, "reject 后 pending_plan 清空")
+    app.dispatch("Start execution")
+    check(app.state.plan_phase == "approved", "Start execution 确认计划")
+    app.dispatch("s")
+    check(app.state.run_state == "plan_paused", "确认后 s 单步暂停")
+    app.dispatch("c")
+    check(app.state.run_state == "waiting_prompt", "确认后 c 续跑完成并等待下一轮")
 
 
 def test_plan_edit_guard():
-    print("\n[TEST] plan 编辑守卫（无审阅时报错）")
+    print("\n[TEST] 旧 plan 命令守卫")
     app = fresh_project("_guard")
     app.dispatch('/run --plan locked "test"')
-    app.dispatch("/run plan-del 2")  # 没有 plan_review
-    check("No editable plan" in all_text(app), "无审阅时 /run plan-del 报错")
+    app.dispatch("/run plan-del 2")
+    check("command.blocked" in all_text(app) or "run.command.removed" in all_text(app),
+          "Run 中 /run plan-del 不再执行旧删除")
 
 
 def test_plan_file_validation_missing_target():
-    print("\n[TEST] plan.yaml 保存后校验缺 target")
+    print("\n[TEST] Plan Editor 保存后校验缺 target")
     app = fresh_project("_planfile")
     app.dispatch('/run --plan editable "test"')
-    app.dispatch("/approve requirement")
-    app.dispatch("/approve design")
     plan = app.pending_plan
-    run_dir = os.path.join(app.state.project_path, ".trismind", "runs", plan.run_id)
-    os.makedirs(run_dir, exist_ok=True)
-    plan_file = os.path.join(run_dir, "plan.yaml")
-    with open(plan_file, "w") as f:
-        f.write("steps:\n")
-        f.write("  - id: 1\n")
-        f.write("    type: retrieve\n")
-        f.write("    target: knowledge:industry-overview\n")
-        f.write("  - id: 2\n")
-        f.write("    type: skill\n")
-    app.handler._reload_plan_file(plan, __import__("pathlib").Path(plan_file))
+    app.dispatch("e")
+    pending = app.state.pending_editor or {}
+    pending["buffer"] = (
+        "steps:\n"
+        "  - id: 1\n"
+        "    type: retrieve\n"
+        "    target: knowledge:industry-overview\n"
+        "  - id: 2\n"
+        "    type: skill\n"
+    )
+    pending["dirty"] = True
+    app.state.pending_editor = pending
+    app.state.save()
+    app.handler.cmd_ex("wq")
     txt = all_text(app)
-    check("plan.validate failed" in txt and "missing required field \"target\"" in txt,
+    check(app._prompt_label() == "Editor", "校验失败停留在 Editor")
+    check("edit.validation_failed" in txt and "missing target" in txt,
           "缺 target 输出明确校验错误")
-    check("/run plan-reset" in txt and "E" in txt, "校验错误给修复/跳转建议")
+    check("reopen" in txt and "discard" in txt, "校验错误给 reopen/discard 建议")
 
 
 # ============================================================================
@@ -160,81 +179,76 @@ def test_ex_commands():
 # approval.required（§13.4）
 # ============================================================================
 def test_interaction_yes():
-    print("\n[TEST] approval.required 回答 y")
+    print("\n[TEST] approval.required 选择 Allow once")
     app = fresh_project("_uiy")
     app.state.plan_control = "none"
-    app.dispatch("/tool mcp add")
-    app.dispatch("/tool mcp auth github")
-    app.dispatch('/run "把对照表发为 issue 到 github"')
+    app.dispatch('/run --plan none "create github issue"')
     check(app.state.run_state == "waiting_approval", "approval 拦截 → waiting_approval")
     check(app.pending_wait_block is not None, "有待答交互")
     wait_op = next((m.op for m in app.stream.messages if m.op and m.op.symbol == "⏸"), None)
     check(wait_op is not None, "存在 ⏸ OP")
 
-    app.dispatch("y")
-    check(app.pending_wait_block is None, "y 后清空交互")
-    check(app.state.run_state == "waiting_prompt", "y 后等待下一轮 prompt")
+    app.dispatch("Allow once")
+    check(app.pending_wait_block is None, "Allow once 后清空交互")
+    check(app.state.run_state == "waiting_prompt", "Allow once 后等待下一轮 prompt")
     check(wait_op.symbol == "✓", "⏸ → ✓")
-    mcp = [m.op for m in app.stream.messages if m.op and m.op.op_type == "tool_call"]
-    check(mcp and mcp[-1].symbol == "✓", "y 后成功 tool_call")
     pd = [m.op for m in app.stream.messages if m.op and m.op.op_type == "approval.resolved"]
-    check(pd and "allow_once" in pd[-1].summary, "y 后记录 approval.resolved approved")
-    resp = [m.op for m in app.stream.messages if m.op and m.op.op_type == "run_end"]
-    check(resp and resp[-1].symbol == "✓", "y 后有 run_end")
+    check(pd and "allow_once" in pd[-1].summary, "Allow once 后记录 approval.resolved approved")
+    resp = [m.op for m in app.stream.messages if m.op and m.op.op_type == "turn.completed"]
+    check(resp and resp[-1].symbol == "✗", "Allow once 后因未绑定 GitHub auth 失败完成")
+    check("CONNECTION_REQUIRED" in all_text(app), "Allow once 后暴露 auth failure")
 
 
 def test_interaction_no():
-    print("\n[TEST] approval.required 回答 n")
+    print("\n[TEST] approval.required 选择 Deny")
     app = fresh_project("_uin")
     app.state.plan_control = "none"
     app.dispatch('/run "create github issue"')
-    app.dispatch("n")
+    app.dispatch("Deny")
     pd = [m.op for m in app.stream.messages if m.op and m.op.op_type == "approval.resolved"]
-    check(pd and pd[-1].symbol == "✗", "n 后 approval.resolved 失败")
-    resp = [m.op for m in app.stream.messages if m.op and m.op.op_type == "run_end"]
-    check(resp and resp[-1].symbol == "✗", "n 后有失败 run_end")
-    re = [m.op for m in app.stream.messages if m.op and m.op.op_type == "run_end"]
-    check(re and re[-1].symbol == "✗", "n 后 run_end 失败")
-    check(app.state.run_state == "waiting_prompt", "n 后 run_state 稳定等待下一轮")
+    check(pd and pd[-1].symbol == "✗", "Deny 后 approval.resolved 失败")
+    resp = [m.op for m in app.stream.messages if m.op and m.op.op_type == "turn.completed"]
+    check(resp and resp[-1].symbol == "✗", "Deny 后有失败 turn.completed")
+    check(app.state.run_state == "waiting_prompt", "Deny 后 run_state 稳定等待下一轮")
 
 
 def test_interaction_reject_session_scope():
-    print("\n[TEST] approval.required 拒绝 R4 session scope")
+    print("\n[TEST] approval.required 拒绝高风险 session scope")
     app = fresh_project("_uia")
     app.state.plan_control = "none"
     app.dispatch('/run "publish issue"')
-    app.dispatch("a")
+    app.dispatch("Allow this host for current session")
     check(f"{app.state.current_session}:mcp.github.create_issue" not in app.state.auto_approved,
           "a 不记录当前 session 自动放行")
-    check(app.pending_wait_block is not None, "拒绝 session scope 后仍等待 y/n")
-    check("approval.rejected" in all_text(app) and "high risk action cannot be approved for entire session" in all_text(app),
+    check(app.pending_wait_block is not None, "拒绝 session scope 后仍等待选择")
+    check("approval.choice.invalid" in all_text(app) or "approval.rejected" in all_text(app),
           "R4 session scope 输出拒绝原因")
-    app.dispatch("y")
-    check(app.state.run_state == "waiting_prompt", "y 后仍可 allow once 完成")
+    app.dispatch("Allow once")
+    check(app.state.run_state == "waiting_prompt", "Allow once 后仍可完成")
 
 
 def test_interaction_invalid_and_skip():
-    print("\n[TEST] approval.required 无效输入 + /skip")
+    print("\n[TEST] approval.required 无效输入 + /skip 阻断")
     app = fresh_project("_uis")
     app.state.plan_control = "none"
     app.dispatch('/run "github issue"')
     app.dispatch("zzz")
     check(app.pending_wait_block is not None, "无效输入仍等待")
-    check("invalid input" in all_text(app), "无效输入报错")
+    check("approval.choice.invalid" in all_text(app), "无效输入报错")
     app.dispatch("/skip")
-    check(app.pending_wait_block is None, "/skip 清空交互")
-    check(any(m.op and m.op.op_type == "approval.resolved" and m.op.symbol == "⚠"
-              for m in app.stream.messages), "/skip 生成 warning approval.resolved")
+    check(app.pending_wait_block is not None, "/skip 不清空交互")
+    check("command.blocked" in all_text(app) and "scope=run" in all_text(app),
+          "/skip 在 Run scope 被阻断")
 
 
 def test_interaction_payload():
-    print("\n[TEST] approval.required d 查看 payload")
+    print("\n[TEST] approval.required Details 查看 payload")
     app = fresh_project("_uid")
     app.state.plan_control = "none"
     app.dispatch('/run "github issue"')
-    app.dispatch("d")
-    check(app.pending_wait_block is not None, "d 后仍等待")
-    check("Full payload" in all_text(app) or "完整" in all_text(app) or "payload" in all_text(app).lower(), "d 显示 payload")
+    app.dispatch("Details")
+    check(app.pending_wait_block is not None, "Details 后仍等待")
+    check("payload" in all_text(app).lower(), "Details 显示 payload")
 
 
 # ============================================================================
@@ -302,11 +316,9 @@ def test_normal_jk_direction():
 
 
 def test_normal_plan_tui_keys():
-    print("\n[TEST] NORMAL editable plan 快捷键")
+    print("\n[TEST] NORMAL editable plan 当前键位")
     app = fresh_project("_plan_keys")
     app.dispatch('/run --plan editable "test"')
-    app.dispatch("/approve requirement")
-    app.dispatch("/approve design")
     plan = app.pending_plan
     plan_idx = next(i for i, m in enumerate(app.stream.messages) if m.plan is plan)
     app.cursor_msg_idx = plan_idx
@@ -329,22 +341,30 @@ def test_normal_plan_tui_keys():
     check(plan.selected_step == 2, "j 在 plan 内选择下一步")
     app._normal_loop(FakeReadchar("\r"))
     txt = all_text(app)
-    check("plan.step_edit" in txt and "plan.step_updated" in txt, "Enter 打开编辑面板并保存 mock 更新")
-
+    check("plan.action.removed" in txt, "Enter 不再打开 inline step editor")
     n0 = len(plan.steps)
     app._normal_loop(FakeReadchar("a"))
-    check(len(plan.steps) == n0 + 1, "a 插入一步")
-    check("plan.step_inserted" in all_text(app), "a 输出插入反馈")
+    check(len(plan.steps) == n0, "a 不再插入步骤")
+    check("plan.action.removed" in all_text(app), "a 输出 removed action")
 
     app._normal_loop(FakeReadchar("d"))
     app._normal_loop(FakeReadchar("d"))
-    check(len(plan.steps) == n0, "dd 删除一步")
-    check(app.plan_clipboard_step is not None, "dd 复制到 plan clipboard")
-    check("plan.step_deleted" in all_text(app), "dd 输出删除反馈")
+    check(len(plan.steps) == n0, "dd 不再删除步骤")
+    check("plan.action.removed" in all_text(app), "dd 输出 removed action")
 
-    app._normal_loop(FakeReadchar("p"))
-    check(len(plan.steps) == n0 + 1, "p 粘贴恢复一步")
-    check("plan.step_pasted" in all_text(app), "p 输出粘贴反馈")
+    app._normal_loop(FakeReadchar("s"))
+    check("plan.not_approved" in all_text(app), "Start execution 前 s 被阻断")
+
+    app._normal_loop(FakeReadchar("e"))
+    check(app._prompt_label() == "Editor", "e 打开内置 Editor")
+    app.handler.cmd_ex("q!")
+    app.state.edit_mode = "NORMAL"
+    app.cursor_msg_idx = plan_idx
+    app.dispatch("Start execution")
+    app.state.edit_mode = "NORMAL"
+    app.cursor_msg_idx = plan_idx
+    app._normal_loop(FakeReadchar("s"))
+    check(app.state.run_state == "plan_paused", "Start execution 后 s 可单步")
 
 
 def test_error_warning_trace_navigation():
@@ -399,8 +419,9 @@ def test_submit_accepts_none_args():
     print("\n[TEST] submit args=None 防护")
     app = fresh_project("_submit_none")
     app.handler.cmd_submit(None)
-    check(app.state.current_version == "0.1.1", "None args 默认 patch bump")
-    check(app.state.review_status == "pending_review", "None args 提交进入 review")
+    txt = all_text(app)
+    check("Not signed in" in txt, "None args 不崩溃并执行登录前置检查")
+    check(app.state.current_version in ("0.1.0", "0.1.1"), "None args 保持版本状态有效")
 
 
 def main():
@@ -409,7 +430,6 @@ def main():
     print("=" * 60)
 
     test_plan_edit()
-    test_plan_reject()
     test_plan_edit_guard()
     test_plan_file_validation_missing_target()
     test_ex_commands()

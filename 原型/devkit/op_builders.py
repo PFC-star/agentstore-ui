@@ -7,6 +7,21 @@
 from .models import OP, Node
 
 
+def _add_audit(op: OP, *, actor: str, action: str, resource: str, result: str,
+               capability: str = "", control_strategy: str = "") -> OP:
+    """Attach the structured audit tuple required by Run governance checks."""
+    audit = op.add_section("audit")
+    audit.leaf("actor", actor)
+    audit.leaf("action", action)
+    audit.leaf("resource", resource)
+    audit.leaf("result", result)
+    if capability:
+        audit.leaf("capability", capability)
+    if control_strategy:
+        audit.leaf("control_strategy", control_strategy)
+    return op
+
+
 def build_session_start(ts="09:42:00.112", model="claude-opus-4", temp="0.7") -> OP:
     op = OP(op_type="session_start", symbol="✓", label="session_start",
             duration="7ms", timestamp=ts, op_id="event_01")
@@ -125,6 +140,133 @@ def build_tool_call(ts="09:42:02.520", query="Cursor AI", label="tool.web_search
     return op
 
 
+def build_market_research_prepare(ts="09:42:42.260", region="US") -> OP:
+    op = OP(op_type="tool_call", symbol="▸", label="market_research_exporter.prepare",
+            summary=f"region={region} vendors=Cursor,GitHub Copilot,Claude Code",
+            duration="180ms", timestamp=ts, op_id="event_mr_prepare",
+            trace_ref=".trismind/runs/run_001/trace.jsonl#L72")
+    req = op.add_section("request")
+    req.leaf("region", region)
+    req.leaf("vendors", "Cursor, GitHub Copilot, Claude Code")
+    req.leaf("output_targets", "reports/ai-coding-assistants.md, data/pricing.csv, evidence/sources.jsonl")
+    op.add_section("tool_source", "tools/market_research_exporter/tool.py")
+    op.add_section("trace_ref", op.trace_ref)
+    _add_audit(op, actor="agent", action="tool.prepare",
+               resource="market_research_exporter", result="ready",
+               capability="workspace.write", control_strategy="effective_policy")
+    return op
+
+
+def build_network_approval_required(ts="09:42:42.640", target="https://cursor.com/pricing") -> OP:
+    host = target.replace("https://", "").split("/", 1)[0]
+    op = OP(op_type="approval.required", symbol="⏸", label="approval.required",
+            summary=f"network.http.get {host} waiting", timestamp=ts,
+            op_id="event_network_approval",
+            trace_ref=".trismind/runs/run_001/trace.jsonl#L76")
+    op.add_section("action", "network.http.get")
+    op.add_section("target", target)
+    op.add_section("control", "user_confirm")
+    op.add_section("policy", f"network.hosts.{host}.control")
+    payload = op.add_section("payload_summary")
+    payload.leaf("method", "GET")
+    payload.leaf("headers.authorization", "<redacted>")
+    payload.leaf("body", "<none>")
+    opts = op.add_section("options")
+    opts.leaf("Allow once", "fetch this URL only")
+    opts.leaf("Allow this host for current session", f"allow network.http.get for {host} in this session")
+    opts.leaf("Deny", "continue with local knowledge and source gaps")
+    opts.leaf("Details", "show policy and payload")
+    op.add_section("default", "(none)")
+    op.inline_hint = ["Approval ▸ choose Allow once, Allow this host for current session, Deny, or Details; no default selection"]
+    _add_audit(op, actor="system", action="approval.required",
+               resource=f"network.http.get {host}", result="waiting",
+               capability="network.http.get", control_strategy="user_confirm")
+    return op
+
+
+def build_network_approval_resolved(ts="09:42:48.000", choice="allow_once",
+                                    target="https://cursor.com/pricing") -> OP:
+    denied = choice == "deny"
+    host_scope = choice == "session_host"
+    host = target.replace("https://", "").split("/", 1)[0]
+    symbol = "✗" if denied else "✓"
+    result = "denied" if denied else "granted"
+    summary_choice = "denied" if denied else "allow_host_session" if host_scope else "allow_once"
+    op = OP(op_type="approval.resolved", symbol=symbol, label="approval.resolved",
+            summary=f"network.http.get {host} {summary_choice}", timestamp=ts,
+            op_id="event_network_approval_resolved",
+            trace_ref=".trismind/runs/run_001/trace.jsonl#L80")
+    op.add_section("policy_ref", f"trismind/generated/effective_policy.yaml#network.hosts.{host}")
+    op.add_section("rule_matched", "network.http.get → user_confirm")
+    op.add_section("user_choice", summary_choice)
+    op.add_section("scope", f"{host}@session" if host_scope else "once" if not denied else "none")
+    op.add_section("target", target)
+    op.add_section("trace_ref", op.trace_ref)
+    _add_audit(op, actor="developer", action="approval.resolve",
+               resource=f"network.http.get {host}", result=result,
+               capability="network.http.get", control_strategy="user_confirm")
+    return op
+
+
+def build_network_http_get(ts="09:42:48.180", target="https://cursor.com/pricing") -> OP:
+    host = target.replace("https://", "").split("/", 1)[0]
+    op = OP(op_type="tool_call", symbol="✓", label="network.http.get",
+            summary=target, duration="310ms", timestamp=ts,
+            op_id=f"event_http_{host.replace('.', '_')}",
+            trace_ref=".trismind/runs/run_001/trace.jsonl#L84")
+    req = op.add_section("request")
+    req.leaf("url", target)
+    req.leaf("method", "GET")
+    req.leaf("auth", "<redacted>")
+    resp = op.add_section("response")
+    resp.leaf("status", "200 OK")
+    resp.leaf("content_type", "text/html")
+    resp.leaf("source_type", "official pricing page")
+    op.add_section("trace_ref", op.trace_ref)
+    _add_audit(op, actor="agent", action="network.http.get",
+               resource=host, result="200 OK",
+               capability="network.http.get", control_strategy="user_confirm")
+    return op
+
+
+def build_source_gap(ts="09:42:48.220", vendor="Cursor") -> OP:
+    op = OP(op_type="source.gap", symbol="⚠", label="source.gap",
+            summary=f"{vendor} official pricing page not fetched",
+            timestamp=ts, op_id=f"event_source_gap_{vendor.lower()}",
+            trace_ref=".trismind/runs/run_001/trace.jsonl#L86")
+    op.add_section("vendor", vendor)
+    op.add_section("reason", "official pricing page not fetched")
+    op.add_section("fallback", f"knowledge/vendor-notes/{vendor.lower().replace(' ', '-')}.md")
+    op.add_section("trace_ref", op.trace_ref)
+    _add_audit(op, actor="agent", action="source.gap",
+               resource=vendor, result="fallback",
+               capability="fact_consistency")
+    return op
+
+
+def build_market_research_export_report(ts="09:42:53.520", warnings=0) -> OP:
+    summary = "reports=markdown,csv,evidence"
+    if warnings:
+        summary += f" warnings={warnings}"
+    op = OP(op_type="tool_call", symbol="✓", label="market_research_exporter.export_report",
+            summary=summary, duration="420ms", timestamp=ts,
+            op_id="event_mr_export",
+            trace_ref=".trismind/runs/run_001/trace.jsonl#L96")
+    args = op.add_section("args")
+    args.leaf("output_dir", "workspace/output")
+    args.leaf("basename", "ai-coding-assistants")
+    args.leaf("format", "markdown_csv_evidence")
+    wrote = op.add_section("wrote", " (3)")
+    wrote.leaf("reports/ai-coding-assistants.md", "markdown")
+    wrote.leaf("data/pricing.csv", "csv")
+    wrote.leaf("evidence/sources.jsonl", "jsonl")
+    op.add_section("trace_ref", op.trace_ref)
+    _add_audit(op, actor="agent", action="tool.execute",
+               resource="market_research_exporter.export_report", result="artifacts_created",
+               capability="workspace.write", control_strategy="effective_policy")
+    return op
+
+
 def build_mcp_tool_call(ts="09:42:01.058", failed=True) -> OP:
     sym = "✗" if failed else "✓"
     op = OP(op_type="tool_call", symbol=sym, label="tool.mcp.github.create_issue",
@@ -138,7 +280,7 @@ def build_mcp_tool_call(ts="09:42:01.058", failed=True) -> OP:
     req.leaf("repo", "alice/agent-bench")
     req.leaf("title", '"[Bench] AI 编程助手 竞品对照表"')
     req.leaf("labels", "[bench, auto]")
-    req.leaf("body", "(2.1 KB, from ws_001/comparison-table.md)")
+    req.leaf("body", "(3.4 KB, from ws_001/reports/ai-coding-assistants.md)")
     if failed:
         # 完整错误诊断（§13.5）
         diag = op.add_section("diagnosis")
@@ -166,7 +308,7 @@ def build_mcp_tool_call(ts="09:42:01.058", failed=True) -> OP:
 def build_approval_resolved(ts="09:42:08.320", choice="y", scope="once") -> OP:
     """approval.resolved 审计事件（§13.1 / §13.4）。
 
-    choice: y/a/n/skip, scope: once/tool@session/target@session/none.
+    choice: y/n, scope: once/none.
     """
     denied = choice == "n"
     skipped = choice == "skip"
@@ -207,6 +349,10 @@ def build_approval_resolved(ts="09:42:08.320", choice="y", scope="once") -> OP:
         op.inline_hint = ["approval skipped, continuing without GitHub write"]
     op.add_section("history", history)
     op.add_section("trace_ref", op.trace_ref)
+    result = "denied" if denied else "skipped" if skipped else "granted"
+    _add_audit(op, actor="developer", action="approval.resolve",
+               resource="tool.mcp.github.create_issue", result=result,
+               capability="ticket.create", control_strategy="user_confirm")
     return op
 
 
@@ -236,9 +382,14 @@ def build_tdc_decision(ts="09:42:09.120") -> OP:
             summary="output_validation     pass", timestamp=ts, op_id="event_08",
             trace_ref=".trismind/runs/run_001/trace.jsonl#L102")
     op.add_section("check_result", "pass")
+    tdc = op.add_section("tdc")
+    tdc.leaf("dod", "pass")
+    tdc.leaf("role_constraints", "pass")
+    tdc.leaf("fact_consistency", "pass")
+    tdc.leaf("semantic_redlines", "pass")
     dod = op.add_section("DoD")
-    dod.leaf("artifact_exists", "comparison-table.md ✓")
-    dod.leaf("format", "markdown table ✓")
+    dod.leaf("artifact_exists", "reports/ai-coding-assistants.md ✓")
+    dod.leaf("format", "markdown report + CSV ✓")
     role = op.add_section("role_constraints")
     role.leaf("agent_scope", "market research only ✓")
     facts = op.add_section("fact_consistency")
@@ -253,27 +404,42 @@ def build_tdc_decision(ts="09:42:09.120") -> OP:
     rules.leaf("facts.source_links_required", "pass")
     rules.leaf("redline.external_write_requires_approval", "pass")
     op.add_section("action", "continue")
-    op.add_section("developer_reason", "All required artifacts and governance checks passed; continue to run_end.")
+    op.add_section("developer_reason", "All required artifacts and governance checks passed; continue to turn.completed.")
     op.add_section("trace_ref", op.trace_ref)
+    _add_audit(op, actor="system", action="tdc.check",
+               resource="sess_001/turn_1", result="pass",
+               capability="governance.tdc")
     return op
 
 
-def build_file_write(ts="09:42:09.240", filename="comparison-table.md") -> OP:
+def build_file_write(ts="09:42:09.240", filename="reports/ai-coding-assistants.md") -> OP:
     op = OP(op_type="file_write", symbol="✓", label="file_write",
             summary=filename, duration="12ms", timestamp=ts, op_id="event_09",
             trace_ref=".trismind/runs/run_001/trace.jsonl#L105")
     op.add_section("path", f"workspace/output/{filename}")
-    op.add_section("size", "2.1 KB")
+    op.add_section("size", "3.4 KB" if filename.endswith(".md") else "0.7 KB")
     op.add_section("mode", "create (file did not exist)")
-    op.add_section("diff_summary", "+42 lines")
+    op.add_section("diff_summary", "+64 lines" if filename.endswith(".md") else "+18 lines")
     preview = op.add_section("preview", " (first 5 lines)")
-    preview.leaf("│ # 竞品对照表 — AI 编程助手")
-    preview.leaf("│")
-    preview.leaf("│ | 产品 | 定位 | 定价 | 亮点 | 链接 |")
-    preview.leaf("│ | ---- | ---- | ---- | ---- | ---- |")
-    preview.leaf("│ | Cursor | IDE-native | $20/mo | Multi-edit | cursor.com |")
+    if filename.endswith(".csv"):
+        preview.leaf("│ vendor,plan,price,currency,source")
+        preview.leaf("│ Cursor,Pro,20,USD,https://cursor.com/pricing")
+        preview.leaf("│ GitHub Copilot,Individual,10,USD,https://github.com/features/copilot")
+        preview.leaf("│ Claude Code,Pro,20,USD,https://anthropic.com/claude-code")
+    elif filename.endswith(".jsonl"):
+        preview.leaf("│ {\"url\":\"https://cursor.com/pricing\",\"claim\":\"Cursor Pro is priced at $20/mo\"}")
+        preview.leaf("│ {\"url\":\"https://github.com/features/copilot\",\"claim\":\"Copilot Individual is priced at $10/mo\"}")
+    else:
+        preview.leaf("│ # AI Coding Assistants Market Research")
+        preview.leaf("│")
+        preview.leaf("│ | Product | Positioning | Pricing | Differentiator | Source |")
+        preview.leaf("│ | ---- | ---- | ---- | ---- | ---- |")
+        preview.leaf("│ | Cursor | IDE-native AI editor | $20/mo | Multi-file edits | cursor.com/pricing |")
     op.add_section("write_time", "12ms")
     op.add_section("trace_ref", op.trace_ref)
+    _add_audit(op, actor="agent", action="workspace.write",
+               resource=f"workspace/output/{filename}", result="created",
+               capability="workspace.write", control_strategy="effective_policy")
     return op
 
 
@@ -284,11 +450,15 @@ def build_workspace_snapshot(ts="09:42:09.420", workspace="ws_001", version="v3"
     op.add_section("workspace", workspace)
     op.add_section("mode", "versioned")
     op.add_section("version", version)
+    op.add_section("workspace.snapshot_id", version)
     files = op.add_section("files", " (3)")
-    files.leaf("workspace/output/comparison-table.md", "created")
-    files.leaf("workspace/output/metadata.json", "created")
-    files.leaf("workspace/output/summary.txt", "created")
+    files.leaf("workspace/output/reports/ai-coding-assistants.md", "created")
+    files.leaf("workspace/output/data/pricing.csv", "created")
+    files.leaf("workspace/output/evidence/sources.jsonl", "created")
     op.add_section("trace_ref", op.trace_ref)
+    _add_audit(op, actor="system", action="workspace.snapshot",
+               resource=workspace, result=version,
+               capability="workspace.versioned")
     return op
 
 
@@ -313,67 +483,88 @@ def build_approval_required(ts="09:42:01.099", waiting=True) -> OP:
     payload = op.add_section("payload_summary")
     payload.leaf("repo", "alice/market-research-agent")
     payload.leaf("title", '"AI 编程助手竞品对照表"')
-    payload.leaf("body", "from ws_001/comparison-table_v2.md, 3.4 KB")
+    payload.leaf("body", "from ws_001/reports/ai-coding-assistants.md, 3.4 KB")
     opts = op.add_section("options")
-    opts.leaf("y", "Allow once")
-    opts.leaf("n", "Deny")
-    opts.leaf("a", "Allow tool@session")
-    opts.leaf("t", "Allow target@session")
-    opts.leaf("d", "Show full payload")
+    opts.leaf("Allow once", "approve this one tool call")
+    opts.leaf("Deny", "return to run without a reason command")
+    opts.leaf("Details", "show full payload")
     op.add_section("timeout", "none (manual input required)")
     op.add_section("default", "(none)")
     op.add_section("context", "external write requires approval before tool execution")
+    _add_audit(op, actor="system", action="approval.required",
+               resource="mcp.github.create_issue", result="waiting",
+               capability="ticket.create", control_strategy="user_confirm")
     if waiting:
-        op.inline_hint = ["[y] Allow once  [a] tool@session  [t] target@session  [n] Deny  [d] payload"]
+        op.inline_hint = ["Approval ▸ choose Allow once, Deny, or Details; no default selection"]
     return op
 
 
-def build_result_run_end(ts="09:42:29.900", failed=False, turn=1) -> OP:
+def build_result_turn_completed(ts="09:42:29.900", failed=False, turn=1) -> OP:
     symbol = "✗" if failed else "✓"
-    summary = f"(turn {turn}) no deliverable generated" if failed else f"(turn {turn}) comparison table ready"
-    op = OP(op_type="run_end", symbol=symbol, label="run_end",
+    summary = f"turn={turn} no deliverable generated" if failed else f"turn={turn} artifacts=3"
+    op = OP(op_type="turn.completed", symbol=symbol, label="turn.completed",
             summary=summary, duration="420ms", timestamp=ts, op_id="event_98",
             trace_ref=".trismind/runs/run_001/trace.jsonl#L118")
-    op.inline_hint = ["final answer: comparison-table.md / metadata.json / summary.txt"
+    op.inline_hint = ["final answer: reports/ai-coding-assistants.md / data/pricing.csv / evidence/sources.jsonl"
                       if not failed else "final answer: stopped before external publish"]
     op.add_section("status", "failed" if failed else "succeeded")
     op.add_section("message", (
-        "已生成 AI 编程助手竞品对照表，并写入 workspace/output/comparison-table.md"
+        "已生成 AI coding assistants market research report，并写入 workspace/output/reports/ai-coding-assistants.md"
         if not failed else
         "GitHub issue 未创建，外部写入被拒绝；本地产物未继续发布。"
     ))
     op.add_section("tokens", "output=612 total=4,820" if not failed else "output=96 total=1,340")
+    budget = op.add_section("budget")
+    budget.leaf("max_turns", "8")
+    budget.leaf("max_tool_calls", "50")
+    budget.leaf("max_cost", "$2.00")
+    budget.leaf("used_tool_calls", "8" if not failed else "2")
     arts = op.add_section("artifacts", " (3)" if not failed else " (0)")
     if not failed:
-        arts.leaf("comparison-table.md", "workspace/output/comparison-table.md")
-        arts.leaf("metadata.json", "workspace/output/metadata.json")
-        arts.leaf("summary.txt", "workspace/output/summary.txt")
+        arts.leaf("reports/ai-coding-assistants.md", "workspace/output/reports/ai-coding-assistants.md")
+        arts.leaf("data/pricing.csv", "workspace/output/data/pricing.csv")
+        arts.leaf("evidence/sources.jsonl", "workspace/output/evidence/sources.jsonl")
     else:
         arts.leaf("(none)", "run stopped before publish result")
     nxt = op.add_section("next")
     if not failed:
         nxt.leaf("/artifacts", "list generated files")
-        nxt.leaf("/test new", "freeze this run as a test case")
-        nxt.leaf("/submit --bump patch", "submit for review")
+        nxt.leaf("/diff", "inspect current run changes")
+        nxt.leaf("plain text", "continue with a follow-up prompt")
     else:
         nxt.leaf("E", "jump to the blocking OP")
         nxt.leaf("T", "open trace for selected OP")
-        nxt.leaf("/run --retry", "retry after fixing the issue")
+        nxt.leaf("plain text", "retry with a follow-up prompt after fixing the issue")
+    if not failed:
+        op.add_section("workspace.snapshot_id", "snap_005")
     op.add_section("trace_ref", op.trace_ref)
+    _add_audit(op, actor="system", action="turn.complete",
+               resource=f"sess_001/turn_{turn}",
+               result="failed" if failed else "completed")
     return op
 
 
 def build_assistant_response(ts="09:42:29.900", failed=False) -> OP:
     """Backward-compatible alias for older tests/call sites."""
-    return build_result_run_end(ts=ts, failed=failed)
+    return build_result_turn_completed(ts=ts, failed=failed)
 
 
-def build_run_end(ts="09:42:30.580", turn=1, failed=False) -> OP:
+def build_result_run_end(ts="09:42:29.900", failed=False, turn=1) -> OP:
+    """Backward-compatible alias. New code should use build_result_turn_completed."""
+    return build_result_turn_completed(ts=ts, failed=failed, turn=turn)
+
+
+def build_turn_completed(ts="09:42:30.580", turn=1, failed=False) -> OP:
     if failed:
-        op = OP(op_type="run_end", symbol="✗", label="run_end",
-                summary=f"(turn {turn})", duration="errors=2", timestamp=ts,
+        op = OP(op_type="turn.completed", symbol="✗", label="turn.completed",
+                summary=f"turn={turn}", duration="errors=2", timestamp=ts,
                 op_id="event_99", trace_ref=".trismind/runs/run_001/trace.jsonl#L130")
         op.add_section("status", "failed")
+        budget = op.add_section("budget")
+        budget.leaf("max_turns", "8")
+        budget.leaf("max_tool_calls", "50")
+        budget.leaf("max_cost", "$2.00")
+        budget.leaf("used_tool_calls", "2")
         errs = op.add_section("errors", " (2)")
         errs.leaf("[09:42:15.200] ✗ tool.web_search", "NETWORK_ERROR")
         errs.leaf("[09:42:18.450] ✗ tool.mcp.github.create_issue", "USER_DENIED")
@@ -382,11 +573,13 @@ def build_run_end(ts="09:42:30.580", turn=1, failed=False) -> OP:
         suggested = op.add_section("suggested")
         suggested.leaf("E", "jump to first error")
         suggested.leaf("/diff", "inspect partial changes")
-        suggested.leaf("/run --retry", "retry after fixing the issue")
+        suggested.leaf("plain text", "retry with a follow-up prompt after fixing the issue")
         op.add_section("trace_ref", op.trace_ref)
+        _add_audit(op, actor="system", action="turn.complete",
+                   resource=f"sess_001/turn_{turn}", result="failed")
     else:
-        op = OP(op_type="run_end", symbol="✓", label="run_end",
-                summary=f"(turn {turn})", duration="18.4s tokens=4,820 cost=$0.06",
+        op = OP(op_type="turn.completed", symbol="✓", label="turn.completed",
+                summary=f"turn={turn} artifacts=3", duration="18.4s tokens=4,820 cost=$0.06",
                 timestamp=ts, op_id="event_99",
                 trace_ref=".trismind/runs/run_001/trace.jsonl#L130")
         state = op.add_section("session_state")
@@ -398,17 +591,28 @@ def build_run_end(ts="09:42:30.580", turn=1, failed=False) -> OP:
         budget.leaf("cost", "$0.06 / $2.00")
         budget.leaf("tool_calls", "8 / 50")
         budget.leaf("max_iterations", "1 / 8")
+        budget.leaf("max_turns", "8")
+        budget.leaf("max_tool_calls", "50")
+        budget.leaf("max_cost", "$2.00")
+        op.add_section("workspace.snapshot_id", "snap_005")
         op.add_section("termination_reason", "completed")
         arts = op.add_section("artifacts", " (3)")
-        arts.leaf("comparison-table.md", "2.1 KB")
-        arts.leaf("metadata.json", "0.4 KB")
-        arts.leaf("summary.txt", "0.8 KB")
+        arts.leaf("reports/ai-coding-assistants.md", "3.4 KB")
+        arts.leaf("data/pricing.csv", "0.7 KB")
+        arts.leaf("evidence/sources.jsonl", "1.1 KB")
         suggested = op.add_section("suggested")
-        suggested.leaf("/open ws_001/comparison-table.md", "查看产物")
-        suggested.leaf("/test new", "为本次输入固化测试")
-        suggested.leaf('/run "..."', "换一组输入再跑")
+        suggested.leaf("/artifacts", "查看本轮产物")
+        suggested.leaf("/diff", "查看本轮改动")
+        suggested.leaf("plain text", "继续输入下一轮 prompt")
         op.add_section("trace_ref", op.trace_ref)
+        _add_audit(op, actor="system", action="turn.complete",
+                   resource=f"sess_001/turn_{turn}", result="completed")
     return op
+
+
+def build_run_end(ts="09:42:30.580", turn=1, failed=False) -> OP:
+    """Backward-compatible alias. New code should use build_turn_completed."""
+    return build_turn_completed(ts=ts, turn=turn, failed=failed)
 
 
 def build_warning_op(ts="09:42:15.000", op_type="tool_call", label="tool.web_search") -> OP:
@@ -449,10 +653,12 @@ def build_j1_run_trace(prompt: str = "") -> list:
         # table_composer skill
         build_skill_call(ts="09:42:08.000", name="table_composer", duration="1.0s"),
         build_tdc_decision(),
-        build_file_write(),
+        build_file_write(ts="09:42:09.240", filename="reports/ai-coding-assistants.md"),
+        build_file_write(ts="09:42:09.300", filename="data/pricing.csv"),
+        build_file_write(ts="09:42:09.360", filename="evidence/sources.jsonl"),
         build_workspace_snapshot(),
         build_plan_context_compacted(),
-        build_run_end(),
+        build_turn_completed(),
     ]
 
 
@@ -489,12 +695,14 @@ def build_rich_j1_trace(prompt: str = "") -> list:
         # Phase 6: Composition
         build_skill_call(ts="09:42:08.000", name="table_composer", duration="1.0s"),
         build_tdc_decision(),
-        build_file_write(),
+        build_file_write(ts="09:42:09.240", filename="reports/ai-coding-assistants.md"),
+        build_file_write(ts="09:42:09.300", filename="data/pricing.csv"),
+        build_file_write(ts="09:42:09.360", filename="evidence/sources.jsonl"),
         build_workspace_snapshot(),
         build_plan_context_compacted(),
 
         # Phase 7: Completion
-        build_run_end(),
+        build_turn_completed(),
     ]
 
     # Phase 分组定义（phase_name, start_idx, end_idx）
@@ -504,8 +712,8 @@ def build_rich_j1_trace(prompt: str = "") -> list:
         ("Research & Data Collection", 3, 6),
         ("External Auth Required", 7, 9),
         ("Content Fetching", 10, 11),
-        ("Composition", 12, 16),
-        ("Completion", 17, 17),
+        ("Composition", 12, 18),
+        ("Completion", 19, 19),
     ]
 
     return phases, ops

@@ -7,7 +7,7 @@
 这个 demo 按“谁编辑、怎么编辑、逻辑职责”拆分配置。
 
 - `metadata.yaml`：开发者主要编辑入口，只放最小产品描述和 Agent 装配入口。每个字段都带注释。
-- `trismind/project.yaml`：开发者可编辑的项目级源配置，保存作者名、组织和全局变量名。
+- `trismind/config.yaml`：开发者可编辑的项目级运行配置，保存变量、模型默认值、run 默认值和 env 引用。
 - `trismind/generated/`：DevKit 生成的只读配置目录，包含 `agent.yaml`、`effective_policy.yaml`、`mcp/<server>.yaml` 和 generated tool contracts。不要手动编辑，使用 `/sync` 或 `/build` 更新。
 - `trismind/policy.yaml`：开发者可手动编辑的权限策略。只控制能力权限和网络策略，不控制具体工具启用，也不控制 workspace 挂载路径。
 - `trismind/config.toml`：本地项目索引和 UI 默认配置。
@@ -20,7 +20,7 @@
 ## 推荐阅读顺序
 
 1. 先看 `metadata.yaml`，理解开发者需要维护的最小产品信息。
-2. 再看 `trismind/project.yaml` 和 `trismind/policy.yaml`，理解开发者可编辑源配置。
+2. 再看 `trismind/config.yaml` 和 `trismind/policy.yaml`，理解开发者可编辑源配置。
 3. 然后看 `trismind/generated/agent.yaml` 和 `trismind/generated/mcp/github.yaml`，理解 DevKit 生成的 Agent 装配和 MCP 外部工具暴露边界。
 4. 最后看 `skills/`、`tools/`、`test/` 和 `workspace/output/`，分别对应能力实现、工具契约、测试用例和示例产物。
 
@@ -30,7 +30,7 @@
 /open market-research-agent-demo
 /prompt list
 /prompt render-preview system
-/doctor
+/validate
 /run --plan editable "做一份 AI 编程助手竞品分析"
 行业=AI编程助手 竞品=Cursor,Copilot,Claude Code 输出=Markdown表格 维度=定位,功能,定价,亮点,官网链接
 /approve design
@@ -41,7 +41,7 @@
 ## Structure
 
 - `metadata.yaml` defines the developer-editable Agent metadata.
-- `trismind/project.yaml` defines developer-editable project-level source values.
+- `trismind/config.yaml` defines developer-editable project-level variables, model defaults, run defaults, and env references.
 - `trismind/generated/agent.yaml` groups platform-managed Agent assembly.
 - `trismind/generated/mcp/<server>.yaml` defines one generated MCP server/export boundary per server; policy controls live in `trismind/policy.yaml`.
 - `trismind/policy.yaml` defines capability permissions and network policy.

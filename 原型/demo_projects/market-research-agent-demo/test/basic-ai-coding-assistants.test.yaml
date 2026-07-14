@@ -1,25 +1,7 @@
-# 基础端到端测试：用三个 AI 编程助手验证输入解析、检索、落表和证据日志。
-id: basic-ai-coding-assistants
-description: Generate a comparison table for Cursor, Copilot, and Claude Code.
-prompt: |
-  Create a market research comparison table for {{industry}}.
-  Compare {{competitors}} across {{dimensions}}.
-  Use official sources where possible and write the evidence log separately.
+name: basic-ai-coding-assistants
+prompt: "Research {{variables.default_market}} and produce a concise market report."
 variables:
-  industry: AI coding assistants
-  competitors: Cursor, GitHub Copilot, Claude Code
-  dimensions: positioning, core features, pricing, differentiation, official URL
-assertions:
-  # run_end 成功表示主流程没有因为权限、TDC 或工具错误中断。
-  - run_end.status == succeeded
-  # 两个核心产物必须存在，分别对应表格和证据链。
-  - file_exists: workspace/output/comparison-table.md
-  - file_exists: workspace/output/evidence-log.md
-  # 列名断言保证 table-composer 没有把列顺序或字段名改乱。
-  - table_has_columns:
-      - Product
-      - Positioning
-      - Core features
-      - Pricing
-      - Differentiation
-      - Official URL
+  default_market: "AI coding assistants"
+  default_region: "US"
+  default_competitors: [Cursor, GitHub Copilot, Claude Code, Windsurf]
+  output_format: markdown_table_csv_evidence

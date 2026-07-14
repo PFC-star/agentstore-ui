@@ -1,0 +1,15 @@
+name: local_docs
+transport: stdio
+url: 
+command: node
+args: ["./mcp/local-docs-server.js"]
+cwd: .
+env:
+  DOCS_ROOT: knowledge
+env_allowlist:
+  - DOCS_ROOT
+tools:
+  local_docs.search:
+    capabilities: [web.read]
+    control: auto_permissions
+    methods: [GET]

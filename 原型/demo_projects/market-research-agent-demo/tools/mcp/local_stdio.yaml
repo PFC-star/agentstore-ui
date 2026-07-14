@@ -1,0 +1,15 @@
+name: local_stdio
+transport: stdio
+url: 
+command: ./mcp/local-docs-server.js
+args: ["back"]
+cwd: .
+env:
+  DOCS_ROOT: knowledge
+env_allowlist:
+  - DOCS_ROOT
+tools:
+  local_stdio.search:
+    capabilities: [web.read]
+    control: auto_permissions
+    methods: [GET]

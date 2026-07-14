@@ -1,0 +1,9 @@
+retrieval:
+  top_k: 10
+  score_threshold: 0.75
+  retrieval_mode: hybrid
+  max_chunks: 5
+  use_chat_history: true
+rerank:
+  enabled: true
+  top_n: 5

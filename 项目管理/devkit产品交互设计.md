@@ -10,7 +10,7 @@
 - 明确 agent.yaml 自动生成与可编辑边界
 - Tool/Skill 源码与引用分离，完善项目结构
 - Workspace 模式重构为 versioned/direct/readonly
-- 删除独立 /plan 命令，整合到 /run 参数
+- 项目层 `/run --plan` 仅作为启动前参数；进入 Run 后使用 `/mode` 进入 Run 模式选择面板
 - 完善 Prompts 管理命令体系
 - 瀑布流设计优化（删除 sub_ops，简化 OPs）
 - MCP 命令归入 /tool 子命令体系
@@ -39,10 +39,10 @@
 | 中断语义 | `Ctrl+C` / `/exit` 并列 | `Esc` 清空 / `Esc Esc` 倒回 / `Ctrl+C` 一次中断 + 二次退出 / `Ctrl+D` 空输入退出 |
 | 启动方式 | `trismind` → 欢迎 → 选项目 | `trismind` 自动识别 cwd / `--resume` / `<name>` 直达 |
 | 完成提示 | 无 | Bell + 终端徽章 |
-| 长任务恢复 | 无 | `/resume`（必备核心命令） |
+| 长任务恢复 | 无 | 由 Run/session setup 承接，项目层不展示 `/resume` 主命令 |
 | 命令补全 UI | 仅"高亮 / 不高亮" | **fzf 风内联下拉 + 描述 + 模糊匹配 + 参数提示** |
 | Waterfall 键位 | 部分待定 | 全部定死，**避开瀑布流原型的 `:` 命令前缀** |
-| `/configure` | 与 `/init` 概念重叠 | 删除，编辑改用 `/edit <file>`，检查归 `/doctor` |
+| `/configure` | 与 `/init` 概念重叠 | 删除，编辑改用 `/edit <file>`，检查归 `/validate` |
 
 ---
 
@@ -71,7 +71,7 @@
 - 不做 workspace 超时 / 自动清理 / 存储生命周期提示
 - 不做多人协作、身份分层、反馈复现
 - 不做页面化配置中心（`/configure` 删除）
-- **不做任何 AI 辅助开发能力**（不做 AI 改文件、不做 AI 提案、不做 AI 修复测试、不做 `/ai` 命令）。DevKit 只提供 Agent 工程骨架、运行、测试、提交、查 trace、改 mcp/auth 等纯工具能力；开发者编辑 `metadata.yaml`、`trismind/project.yaml`、`trismind/policy.yaml`、skill、tool 和 `prompts/system.md`，generated `agent.yaml` 由平台同步生成
+- **不做任何 AI 辅助开发能力**（不做 AI 改文件、不做 AI 提案、不做 AI 修复测试、不做 `/ai` 命令）。DevKit 只提供 Agent 工程骨架、运行、测试、提交、查 trace、改 mcp/auth 等纯工具能力；开发者编辑 `metadata.yaml`、`trismind/config.yaml`、`trismind/policy.yaml`、skill、tool、`tools/mcp/*.yaml` 和 `prompts/system.md`，generated `agent.yaml` 由平台同步生成
 
 ---
 
@@ -82,14 +82,14 @@
 ```text
 ┌─────────────────────────────────────────────────────────────────────┐
 │ TrisMind DevKit · market-research-agent · sess_042 · ws_008:v      │  ← Topbar (固定)
-│ Online · dev@example.com · ctx 41% · $0.12 · plan:locked            │
+│ Online · dev@example.com · ctx 41% · $0.12 · plan:locked · approval:confirm · capability:auto │
 ├─────────────────────────────────────────────────────────────────────┤
 │                                                                      │
 │   [09:42:00] ✓ session_start  project=market-research-agent          │
 │   [09:42:00] ✓ prompt_rendered  scope=agent layers=7                 │  ← Stream (滚动)
 │   [09:42:00] ▸ knowledge_retrieval  top_k=8 hits=6                   │
 │   [09:42:01] ✗ mcp.github.create_issue  CONNECTION_REQUIRED          │
-│   [09:42:01] ⏸ approval.required Allow GitHub auth? [y/n]            │
+│   [09:42:01] ⏸ approval.required  next=Approval ▸                   │
 │                                                                      │
 ├─────────────────────────────────────────────────────────────────────┤
 │ -- INSERT --                                                         │  ← Statusbar
@@ -111,13 +111,13 @@
 | 字段 | 更新频率 | 触发条件 | 色彩规则 |
 |---|---|---|---|
 | 项目名 | 静态 | 仅在 `/new` `/open` 时变化 | 白色 |
-| session | 静态 | 仅在 `/run` 新建或 `/resume` 时变化 | 白色 |
+| session | 静态 | 仅在 `/run` 新建或 setup picker 选择已有 session 时变化 | 白色 |
 | workspace | 静态 | 仅在 `/run --workspace` 时变化 | 白色，mode 用单字母标注 `ws_008:v`（versioned）/ `ws_003:d`（direct）/ `ws_001:r`（readonly） |
 | 在线状态 | 实时 | 网络状态变化时立即更新 | `Online` 绿 / `Offline` 红 |
 | 账号 | 静态 | 仅在 `/login` `/logout` 时变化 | 白色 |
 | ctx% | 延迟 | 每次 OP 结束后更新（不实时） | <50% 绿 / 50-75% 黄 / >75% 红 |
 | cost | 延迟 | 每次 OP 结束后累加（不实时） | 白色，session 级累计 |
-| plan_control | 静态 | 仅在 `/run --plan` 或 `/config set run.default_plan_control` 时变化 | `none` 灰 / `locked` 蓝 / `editable` 黄 |
+| plan_control | 静态 | 在项目层 `/run --plan`、项目层 `/config set run.default_plan_control` 或 Run 层 `/mode` 选择后变化 | `none` 灰 / `locked` 蓝 / `editable` 黄 |
 
 **ctx% 色彩阈值**（精确定义）：
 
@@ -201,57 +201,88 @@ Stream 与 Waterfall 共用同一套：
 | 档位 | 含义 | 适用场景 | Topbar 标记 |
 |---|---|---|---|
 | **`none`** | 无计划。Agent 收到 prompt 直接执行，Waterfall 即时出 OP | 快速 prompt、单步任务、本地试跑 | `plan:none`（灰） |
-| **`locked`** | 不可编辑计划。Agent 先产出 plan 摘要 → Stream 中以只读块呈现 → 自动进入执行；plan 仅供查看 | 复杂任务的可观测性、demo、审计场景 | `plan:locked`（蓝） |
-| **`editable`** | 可编辑计划。Agent 先产出 plan → 暂停等开发者审阅 / 编辑 / 删步 / 加步 → `/approve` 后才执行 | 复杂任务的严格可控、首次跑陌生 Agent、生产前验证 | `plan:editable`（黄） |
+| **`locked`** | 确认式计划。Agent 先产出 plan 摘要 → 暂停显示 `Accept and execute / Other information`；开发者可用对话补充信息，但不能手动编辑步骤或单步调试。接受后执行；本档不触发模型追问 | 复杂任务的可观测性、demo、审计场景 | `plan:locked`（蓝） |
+| **`editable`** | 可编辑计划。Agent 可先追问缺失变量 → 进入 `Requirement ▸` 收集/确认用户需求 → 产出 plan → 暂停进入计划审阅块；开发者可确认、手动改、对话补充、单步或从当前步骤继续 | 复杂任务的严格可控、首次跑陌生 Agent、生产前验证 | `plan:editable`（黄） |
 
 #### 3.2.1 切换方式
 
-**快捷键切换**（在 NORMAL 模式）：
+**Run 层切换**：
 
 ```text
-Shift+P       循环切换档位 none → locked → editable → none
+run:sess_001 ▸ /mode
+
+Mode ▸
+  Plan control
+    ○ none       No plan, stream Waterfall directly
+    ● locked     Show plan, accept or add other information, then execute
+    ○ editable   Open editable plan block before execution
+
+  Approval behavior
+    ○ auto       Auto-allow low-risk actions
+    ● confirm    Ask on user_confirm actions
+    ○ all        Ask before every tool/MCP/network action
+
+  Model capability
+    ○ basic      普通  Use the normal model capability tier
+    ○ advanced   高级  Use the advanced model capability tier
+    ● auto       自动  Let DevKit choose per task and plan mode
+
+  ↑↓/jk move   Space toggle   Enter apply   Esc cancel
 ```
 
-按下 `Shift+P` 后，Topbar 的 `plan:` 标记立即切换，同时 Stream 中输出一条提示：
+选择完成后，Topbar 的固定区域立即更新：
 
 ```text
-[14:32:15] ✓ plan_control.changed   locked → editable
-            影响范围：从下次 /run 开始生效
-            本 session 内已运行的 plan 不受影响
+[14:32:15] ✓ run.mode.updated
+            session        sess_001
+            plan_control   locked -> editable
+            approval_mode  confirm -> all
+            capability     auto -> advanced
+            applies_to     next turn and next tool decision
+
+Topbar: market-research-agent · sess_001 · ws_008:v · plan:editable · approval:all · capability:advanced
 ```
 
-**命令切换**（在 INSERT 模式）：
+`/mode` 必须进入 `Mode ▸` 选择面板；即使后续实现支持快捷路径，也要输出同样的 picker/resolved 结果，不能静默改状态。
+
+**项目层启动前切换**：
 
 ```text
 /run --plan editable           本次 run 临时用 editable
 /run --plan none               本次 run 临时关闭 plan
-/run --plan locked             本次 run 临时用只读 plan
+/run --plan locked             本次 run 临时用确认式 plan
 /config set run.default_plan_control editable   设置项目默认档位
 /config show run.default_plan_control           查看当前默认档位
 ```
 
-**命令面板切换**（`/run --plan` 未给值时进入交互选择）：
+**启动前 Mode 面板**（`/run` setup 中统一选择）：
 
 ```text
-market-research-agent ▸ /run --plan
+market-research-agent ▸ /run
 
-[14:33:02] ▸ plan_control.select
+[14:33:02] ▸ Mode picker
 
-  当前档位：locked（项目默认）
-  
-  选择新档位：
-  
-  > ○ none       直接执行，不产出 plan             适合快速试跑
-    ● locked     产出只读 plan，自动执行            当前档位
+  当前默认：plan=none approval=confirm
+
+  Plan control:
+
+  > ● none       直接执行，不产出 plan             当前默认，适合快速试跑
+    ○ locked     产出 plan，等待接受或补充信息       需显式选择
     ○ editable   产出可编辑 plan，需手动批准        严格可控
-  
-    ↑↓/jk 移动   Enter 确认   Esc 取消   p 快捷键切换
-  
+
+  Approval behavior:
+
+    ○ auto       自动放行低风险动作
+    ● confirm    命中 user_confirm 时询问
+    ○ all        每个 tool/MCP/network 动作都询问
+
+    ↑↓/jk 移动   Space 切换   Enter 确认   Esc 取消
+
   档位说明：
     - none：Agent 收到 prompt 后直接执行，Waterfall 即时出 OP
-    - locked：先产出 plan 摘要（只读），然后自动执行
-    - editable：先产出 plan，暂停等开发者审阅/编辑，/approve 后执行
-    
+    - locked：先产出 plan 摘要，等待 Accept and execute 或 Other information；不触发模型追问
+    - editable：先产出 plan，暂停进入计划审阅块，由面板确认后执行
+
   作用范围：
     本次 /run。若要修改项目默认，请使用 /config set run.default_plan_control <档位>
 ```
@@ -259,22 +290,23 @@ market-research-agent ▸ /run --plan
 选中后：
 
 ```text
-[14:33:08] ✓ plan_control.changed   locked → editable
-            Topbar 已更新：plan:editable
-            本次 /run 将使用可编辑 plan
+[14:33:08] ✓ run.mode.selected
+            plan_control   none -> editable
+            approval_mode  confirm -> all
+            本次 /run 将使用 plan:editable · approval:all · capability:advanced
 ```
 
 #### 3.2.2 /run 不带 prompt 时的行为
 
-**重要规则**：`/run` 不加 prompt 时，只进入新 run/session 选择器，不恢复旧 session，也不触发瀑布流执行。恢复旧 session 必须使用项目层 `/resume`：
+**重要规则**：`/run` 不加 prompt 时进入 run setup；先选择新 session 或已有 session，再选择 workspace、plan control、approval mode 和 capability。选择完成前不触发瀑布流执行；项目层不再提供独立 `/resume` 主命令：
 
 ```text
 market-research-agent ▸ /run
 
-[14:35:10] ▸ run.selector
-            options     new editable / new locked / new none
+[14:35:10] ▸ Session picker
+            options     New session / sess_042 / sess_041
             workspace   ws_008 (versioned, mounted)
-            
+
             等待输入 prompt 启动瀑布流...
 
 run:sess_001 ▸ 输入行业=AI编程助手 关键词=Cursor,Copilot,Claude Code
@@ -282,23 +314,23 @@ run:sess_001 ▸ 输入行业=AI编程助手 关键词=Cursor,Copilot,Claude Cod
 [14:35:20] ▸ run.start   ...（开始执行）
 ```
 
-这避免了无意触发执行，也让 `/run` 成为新 run 的轻量入口。完整 `/run` 与 `/resume` 设计见 §23.12 / §23.13 / §24.4。
+这避免了无意触发执行，也让 `/run` 成为新 run 与继续已有 session 的统一入口。完整 `/run` setup 设计见 §23.13 / §24.4。
 
 #### 3.2.3 档位优先级与持久化
 
 档位优先级（从高到低）：
 
 1. `/run --plan <档位>`（本次 run 临时覆盖）
-2. `/config set run.default_plan_control <档位>`（项目默认，写入 `trismind/project.yaml`）
-3. `trismind/project.yaml` 的 `run.default_plan_control = "locked"`（项目默认）
-4. 内置默认（`locked`）
+2. `/config set run.default_plan_control <档位>`（项目默认，写入 `trismind/config.yaml`）
+3. `trismind/config.yaml` 的 `run.default_plan_control = "none"`（项目默认）
+4. 内置默认（`none`）
 
 持久化规则：
 
 - `/run --plan <档位>` 仅影响本次 run，不写盘
-- 项目级默认在 `trismind/project.yaml` 中配置，可通过 `/config set run.default_plan_control <档位>` 或 `/edit project` 修改
+- 项目级默认在 `trismind/config.yaml` 中配置，可通过 `/config set run.default_plan_control <档位>` 或 `/edit config` 修改
 
-默认档位：项目首次创建为 `locked`（既保可观测又不拖慢节奏）。
+默认档位：项目首次创建为 `none`。开发者必须通过 `/run --plan locked|editable`、`/config set run.default_plan_control <档位>` 或 Run 内 `/mode` picker 显式进入计划流；这避免 `/run` 默认误入 editable 或确认式计划。
 
 editable 档位的交互详见 §13.2 Plan 审阅块。
 
@@ -342,9 +374,9 @@ editable 档位的交互详见 §13.2 Plan 审阅块。
 │                                                            │
 │  开发者操作：                                              │
 │    在下方输入补充信息，或直接回答上述问题                  │
-│    /approve req   进入下一阶段（Design）                   │
-│    /reject        放弃本次 run                             │
-│    /skip req      跳过需求阶段，直接进 Design              │
+│    选择 Continue to Design 进入下一阶段                    │
+│    选择 Other information 补充澄清信息                     │
+│    选择 Exit run 结束当前 run                              │
 └────────────────────────────────────────────────────────────┘
 
 run:sess_001 ▸ 行业=AI编程助手 对比=功能+定价+亮点 格式=Markdown表格 竞品=Cursor,Copilot,Claude Code
@@ -375,13 +407,14 @@ run:sess_001 ▸ 行业=AI编程助手 对比=功能+定价+亮点 格式=Markdo
 │  预估成本：$0.08                                           │
 │                                                            │
 │  开发者操作：                                              │
-│    j/k 选择步骤   e 编辑   d 删除   i 插入                │
-│    /approve design   生成可执行 Task plan                 │
-│    /back             回到 Requirement 重新澄清            │
-│    /reject           放弃本次 run                          │
+│    j/k 查看设计项                                          │
+│    Other information 补充约束                              │
+│    e Editor 打开内置编辑器修改设计草案                     │
+│    选择 Generate Task Plan 生成可执行 Task plan            │
+│    选择 Exit run 结束当前 run                              │
 └────────────────────────────────────────────────────────────┘
 
-run:sess_001 ▸ /approve design
+Plan ▸ Generate Task Plan
 
 [14:42:10] ✓ design_approved
 [14:42:12] ⏸ task_phase   waiting for execution approval
@@ -399,13 +432,13 @@ run:sess_001 ▸ /approve design
 │   8. validate  citation_coverage  min=3                   │
 │   9. write     workspace/output/comparison-table.md       │
 │                                                            │
-│  j/k 选择   Enter 编辑参数   dd 删除   /approve 执行      │
-│  /run step <n>       仅执行第 n 步                        │
-│  /run from <n>       从第 n 步开始执行                    │
-│  /back               回到 Design 重新规划                 │
+│  j/k 选择步骤                                             │
+│  e 打开 Editor 修改 plan.yaml                             │
+│  Other information 用对话补充计划约束                     │
+│  Start execution 确认计划后显示 s/c 执行控制              │
 └────────────────────────────────────────────────────────────┘
 
-run:sess_001 ▸ /approve
+Plan ▸ Start execution
 
 [14:42:30] ✓ plan_approved   开始执行
 [14:42:31] ▸ tool.web_search   ...（进入标准瀑布流，§13.1）
@@ -421,10 +454,9 @@ NORMAL 模式快捷键：
   Shift+D     跳回 Design 阶段（需确认）
   Shift+T     进入 Task 阶段（当前阶段完成后）
 
-INSERT 模式命令：
-  /back       回到上一阶段
-  /skip req   跳过 Requirement，直接进 Design
-  /skip design 跳过 Design，直接进 Task（使用 Agent 默认方案）
+Run INSERT 模式命令：
+  /mode       进入 Mode ▸ 选择面板，切换 plan_control 与 approval behavior
+  /exit       结束当前 run，回到项目层
 ```
 
 **向下兼容**：
@@ -435,7 +467,7 @@ INSERT 模式命令：
 
 **退出 editable 的上下文压缩**：
 
-当开发者 `/approve`、`/reject`、`/run --end` 或 `Ctrl+C` 中断 editable plan 时，DevKit 将三阶段内容压缩成一条 `plan_context_summary` 写入当前 session：
+当开发者在计划审阅块中选择 `Start execution`、`Exit run`，或用 `Ctrl+C` 中断 editable plan 时，DevKit 将三阶段内容压缩成一条 `plan_context_summary` 写入当前 session：
 
 ```text
 [14:43:02] ✓ plan_context_compacted
@@ -445,7 +477,7 @@ INSERT 模式命令：
             stored       .trismind/runs/run_20260610_001/plan_context_summary.md
 ```
 
-压缩内容包含：用户补充输入、关键设计决策、被删除/修改的步骤、最终 plan、未执行原因（如 reject / interrupt）。后续多轮 prompt 和 `/resume` 只注入摘要，不把完整 `requirement.yaml` / `design.yaml` / `plan.yaml` 全量塞入上下文；完整文件仍可通过 Trace 打开。
+压缩内容包含：用户补充输入、关键设计决策、Editor 修改摘要、最终 plan、未执行原因（如 exit / interrupt）。后续多轮 prompt 和 `/run` setup 选择已有 session 时只注入摘要，不把完整 `requirement.yaml` / `design.yaml` / `plan.yaml` 全量塞入上下文；完整文件仍可通过 Trace 打开。
 
 **与 Kiro 的对照**：
 
@@ -490,7 +522,7 @@ ex 命令         :write trace.json   导出当前 trace
 帮助            ?                 显示当前模式的全部键位 cheat-sheet
 ```
 
-> NORMAL 模式 `:` 进入 ex 命令，与 INSERT 的 `/` slash 不冲突。瀑布流原型 P05 的 `:open-trace` `:next-error` `:answer` 在 v0.4 里被吸收为 `T` / `E` / 在 `⏸` 状态下直接 `y/n` 回答。
+> NORMAL 模式 `:` 进入 ex 命令，与 INSERT 的 `/` slash 不冲突。瀑布流原型 P05 的 `:open-trace` `:next-error` `:answer` 在 v0.4 里被吸收为 `T` / `E` / `Approval ▸`、`Choice ▸` 等专用等待页面。
 
 ---
 
@@ -539,9 +571,8 @@ TrisMind DevKit v0.5.1   dev@example.com · Online
   Session: sess_042 (last active 2h ago, ctx 41%)
   Workspace: ws_008 (12 artifacts)
 
-  /resume        Continue last session
-  /run           Start a new run
-  /status        Show project state
+  /run           Continue or start a session
+  /validate      Show project state
   ?              Show all commands
 ```
 
@@ -819,7 +850,7 @@ Project path ▸ /Users/dev/projects/market-research-agent
 ```text
 Will write:
   + metadata.yaml
-  + trismind/project.yaml
+  + trismind/config.yaml
   + trismind/policy.yaml
   + trismind/generated/
   + test/
@@ -870,22 +901,22 @@ devkit ▸ /delete market-research-agent
 
 | 命令 | 作用 | 写盘 |
 |---|---|---|
-| `/init` | 创建或补齐 DevKit 必需文件（`metadata.yaml`、`trismind/project.yaml`、`trismind/policy.yaml`、`trismind/generated/`、`test/`、`workspace/`） | ✓ |
-| `/doctor` | 仅检查并报告问题，**不修改** | ✗ |
-| `/edit <file>` | 在 `$EDITOR` 中打开文件 | 由编辑器决定 |
+| `/init` | 创建或补齐 DevKit 必需文件（`metadata.yaml`、`trismind/config.yaml`、`trismind/policy.yaml`、`trismind/generated/`、`test/`、`workspace/`） | ✓ |
+| `/validate` | 仅检查并报告问题，**不修改** | ✗ |
+| `/edit <file>` | 在 DevKit 内置 `Editor ▸` 中打开文件 | 由编辑器命令决定 |
 
-> v0.3 的 `/configure` 删除：它的检查归 `/doctor`，编辑归 `/edit`。
+> v0.3 的 `/configure` 删除：它的检查归 `/validate`，编辑归 `/edit`。
 
-### 9.2 `/doctor` 输出示例
+### 9.2 `/validate` 输出示例
 
 ```text
-market-research-agent ▸ /doctor
+market-research-agent ▸ /validate
 
 Project: market-research-agent
 Path: /Users/dev/projects/market-research-agent
 
 ✓ metadata.yaml exists
-✓ trismind/project.yaml exists
+✓ trismind/config.yaml exists
 ⚠ generated_config missing agent.yaml, mcp/, effective_policy.yaml — run /sync
 ⚠ test/ is empty
 ✗ workspace/ is missing
@@ -901,19 +932,19 @@ Suggested:
 
 ## 10. 开发：手动编辑（DevKit 不提供 AI 辅助）
 
-> **v0.4 完全取消 AI 辅助开发能力**。DevKit 只提供工程脚手架、运行、测试、提交等工具能力。agent.yaml、skill、tool、prompt、knowledge、test case 等所有内容由开发者直接编辑或借助 `$EDITOR` 完成。
+> **v0.4 完全取消 AI 辅助开发能力**。DevKit 只提供工程脚手架、运行、测试、提交等工具能力。agent.yaml、skill、tool、prompt、knowledge、test case 等所有内容由开发者直接编辑或借助 DevKit 内置 `Editor ▸` 完成。
 
 ### 10.1 编辑入口
 
 ```text
-/edit                      # 在 $EDITOR 中打开项目根目录
+/edit                      # 打开 DevKit 内置 Editor
 /edit metadata             # metadata.yaml
-/edit project              # trismind/project.yaml
+/edit config               # trismind/config.yaml
 /edit policy               # trismind/policy.yaml
 /prompt                    # 进入 Prompt 页面，再用 Prompt ▸ edit system
 /knowledge                 # 进入 Knowledge 页面，再用 Knowledge ▸ edit <name>
 /skill                     # 进入 Skill 页面，再用 Skill ▸ edit <name>
-/tool                      # 进入 Tool 页面，再编辑 tools/<name>/tool.yaml
+/tool                      # 进入 Tool 页面，再编辑 tools/<name>/tool.py 或 tool.yaml
 ```
 
 所有编辑通过 `$EDITOR`（默认 vim，可通过环境变量 `EDITOR=` 覆盖）在终端内完成。
@@ -945,22 +976,22 @@ DevKit 不再回应任何自然语言 prompt。INSERT 模式下：
   remove <name>
 
 /tool                        打开 Tool Control Page
-  new <name> --kind <http|custom>
-  import <project.tool>
+  new <name>
+  import <path|registry-coordinate>
   list
+  edit <name>
   validate <name>
-  schema <name>
   test <name>
   remove <name>
-  mcp servers               进入 MCP Control Page
+  mcp                       进入 MCP Control Page
 
 /tool mcp                    打开 MCP Control Page
   add
   list
-  status/get <name>
-  enable|disable <name>
-  auth/login <name>
-  tools <name>
+  status <name>
+  show <name>
+  edit <name>
+  auth <name>
   schema <name> <tool>
   logs <name>
   reload <name>
@@ -994,16 +1025,15 @@ DevKit 不再回应任何自然语言 prompt。INSERT 模式下：
 
 ### 11.0 项目结构：源码与引用分离
 
-DevKit 采用**开发者源文件 + 平台生成配置**的结构。开发者编辑 `skills/`、`tools/`、`prompts/system.md`、`trismind/project.yaml`、`trismind/policy.yaml`；`agent.yaml`、`mcp/<server>.yaml`、tool contract、`effective_policy.yaml` 由 `/sync` 或 `/build` 写入 `trismind/generated/`，开发者不可手改。
+DevKit 采用**开发者源文件 + 平台生成配置**的结构。开发者编辑 `skills/`、`tools/`、`prompts/system.md`、`trismind/config.yaml`、`trismind/policy.yaml`、`tools/mcp/*.yaml`；`agent.yaml`、generated MCP config、tool contract、`effective_policy.yaml` 由 `/sync` 或 `/build` 写入 `trismind/generated/`，开发者不可手改。
 
 #### 11.0.1 完整项目结构
 
 ```text
 market-research-agent/               # Agent Package 根目录
 ├── trismind/
-│   ├── project.yaml                 # 开发者可编辑：author、organization、项目变量
+│   ├── config.yaml                  # 开发者可编辑：变量、模型、run 默认值、env 引用
 │   ├── policy.yaml                  # 开发者可编辑：权限策略
-│   ├── config.toml                  # 本地运行配置
 │   └── generated/                   # DevKit 生成，只读
 │       ├── agent.yaml               # Agent 装配
 │       ├── mcp/<server>.yaml        # 每个 MCP server 一个 generated 配置
@@ -1143,49 +1173,31 @@ Skill 的可调用工具、权限控制和启用关系不写在 `SKILL.md` 中�
 
 ### 11.2 工具开发（`/tool new <name>`）
 
-`/tool new` 支持 `--kind http`（调用外部 HTTP API）或 `--kind custom`（开发者代码工具，code-as-schema）。
+`/tool new <name>` 只创建代码工具模板。HTTP 访问不是独立 tool kind；如工具需要访问外部 API，由 Python 实现或 `@tool(network=...)` 声明，再由 `trismind/policy.yaml` 控制 host/method。
 
-`/tool new web_search --kind http` 生成 `tools/web_search/tool.yaml`：
+`/tool new url_fetcher` 生成 `tools/url_fetcher/tool.yaml` 和 `tools/url_fetcher/tool.py`。开发者只维护最小元信息与源码；schema/contract 由 `@tool` 和源码解析后在 `/sync tool` 中生成到 `trismind/generated/tools/<name>/tool.yaml`。
 
 ```yaml
-# tools/web_search/tool.yaml
-# ==================== Developer / CLI editable section ====================
-id: web_search
-kind: http
-http:
-  endpoint: https://api.bing.microsoft.com/v7.0/search   # TODO
-  method: GET
-  auth:
-    env: BING_API_KEY              # 引用式凭据，/env set 配置，不写明文
-
-# ==================== Source parsed / CLI generated section ====================
-name: web_search
-description: TODO 工具用途
-
-capabilities:                        # 只声明能力，不写控制策略
-  - web.read
-
-schema:
-  input:
-    query: { type: string, required: true }
-    limit: { type: integer, default: 10 }
-  output:
-    hits: { type: array }
-
-network:                             # 网络治理：默认 deny，显式 allow（对齐 V2 §6.5.4）
-  allowed_hosts: [api.bing.microsoft.com]
-  methods: [GET]
-  rate_limit:
-    requests_per_minute: 30
-
-errors:                              # 统一 Error as Observation 结构
-  - code: NETWORK_ERROR
-    retryable: true
-timeout: 15s
-audit_level: standard
+# tools/url_fetcher/tool.yaml
+name: url_fetcher
+entry: tool.py:fetch
+description: Fetch a URL and return normalized text.
 ```
 
-`/tool new url_fetcher --kind custom` 生成 `tools/url_fetcher/tool.yaml`（code-as-schema）：
+```python
+from devkit.decorators import tool
+
+@tool(
+    capabilities=["web.read"],
+    audit_level="standard",
+)
+def fetch(url: str, limit: int = 10) -> dict:
+    ...
+```
+
+旧的 `--kind http|custom` 与 `schema <name>` 不再是主流程命令。开发者通过 `edit <name>` 修改源码和 `@tool` 元数据，通过 `test <name>` 输入示例参数验证工具。
+
+历史 code-as-schema YAML 形态如下，仅作为迁移参考：
 
 ```yaml
 # tools/url_fetcher/tool.yaml
@@ -1213,7 +1225,7 @@ audit_level: standard
 
 - `kind=custom` 推荐**代码即 schema**：从函数类型注解与 docstring 生成 input/output schema，`/tool validate` 校验代码签名与声明一致。
 - `auth` 一律用引用式凭据（`env:` / `connection_ref`），明文 token 会被 `/submit` 预检的 secret 扫描拦下。
-- `network.allowed_hosts` 为空且 `kind=http` 或代码会联网时，`/doctor`、`/tool validate` 与审核都会告警（PRD2 网络治理）。
+- `network.allowed_hosts` 为空且代码会联网时，`/validate`、`/tool validate` 与审核都会告警（PRD2 网络治理）。
 - workspace 挂载和 `auto_permissions/user_confirm/deny` 不写进 tool.yaml；运行时 workspace 属性和 `policy.yaml` 合成 `effective_policy`。
 
 ### 11.3 导入操作
@@ -1527,13 +1539,13 @@ market-research-agent ▸ /tool validate file_processor
 
 **常见错误**：
 - 类型注解缺失 → schema 生成失败
-- `allowed_hosts` 为空但代码中有网络调用 → `/doctor` 告警
+- `allowed_hosts` 为空但代码中有网络调用 → `/validate` 告警
 - `workspace` 路径与实际读写不一致 → 运行时权限拒绝
 
 **调试技巧**：
 - 使用 `/tool test <name> --dry-run` 查看生成的 schema
 - 使用 `/run --trace detailed` 查看工具调用的完整参数与响应
-- 使用 `/doctor` 检查权限配置完整性
+- 使用 `/validate` 检查权限配置完整性
 
 ---
 ### 11.5 tool.yaml / SKILL.md / agent.yaml 完整字段说明
@@ -1779,7 +1791,7 @@ Skill 的启用关系仍由 Agent 装配文件维护；权限控制由 `policy.y
 开发者可编辑的源文件是：
 
 - `metadata.yaml`：最小 Agent 元数据，`assembly` 指向 `trismind/generated/agent.yaml`。
-- `trismind/project.yaml`：作者、组织、项目级变量等全局配置。
+- `trismind/config.yaml`：项目级变量、模型默认值、run 默认值和 env 引用。
 - `trismind/policy.yaml`：能力权限、网络策略、callable override。
 - `prompts/system.md`：唯一开发者可编辑 Prompt（L5 Agent system）。
 - `skills/<name>/SKILL.md`、`tools/<name>/` 源码：Skill/Tool 源。
@@ -1791,7 +1803,7 @@ Skill 的启用关系仍由 Agent 装配文件维护；权限控制由 `policy.y
 | 字段/注释 | 说明 |
 |---|---|
 | `DO NOT EDIT BY HAND` | 明确不可手动修改 |
-| `Source` | 生成来源目录：`metadata.yaml`、`trismind/project.yaml`、`skills/`、`tools/`、`prompts/system.md`、`trismind/policy.yaml` |
+| `Source` | 生成来源目录：`metadata.yaml`、`trismind/config.yaml`、`skills/`、`tools/`、`tools/mcp/*.yaml`、`prompts/system.md`、`trismind/policy.yaml` |
 | `Generated by` | 触发命令：`/sync`、`/sync agent` 或 `/build` |
 | `Generated at` | 生成时间 |
 
@@ -1801,7 +1813,7 @@ Skill 的启用关系仍由 Agent 装配文件维护；权限控制由 `policy.y
 |------|------|------|------|
 | `version` | integer | ✓ | generated assembly schema 版本 |
 | `managed_by` | string | ✓ | 固定为 `devkit` |
-| `source.project` | string | ✓ | `trismind/project.yaml` |
+| `source.config` | string | ✓ | `trismind/config.yaml` |
 | `source.policy` | string | ✓ | `trismind/policy.yaml` |
 | `source.prompts` | string | ✓ | `prompts/system.md` |
 | `source.skills` | string | - | Skill 源文件 glob，例如 `skills/*/SKILL.md` |
@@ -1823,8 +1835,8 @@ Skill 的启用关系仍由 Agent 装配文件维护；权限控制由 `policy.y
 
 ```yaml
 # GENERATED FILE - DO NOT EDIT BY HAND.
-# Source: metadata.yaml, trismind/project.yaml, prompts/system.md, skills/*/SKILL.md,
-#         tools/*, trismind/policy.yaml.
+# Source: metadata.yaml, trismind/config.yaml, prompts/system.md, skills/*/SKILL.md,
+#         tools/*, tools/mcp/*.yaml, trismind/policy.yaml.
 # Generated by: /sync agent
 # Generated at: 2026-06-19T10:00:00+08:00
 
@@ -1832,7 +1844,7 @@ version: 1
 managed_by: devkit
 source:
   metadata: metadata.yaml
-  project: trismind/project.yaml
+  config: trismind/config.yaml
   policy: trismind/policy.yaml
   prompts: prompts/system.md
   skills: skills/*/SKILL.md
@@ -1863,7 +1875,7 @@ policy: trismind/policy.yaml
 effective_policy: trismind/generated/effective_policy.yaml
 
 run:
-  default_plan_control: editable
+  default_plan_control: none
   default_capability_tier: advanced
 
 tests:
@@ -1875,7 +1887,7 @@ tests:
 
 - `/build` 自动刷新 `trismind/generated/agent.yaml`、`mcp/<server>.yaml`、generated tool contract 和 `effective_policy.yaml`。
 - `/sync` 主动同步所有 generated configs；`/sync agent` 只同步 Agent 装配。
-- `/doctor` 检查 generated 文件是否缺失或过期，并提示 `/sync`。
+- `/validate` 检查 generated 文件是否缺失或过期，并提示 `/sync`。
 - 如果开发者手改 `trismind/generated/agent.yaml`，下一次 `/sync` 或 `/build` 会覆盖；产品文案必须明确“不可手改”。
 - Builtin 工具权限由平台定义，Custom/MCP 权限由 `trismind/policy.yaml` 与 generated `effective_policy.yaml` 合成。
 
@@ -1889,8 +1901,8 @@ tests:
 | `network.allowed_hosts` | §6.5.4 权限策略 | 网络治理白名单 |
 | Workspace mount attributes | §6.5.4 | 运行时 Workspace 挂载属性决定具体读写边界 |
 | `run.default_mode` | §7.1 plan_control 三档 | none / locked / editable |
-| `run.capability_tier` | §6.6 运行能力 | basic / advanced |
-| `assertions` in `test/*.test.yaml` | §8 测试与质量 | 测试用例的产物与行为断言 |
+| `run.capability_tier` | §6.6 运行能力 | basic / advanced / auto |
+| `variables` in `test/*.test.yaml` | §8 测试与质量 | 测试用例输入变量；产物断言由测试运行器和 generated contract 解析 |
 | `errors[].code` | §8 Error as Observation | 统一错误码结构 |
 
 ---
@@ -2003,7 +2015,7 @@ DevKit 支持 **Jinja2** 风格的变量注入和条件渲染。
 | `{{agent.name}}` | string | Agent 名称 | "行业研究助手" |
 | `{{agent.version}}` | string | Agent 版本 | "1.0.0" |
 | `{{plan_control}}` | enum | 当前 plan_control 档位 | "locked" / "editable" / "none" |
-| `{{run.capability_tier}}` | enum | 运行能力档位 | "basic" / "advanced" |
+| `{{run.capability_tier}}` | enum | 运行能力档位 | "basic" / "advanced" / "auto" |
 
 ##### 上下文变量
 
@@ -2040,7 +2052,7 @@ DevKit 支持 **Jinja2** 风格的变量注入和条件渲染。
 {% if plan_control == "editable" %}
 请先生成详细的执行计划（包含数据来源、分析维度、产物结构），等待用户审阅批准后再执行。
 {% elif plan_control == "locked" %}
-请生成执行计划摘要（3-5 步），然后自动执行。
+请生成执行计划摘要（3-5 步），等待 DevKit 计划面板确认或补充信息后再执行；不要在本档主动追问用户。
 {% else %}
 请直接执行任务，无需生成计划。
 {% endif %}
@@ -2062,7 +2074,7 @@ DevKit 支持 **Jinja2** 风格的变量注入和条件渲染。
 {% if plan_control == "editable" %}
 请先生成计划并等待批准。
 {% elif plan_control == "locked" %}
-请生成计划摘要并自动执行。
+请生成计划摘要，等待 DevKit 计划面板确认或补充信息后再执行。
 {% else %}
 请直接执行任务。
 {% endif %}
@@ -2117,7 +2129,7 @@ DevKit 支持 **Jinja2** 风格的变量注入和条件渲染。
 
 1. 仔细分析用户输入：{{user.input}}
 2. 识别关键需求：目标、范围、深度、格式
-3. 确认是否需要澄清（缺少必要信息时使用 `user.ask` 能力）
+3. 确认是否需要澄清（仅 `plan_control=editable` 可在缺少必要信息时使用 `user.ask`；`none` / `locked` 使用配置、历史上下文或保守默认继续）
 
 ### 执行流程
 
@@ -2159,7 +2171,7 @@ DevKit 支持 **Jinja2** 风格的变量注入和条件渲染。
 ## 错误处理
 
 - 工具调用失败 → 记录错误、尝试替代方案或降级
-- 鉴权失败 → 提示用户配置凭据（`/env set <KEY>`）
+- 鉴权失败 → 提示用户配置凭据引用（`/config set env.<KEY> ${local_secure_store:<KEY>}`）
 - 权限拒绝 → 解释原因、建议调整 `policy.yaml`
 ```
 
@@ -2318,7 +2330,7 @@ market-research-agent ▸ /prompt render-preview system
 
 ## 执行要求
 
-请生成执行计划摘要（3-5 步），然后自动执行。
+请生成执行计划摘要（3-5 步），等待 DevKit 计划面板确认或补充信息后再执行。
 
 你可以使用多步骤推理、并行调用多个工具、生成复杂产物。
 
@@ -2331,7 +2343,7 @@ market-research-agent ▸ /prompt render-preview system
 
 `/prompt render-preview system` 保留，因为实现路径明确：
 1. 固定解析到 `prompts/system.md`。
-2. 从 `trismind/generated/agent.yaml`、`trismind/project.yaml`、当前 session、workspace、mock input 合成变量上下文。
+2. 从 `trismind/generated/agent.yaml`、`trismind/config.yaml`、当前 session、workspace、mock input 合成变量上下文。
 3. 使用与运行期相同的模板引擎渲染单个 Prompt 文件。
 4. 对 secret、token、connection_ref 做脱敏。
 5. 输出前 50 行预览、变量绑定表、未绑定变量和语法错误。
@@ -2831,9 +2843,9 @@ effective_policy:
 ##### 验证配置文件
 
 ```text
-market-research-agent ▸ /doctor
+market-research-agent ▸ /validate
 
-[10:50:10] ▸ doctor.checking   policy.yaml
+[10:50:10] ▸ validate.checking   policy.yaml
 
 [10:50:11] ✓ policy.valid
             network rules      3 rules
@@ -3072,35 +3084,36 @@ audit:
 
 #### 11.8.4 项目运行配置字段索引
 
-**文件位置**：`trismind/project.yaml`（项目级默认配置）
+**文件位置**：`trismind/config.yaml`（项目级运行配置）
 
 **完整示例**：
 
 ```yaml
-# trismind/project.yaml
+# trismind/config.yaml
+variables:
+  default_market: "AI coding assistants"
+  default_region: "US"
+  default_competitors:
+    - Cursor
+    - GitHub Copilot
+    - Claude Code
+  report_language: "en"
+  output_format: "markdown_table_csv_evidence"
+
+model:
+  default: gpt-5-mini
 
 run:
-  default_capability_tier: advanced       # basic / advanced / auto
   default_plan_control: locked            # none / locked / editable
+  default_workspace_mode: versioned       # versioned / direct / readonly
+  default_capability_tier: advanced       # basic / advanced / auto
   limits:
     max_duration: 30m
-    max_cost: 10.00
-    max_output_tokens: 500000
-    max_concurrent_tools: 5
-  retry:
-    max_retries: 3
-    backoff: exponential
-  trace:
-    level: standard
-    include_payloads: true
-    redact_secrets: true
-  artifacts:
-    output_format: markdown
-    auto_index: true
-  dev:
-    hot_reload: true
-    verbose_logging: false
-    mock_expensive_tools: false
+    max_tool_calls: 50
+
+env:
+  GITHUB_TOKEN: ${local_secure_store:GITHUB_TOKEN}
+  BING_API_KEY: ${local_secure_store:BING_API_KEY}
 ```
 
 ---
@@ -3114,7 +3127,7 @@ run:
   ↓ (最高优先级)
 /config set run.default_capability_tier advanced
   ↓
-trismind/project.yaml
+trismind/config.yaml
   ↓
 档位内置默认值（basic / advanced）
   ↓ (最低优先级)
@@ -3128,7 +3141,7 @@ trismind/project.yaml
   max_duration = 30m
   max_cost = $10.00
 
-项目配置（trismind/project.yaml）:
+项目配置（trismind/config.yaml）:
   max_duration = 20m                     # 覆盖档位默认
   max_output_tokens = 300000             # 补充档位默认
 
@@ -3178,10 +3191,10 @@ market-research-agent ▸ /config show run
 
 [11:06:20] ✓ config.show
 
-run.default_capability_tier = "advanced"  (from trismind/project.yaml)
-run.default_plan_control = "locked"       (from trismind/project.yaml)
-run.limits.max_duration = "30m"           (from trismind/project.yaml)
-run.limits.max_cost = 10.00               (from trismind/project.yaml)
+run.default_capability_tier = "advanced"  (from trismind/config.yaml)
+run.default_plan_control = "none"         (from trismind/config.yaml)
+run.default_workspace_mode = "versioned"  (from trismind/config.yaml)
+run.limits.max_duration = "30m"           (from trismind/config.yaml)
 ```
 
 ---
@@ -3262,9 +3275,9 @@ effective_run_config:
   max_api_calls:         1000
 
 来源:
-  capability_tier:    trismind/project.yaml
+  capability_tier:    trismind/config.yaml
   plan_control:       /config set run.default_plan_control
-  max_duration:       trismind/project.yaml
+  max_duration:       trismind/config.yaml
   max_cost:           档位默认 (advanced)
 
 限制检查:
@@ -3326,7 +3339,7 @@ market-research-agent ▸ /run --capability advanced "继续完成上一次竞�
 ##### Q3: 如何避免超出成本限制？
 
 ```toml
-# trismind/project.yaml
+# trismind/config.yaml
 [run.limits]
 max_cost = 5.00                          # 硬限制
 
@@ -3435,21 +3448,19 @@ Workspace: 无需访问
 ##### Step 2: 生成工具骨架
 
 ```text
-market-research-agent ▸ /tool new github_repo_analyzer --kind custom
+market-research-agent ▸ /tool new github_repo_analyzer
 
-[12:00:10] ✓ tool.scaffold   tools/github_repo_analyzer.tool.yaml
-                              tools/github_repo_analyzer.py
+[12:00:10] ✓ tool.scaffold   tools/github_repo_analyzer/tool.yaml
+                              tools/github_repo_analyzer/tool.py
 ```
 
 **生成的文件**：
 
 ```yaml
-# tools/github_repo_analyzer.tool.yaml
-id: github_repo_analyzer
-kind: custom
+# tools/github_repo_analyzer/tool.yaml
+name: github_repo_analyzer
+entry: tool.py:analyze
 description: TODO 工具用途
-entry: tools/github_repo_analyzer.py
-export: [github_repo_analyzer.analyze]
 permissions:
   required_capabilities: []
 timeout: 30s
@@ -4133,7 +4144,7 @@ market-research-agent ▸ /submit
 |------|----------|----------|
 | `/tool validate` 失败 | 类型注解缺失或 YAML 格式错误 | 检查 Python 函数签名和 tool.yaml 格式 |
 | 工具调用时 `NETWORK_DENIED` | 域名不在 allowed_hosts | 在 policy.yaml 中添加域名到 network.rules |
-| Skill 无法调用工具 | Agent 装配未启用对应工具，或 policy 拒绝能力 | 在 agent 装配中启用工具，并用 `/policy explain <capability>` 查看控制策略 |
+| Skill 无法调用工具 | Agent 装配未启用对应工具，或 policy 拒绝能力 | 在 agent 装配中启用工具，并用 `/policy test <capability>` 查看控制策略 |
 | `CAPABILITY_REQUIRED` | 能力未在 tool.yaml 的 `capabilities` 中声明，或未被 policy 允许 | 在 tool.yaml 声明能力，并在 policy.yaml 中配置控制策略 |
 | Trace 显示参数为空 | 参数传递错误 | 使用 `--trace detailed` 查看完整请求 |
 | `/submit` 失败 | 未通过安全扫描 | 检查是否有明文凭据、是否配置了网络白名单 |
@@ -4146,7 +4157,7 @@ market-research-agent ▸ /submit
 
 ```bash
 # 工具开发
-/tool new <name> --kind custom         # 创建工具骨架
+/tool new <name>                       # 创建代码工具骨架
 /tool validate <name>                  # 验证工具
 /tool test <name> --param key=value    # 测试工具
 /tool list                             # 列出所有工具
@@ -4159,7 +4170,7 @@ market-research-agent ▸ /submit
 
 # 配置与调试
 /policy test <tool> --host <domain>    # 测试权限规则
-/doctor                                # 健康检查
+/validate                              # 健康检查
 /config show                           # 查看当前配置
 
 # 运行与测试
@@ -4187,7 +4198,7 @@ market-research-agent ▸ /submit
 ```text
 market-research-agent ▸ /run
 
-▸ Resuming sess_042 + ws_008 (versioned) + plan:locked.  Last run 2h ago.
+▸ Resuming sess_042 + ws_008 (versioned) + plan:locked · approval:confirm · capability:auto.  Last run 2h ago.
   Continue? [Y/n/c]      ← y 继续 / n 切换 / c 取消
 ```
 
@@ -4201,7 +4212,7 @@ market-research-agent ▸ /run
 /run --session sess_042 --workspace ws_008 --workspace-mode versioned
 /run --plan editable            # 本次 run 临时用可编辑 plan
 /run --plan none                # 本次 run 临时关闭 plan
-/run --plan locked              # 本次 run 临时用只读 plan
+/run --plan locked              # 本次 run 临时用确认式 plan
 ```
 
 **Workspace 模式与权限冲突提示**：
@@ -4335,7 +4346,7 @@ Select session:
 /config show run.default_plan_control       # 查看项目默认档位
 ```
 
-档位优先级：`/run --plan` > `/config set run.default_plan_control` > `trismind/project.yaml` 项目默认 > 内置默认（`locked`）。
+档位优先级：`/run --plan` > `/config set run.default_plan_control` > `trismind/config.yaml` 项目默认 > 内置默认（`none`）。
 
 每次 `/run` 启动时，会在 Stream 中输出当前生效档位：
 
@@ -4558,12 +4569,12 @@ session_start         prompt_rendered      knowledge_retrieval
 skill_call            tool_call            mcp_call
 auth_event            approval.required    user.ask
 tdc_decision          file_write           workspace_snapshot
-run_end
+turn.completed
 ```
 
 **说明**：
 - **删除 permission_decision OP**：批准决策已整合到 approval 拦截流程（§13.1A），不再作为独立 OP 显示
-- `approval.required` / `user.ask` 是 Waterfall 中的等待块，不再展开为泛化的 `user_interaction` OP；用户通过触发词或直接输入完成应答
+- `approval.required` / `user.ask` 是 Waterfall 中的等待块，不再展开为泛化的 `user_interaction` OP；用户进入 `Approval ▸`、`Choice ▸`、`Confirm ▸`、`Input ▸` 或 `Editor ▸` 完成应答
 - 每个 OP 一行 summary，可展开为多 section 详情
 
 #### 折叠态（默认）
@@ -4576,7 +4587,7 @@ run_end
                └─ CONNECTION_REQUIRED: github.default not bound
                   /tool mcp auth github
 [09:42:01.099] ⏸ approval.required  Allow GitHub auth?
-               └─ [y] Allow once  [n] Deny  [a] Always for this run
+               └─ next=Approval ▸
 ```
 
 #### 展开态（Enter / o 展开，c / Esc 折叠）
@@ -4702,7 +4713,7 @@ run_end
   ├─ control            user_confirm
   ├─ effect             network: github.com (write), repo: alice/agent-bench
   ├─ payload_summary    title="[Bench]...", body=2.1KB
-  └─ input              y/n/a/t/d or Esc
+  └─ next               Approval ▸
 ```
 
 **说明**：
@@ -4791,31 +4802,34 @@ policy deny / 越权 / 未鉴权                   ==  V2 control = deny
               body:   (来自 ws_001/comparison-table.md, 2.1 KB)
   ────────────────────────────────────────────────────────
 
-  动作：
-    [y]  允许本次              (scope: once)
-    [a]  允许 + 本会话内该工具自动放行   (scope: tool@session)
-    [t]  允许 + 本会话内相同目标自动放行 (scope: target@session)
-    [n]  拒绝                  (本次 OP 失败，run 继续走降级)
-    [d]  查看完整 payload（展开未截断的 body / 全部参数）
-    Esc  暂停 run（保留 session，可 /resume）
+Approval ▸
+  ○ Allow once                         scope: once
+  ○ Allow this tool for current session scope: tool@session
+  ○ Allow this target for current session scope: target@session
+  ○ Deny                               当前 OP 失败，run 继续走降级
+  ○ Details                            展开未截断 payload
+
+  ↑↓/jk move   Enter confirm   Esc cancel
+
+  waiting for user input; no option is preselected
 ```
 
-- `[d]` 展开未截断的完整 payload（含完整 body、全部 headers/params，敏感值仍 `<redacted>`）。
+- `Details` 展开未截断的完整 payload（含完整 body、全部 headers/params，敏感值仍 `<redacted>`）。
 - token / secret / 鉴权 URL 永不展示，以 `<redacted>` 占位。
 
 #### 13.1A.3 批准作用域
 
 | 选项 | 作用域 | 含义 | 下次同类动作 |
 |---|---|---|---|
-| `y` Allow once | `once` | 仅放行当前这一次调用 | 仍会再次拦截 |
-| `a` Always (tool) | `tool@session` | 本 session 内该工具自动放行 | 同工具不再拦截，换工具仍拦截 |
-| `t` Always (target) | `target@session` | 本 session 内相同目标（如同一 repo / 同一收件人）自动放行 | 同目标不再拦截，换目标仍拦截 |
-| `n` Deny | — | 本次拒绝，该 OP 记 `✗`，run 按降级继续 | 下次仍拦截 |
+| `Allow once` | `once` | 仅放行当前这一次调用 | 仍会再次拦截 |
+| `Allow this tool for current session` | `tool@session` | 本 session 内该工具自动放行 | 同工具不再拦截，换工具仍拦截 |
+| `Allow this target for current session` | `target@session` | 本 session 内相同目标（如同一 repo / 同一收件人）自动放行 | 同目标不再拦截，换目标仍拦截 |
+| `Deny` | — | 本次拒绝，该 OP 记 `✗`，run 按降级继续 | 下次仍拦截 |
 | `Esc` | — | 暂停 run，不记决策 | 恢复后重新拦截 |
 
-- 作用域**不跨 session**：新 session / `/resume` 后所有自动放行失效，重新拦截。
+- 作用域**不跨 session**：新 session / `/run` setup 选择已有 session 后所有自动放行失效，重新拦截。
 - 作用域**不跨 run-target 升级**：`tool@session` 不会自动覆盖换了高危目标的调用；目标变化按新动作重新评估。
-- **高危操作强制单次确认**：删除 / 支付 / 代用户身份等 `user_confirm` 中的敏感操作，即使开发者选 `a`/`t` 也不允许会话级自动放行，每次强制 `y` 单次确认或直接拒绝。
+- **高危操作强制单次确认**：删除 / 支付 / 代用户身份等 `user_confirm` 中的敏感操作，不展示会话级自动放行选项，只允许 `Allow once` 或 `Deny`。
 
 #### 13.1A.4 批准结果写入审计与 Trace
 
@@ -4830,7 +4844,7 @@ policy deny / 越权 / 未鉴权                   ==  V2 control = deny
 #### 13.1A.5 批准与多轮 / 续跑
 
 - 多轮 prompt（§13.3）中，已授予的 `tool@session` / `target@session` 在同 session 后续 turn 继续有效。
-- 续跑 / `/resume`（§19.2）后所有自动放行重置；高风险步骤重新拦截（对齐 V2 续跑边界）。
+- 续跑 / `/run` setup 选择已有 session（§19.2）后所有自动放行重置；高风险步骤重新拦截（对齐 V2 续跑边界）。
 
 ### 13.2 Plan 审阅块（仅在 `plan_control = locked / editable` 时出现）
 
@@ -4868,100 +4882,97 @@ plan_control = locked  →  自动开始执行（不可改）
 │   6. write     workspace/output/comparison-table.md            │
 └────────────────────────────────────────────────────────────────┘
 
-  TUI 操作（NORMAL 模式）：
-    j/k or ↑↓    选择步骤
-    Enter        编辑当前步骤参数（inline）
-    i            在当前步骤前插入新步骤
-    a            在当前步骤后插入新步骤
-    dd           删除当前步骤
-    p            粘贴已删除的步骤
-    yy           复制当前步骤
-    Ctrl+↑/↓     上下移动当前步骤
-    
-  命令操作（INSERT 模式）：
-    /approve              批准并执行
-    /run plan-edit        在 $EDITOR 中编辑 plan.yaml（文本降级路径）
-    /run plan-add <step>  末尾追加一步
-    /run plan-del <n>     删除第 n 步
-    /run plan-move <n> <m> 把第 n 步挪到位置 m
-    /run step <n>         仅执行第 n 步（类似 debug 单步）
-    /run from <n>         从第 n 步开始执行
-    /reject               放弃本次 run
+  计划确认前：
+    j/k or ↑↓    只移动选中步骤，不修改 plan
+    Other information 进入 Input ▸，用对话补充计划约束
+    e            打开内置 Editor 编辑当前 plan.yaml
+    Start execution   确认计划，冻结 plan，并显示 s/c 执行控制
+    Exit run     结束当前 run，写 summary 后回到项目层
+
+  计划确认后：
+    s            从当前选中步骤单步执行（debug-style）
+    c            从当前步骤继续执行到结束
+    Exit run     中断 run，写当前执行摘要
+
+  不提供：
+    inline step editor、insert step picker、delete step action、Regenerate plan
 ```
 
-#### 13.2.1 TUI 内编辑步骤参数（inline 编辑）
+#### 13.2.1 对话补充与确认前边界
 
-当按 `Enter` 编辑某步骤时，参数区域变为可编辑状态：
+计划确认前，Plan 审阅块只接受三类动作：确认执行、对话补充、打开 Editor。`s/c` 只有在 `Start execution` 之后才出现；`i/a`、`dd`、`Regenerate plan` 不属于本版 Plan 审阅交互。
 
 ```text
-┌─ Execution plan (editable) ────────────────────────────────────┐
-│   1. retrieve  knowledge:industry-overview  (top_k=6)          │
-│ > 2. tool      web_search  ×3                                  │  ← 当前编辑
-│   │                                                             │
-│   │  参数编辑：                                                 │
-│   │    queries: [“Cursor AI”, “GitHub Copilot”, “Claude Code”] │  ← 光标在此
-│   │    count: 3                                                 │
-│   │    [Tab] 下一字段  [Esc] 保存退出  [Ctrl+C] 取消           │
-│   │                                                             │
-│   3. tool      url_fetcher ×3                                  │
-│   4. skill     research_planner   collect & dedup              │
-└────────────────────────────────────────────────────────────────┘
+Plan ▸ Other information
+[09:42:03.120] ▸ Input
+            label      Other information for this plan
+            hint       e.g. add enterprise security comparison and keep CSV column order stable
+
+Input ▸ 增加企业安全能力，并保持 CSV 字段顺序稳定
+[09:42:08.200] ✓ plan.feedback.received
+            effect     editable plan updated through conversation
+            next       Plan ▸ Start execution | Other information | e Editor
 ```
 
-- 编辑完成后按 `Esc` 保存，实时写回 `.trismind/runs/<run_id>/plan.yaml`
-- 按 `Ctrl+C` 取消编辑，恢复原值
-- 支持 Tab 在多个参数字段间跳转
-
-#### 13.2.2 插入/删除步骤
-
-**插入步骤**（按 `i` 或 `a`）：
+如果确认前尝试执行：
 
 ```text
-┌─ 插入步骤 ─────────────────────────────────────────────────────┐
-│ 选择步骤类型：                                                  │
-│                                                                │
-│ > ● retrieve     从 knowledge 检索                              │
-│   ○ tool         调用工具                                       │
-│   ○ skill        调用 skill                                     │
-│   ○ write        写入文件                                       │
-│   ○ cancel       取消                                           │
-│                                                                │
-│   ↑↓/jk 选择   Enter 确认   Esc 取消                           │
-└────────────────────────────────────────────────────────────────┘
+Plan ▸ s
+[09:42:09.100] ✗ plan.not_approved
+            reason     Step execution is available only after Start execution approves the plan
+            fix        Start execution
 ```
 
-选择类型后，进入参数填写界面（与 inline 编辑类似）。
-
-**删除步骤**（按 `dd`）：
+如果输入旧动作：
 
 ```text
-[09:42:05.120] ▸ plan.step_deleted   step_id=3 (tool.url_fetcher)
-                已复制到剪贴板，可按 p 粘贴
+Plan ▸ dd
+[09:42:09.300] ✗ plan.action.removed
+            action     dd
+            reason     inline delete was removed; use Editor for structural plan edits
+            fix        e Editor
 ```
 
-删除的步骤进入内部剪贴板，可按 `p` 在其他位置粘贴。
+#### 13.2.2 Editor 结构化编辑
+
+多行或结构性修改必须进入内置 `Editor ▸`，直接编辑 `.trismind/sessions/<session_id>/plan.yaml`。Editor 是唯一的手动结构编辑入口；如果需要新增、删除或重排步骤，也在 YAML 中完成，保存退出后统一校验 schema、依赖引用和权限。
+
+```text
+Plan ▸ e
+[09:42:05.120] ✓ editor.opened
+            file       .trismind/sessions/sess_001/plan.yaml
+            mode       NORMAL
+            rule       edit current editable plan only
+
+Editor ▸ :wq
+[09:42:08.230] ✓ edit.validation
+            file       .trismind/sessions/sess_001/plan.yaml
+            schema     valid
+            refs       valid
+            changed    steps[2].params steps[5].outputs
+            next       Plan ▸ Start execution
+```
 
 #### 13.2.3 单步执行与断点（类似 debug）
 
-**仅执行某一步**：
+单步执行和从某步继续只在 `plan_control=editable` 且计划已通过 `Start execution` 确认后可用，不是 Run INSERT 层 slash 命令。交互方式参考语言调试器：光标停在步骤上，用 NORMAL 键位执行。
 
 ```text
-run:sess_001 ▸ /run step 4
+Plan ▸ s
 [09:42:10.300] ▸ plan.single_step   step_id=4 (skill.research_planner)
 [09:42:12.500] ✓ skill.research_planner  3 items collected
 [09:42:12.520] ▸ plan.paused        已完成 step 4，等待下一指令
 
   继续操作：
-    /run step 5              执行下一步
-    /run from 5              从步骤 5 继续执行到结束
-    /approve                 执行所有剩余步骤
-    /reject                  放弃本次 run
+    s     执行下一步
+    c     从当前步骤继续执行到结束
+    Exit run 结束当前 run
 ```
 
-**从某步开始执行**：
+**从当前步骤开始执行**：
 
 ```text
-run:sess_001 ▸ /run from 3
+Plan ▸ c
 [09:42:15.100] ▸ plan.partial_run   from_step=3 to_step=6
 [09:42:15.150] ▸ tool.url_fetcher   ...
 ...（继续执行 3-6）
@@ -4974,7 +4985,7 @@ run:sess_001 ▸ /run from 3
 **Plan YAML 格式**（`$EDITOR` 编辑路径）：
 
 ```yaml
-# .trismind/runs/run_20260601_001/plan.yaml
+# .trismind/sessions/sess_001/plan.yaml
 # 编辑后保存即生效，DevKit 会实时校验并更新 Stream 中的 plan 块
 
 steps:
@@ -5039,10 +5050,11 @@ steps:
 │   6. write     workspace/output/comparison-table.md            │
 └────────────────────────────────────────────────────────────────┘
 
-  /approve              批准并执行（使用修改后的 plan）
-  /run plan-edit        继续编辑
-  /run plan-reset       恢复到 Agent 原始提案
-  /reject               放弃本次 run
+  Plan actions:
+    Start execution       使用修改后的 plan 开始执行
+    Open Editor           继续编辑
+    Other information     用对话继续补充约束
+    Exit run              结束当前 run，回到项目层
 ```
 
 **校验失败示例**：
@@ -5058,20 +5070,20 @@ steps:
   ─────────────────────────────────────────────────────
 
   Suggested:
-    /run plan-edit        修复 YAML 错误
-    /run plan-reset       恢复到上次有效版本
-    Ctrl+Z in $EDITOR     撤销编辑
+    Open Editor           修复 YAML 错误
+    Restore last valid    恢复上次有效版本
+    Exit run              结束当前 run，回到项目层
 ```
 
-#### 13.2.5 TUI 编辑 vs $EDITOR 编辑
+#### 13.2.5 Plan 面板 vs Editor 编辑
 
 | 方式 | 适用场景 | 优势 | 劣势 |
 |------|---------|------|------|
-| **TUI 内编辑**（默认） | 快速调整参数、删除/插入步骤 | 可视化、实时反馈、类似调试器 | 复杂批量修改不如文本 |
-| **$EDITOR 编辑** | 大量步骤重排、批量复制粘贴 | 熟悉的文本编辑能力 | 需要理解 YAML 格式 |
+| **Plan 面板**（默认） | 确认执行、补充信息、移动当前选中步骤、确认后单步/续跑 | 可视化、实时反馈、类似调试器 | 不提供 inline 插入/删除/重新生成 |
+| **Editor 编辑** | 大量步骤重排、批量复制粘贴、结构性修改 | 熟悉的文本编辑能力 | 需要理解 YAML 格式，并通过保存退出校验 |
 
 两种方式操作同一份 `plan.yaml` 文件，可以混用：
-- TUI 内改参数 → `$EDITOR` 批量调整 → 回到 TUI 继续单步执行
+- Plan 面板查看/选择步骤 → Editor 批量调整 → 回到 Plan 面板确认执行或继续单步执行
 
 ### 13.3 多轮 prompt（Run 进行中追加输入）
 
@@ -5082,13 +5094,13 @@ market-research-agent ▸ /run "行业=AI 编程助手 关键词=Cursor,Copilot,
 [09:42:00.112] ✓ session_start
 [09:42:13.500] ✓ skill.table_composer  rows=3 cols=5
 [09:42:13.650] ✓ file_write  workspace/output/comparison-table.md
-[09:42:13.680] ✓ run_end (turn 1)   waiting for next prompt...
+[09:42:13.680] ✓ turn.completed (turn 1)   waiting for next prompt...
 
 run:sess_001 ▸ 把"亮点"列拆成"功能"和"差异化"两列
 [09:42:30.100] ▸ turn 2   appending prompt to sess_042
 [09:42:32.450] ✓ skill.table_composer  rows=3 cols=6 (split)
 [09:42:32.520] ✓ file_write  workspace/output/comparison-table.md  (overwrite)
-[09:42:32.580] ✓ run_end (turn 2)   waiting for next prompt...
+[09:42:32.580] ✓ turn.completed (turn 2)   waiting for next prompt...
 
 run:sess_001 ▸ 加一栏官网链接
 [09:42:48.200] ▸ turn 3   ...
@@ -5096,33 +5108,43 @@ run:sess_001 ▸ 加一栏官网链接
 
 - 每轮以 `▸ turn N` 标记，所有 turn 共享同一 session / workspace / plan_control
 - 每轮 turn 是否再次走 plan 审阅（locked / editable）由 `plan_control` 决定；`none` 档直接执行
-- 退出多轮：`/run --end` 显式结束 run；`Esc Esc` 倒回上一轮；`/exit` 退出 DevKit
-- Run 进行中输入 `/cmd` 仍走命令路由（如 `/test` `/diff`），只有"无前缀文本"才被解释为追加 prompt
+- 退出多轮：`/exit` 结束当前 run 并回到项目层；`Esc Esc` 倒回上一轮
+- Run 进行中只接受 Run 层命令；`/help` 是 Run 层命令，但只能展示 Run 层命令表。项目层和全局层命令如 `/login`、`/submit`、`/test` 不进入命令路由，也不出现在补全或菜单中
 
 ### 13.4 等待用户输入与演示触发词（`⏸` 等待块）
 
-终端**不阻塞**新输入：用户可直接打字回答，或继续浏览 Waterfall（NORMAL 模式）后再回 INSERT 回答。
+等待块会暂停当前 OP 并进入对应页面：选择题进入 `Choice ▸`，确认进入 `Confirm ▸`，短文本进入 `Input ▸`，多行内容进入 `Editor ▸`，权限进入 `Approval ▸`。用户在这些页面里选择或输入；普通 `run:<session_id> ▸` prompt 不承担这些等待块的回答。
 
 本节定义产品原型演示时可稳定复现的触发词。触发词不是生产 API，只用于让演示脚本清晰覆盖产品逻辑。
 
 | 触发词 / 输入 | 触发流程 | Waterfall 表现 | 开发者可演示动作 |
 |---|---|---|---|
 | `行业=AI编程助手 竞品=Cursor,Copilot,Claude Code 输出=Markdown表格` | 标准多轮 Run | `prompt_rendered` → `knowledge_retrieval` → `tool_call` → `skill_call` | 展示 prompt 渲染、工具调用、产物生成 |
-| `/run --plan editable "做一份竞品分析"` | Kiro 三阶段 | Requirement → Design → Task | 补充需求、编辑步骤、`/approve` 执行 |
-| `需要发布到 GitHub issue` | 外部写入确认 | `approval.required` | 输入 `y`、`n`、`a`、`t`、`d` 展示审批 |
-| `缺少 GitHub 鉴权` 或调用未绑定 MCP | 统一鉴权 | `auth_event` → `approval.required` | 输入 `/tool mcp auth github` |
+| Run 中 `/mode` 切到 editable 后输入 `做一份竞品分析` | Kiro 三阶段 | Requirement → Design → Task | 补充需求、在计划审阅块中编辑步骤、选择 Start execution |
+| `需要发布到 GitHub issue` | 外部写入确认 | `approval.required` | 自动进入 `Approval ▸` 选择面板 |
+| `缺少 GitHub 鉴权` 或调用未绑定 MCP | 统一鉴权 | `auth_event` → `approval.required` | 提示 `/exit` 后到项目层执行 `/tool mcp auth github` |
 | `加一栏官网链接` | 多轮追加 prompt | `turn 2` 共享 session/workspace | 展示不新建 session 的增量修改 |
-| `/run step 4` | editable 单步执行 | `plan.single_step` | 单步验证 Skill |
-| `/run from 5` | editable 从指定步骤续跑 | `plan.partial_run` | 跳过已验证步骤 |
+| 计划审阅块中按 `s` | editable 单步执行 | `plan.single_step` | 单步验证 Skill |
+| 计划审阅块中按 `c` | editable 从当前步骤续跑 | `plan.partial_run` | 跳过已验证步骤 |
 
 **基本交互**：
 
 ```text
 [09:42:01.099] ⏸ approval.required
-               Allow GitHub auth (issues:read, issues:write)?
-               y = Allow once   n = Deny   a = Always (this session)
+               tool=mcp.github.create_issue
+               control=user_confirm
+               next=Approval ▸
 
-run:sess_001 ▸ y          ← 直接回车应答
+Approval ▸
+  ○ Allow once
+  ○ Allow this tool for current session
+  ○ Allow this target for current session
+  ○ Deny
+  ○ Details
+
+  ↑↓/jk move   Enter confirm   Esc cancel
+
+  waiting for user input; no option is preselected
 ```
 
 **带超时的输入**（可选，由 Agent 或 tool 定义）：
@@ -5130,24 +5152,31 @@ run:sess_001 ▸ y          ← 直接回车应答
 ```text
 [09:42:05.200] ⏸ user.ask   (timeout in 30s)
                Confirm destructive operation: delete 42 files?
-               yes = Confirm   no = Cancel   [default: no]
+               next=Confirm ▸
 
-run:sess_001 ▸ _          ← 30s 内无输入 → 自动选 default
+Confirm ▸
+  ● No
+  ○ Yes
+  timeout 30s default=No
 
 [09:42:35.200] ⏸ timeout reached, using default: no
 [09:42:35.210] ✓ user.ask   answer=no (timeout)
 ```
 
-**带默认值的输入**：
+**无默认值的选择输入**：
 
 ```text
 [09:42:08.100] ⏸ user.ask
                Choose output format:
-               1 = JSON   2 = YAML   3 = TOML   [default: 1]
+               next=Choice ▸
 
-run:sess_001 ▸            ← 直接回车 → 使用 default
+Choice ▸
+  ○ JSON
+  ○ YAML
+  ○ TOML
+  ↑↓/jk move   Enter choose   Esc keep run paused
 
-[09:42:10.050] ✓ user.ask   answer=1 (default)
+[09:42:10.050] ✓ user.ask   answer=JSON
 ```
 
 **输入校验失败**：
@@ -5156,12 +5185,12 @@ run:sess_001 ▸            ← 直接回车 → 使用 default
 [09:42:12.300] ⏸ user.ask
                Enter version number (format: x.y.z):
 
-run:sess_001 ▸ 1.2       ← 格式不对
+Input ▸ 1.2       ← 格式不对
 
 [09:42:15.100] ✗ invalid input: "1.2" does not match x.y.z
                Enter version number (format: x.y.z):
 
-run:sess_001 ▸ 1.2.0     ← 正确
+Input ▸ 1.2.0     ← 正确
 
 [09:42:18.200] ✓ user.ask   answer=1.2.0
 ```
@@ -5170,9 +5199,8 @@ run:sess_001 ▸ 1.2.0     ← 正确
 
 ```text
 [09:42:20.400] ⏸ user.ask
-               Enter release note (press 'e' to open $EDITOR):
-
-run:sess_001 ▸ e         ← 打开 vim/nano
+               Enter release note:
+               next=Editor ▸
 
 [09:42:25.600] ▸ editor.opened      /tmp/devkit_input_001.txt
 [09:42:45.800] ✓ editor.saved       142 chars
@@ -5181,16 +5209,15 @@ run:sess_001 ▸ e         ← 打开 vim/nano
 
 **等待类型区别**：
 
-- `⏸ approval.required`：等待 y/n/a/t/d 这种"对当前外部动作的批准"
-- `⏸ user.ask`：等待自然语言、选择或表单输入
-- `▸ run_end (turn N)   waiting for next prompt...`（来自 run 多轮）：等待"下一轮 prompt"
-- `⏸ plan_control = editable`（来自 plan 审阅）：等待 `/approve` `/reject` 或编辑 plan 文件
+- `⏸ approval.required`：进入 `Approval ▸`，由 picker 完成当前外部动作批准
+- `⏸ user.ask`：进入 `Choice ▸`、`Confirm ▸`、`Input ▸` 或 `Editor ▸`，由专用交互页面完成选择或输入
+- `▸ turn.completed (turn N)   waiting for next prompt...`（来自 run 多轮）：等待"下一轮 prompt"
+- `⏸ plan_control = editable`（来自 plan 审阅）：进入计划审阅块，用 NORMAL 键位、内置 Editor 和面板选项完成调整或确认
 
 **中断等待**：
 
 - `Esc`：取消当前输入，返回 INSERT 模式（不中断 run）
 - `Ctrl+C`：中断整个 run（进入 §13.6 中断流程）
-- `/skip`：跳过当前 `approval.required` / `user.ask` 等待块（如果 Agent 允许）
 
 ### 13.5 错误定位
 
@@ -5330,7 +5357,7 @@ run:sess_001 ▸ e         ← 打开 vim/nano
   Keep partial? [y/n]  > y
 
 [09:42:20.100] ✓ partial_writes_kept   3 files
-               可在项目层用 /resume 恢复，或用 /run 启动新 session
+               可在项目层用 /run 打开 session picker 后继续，或启动新 session
 ```
 
 **选择"Continue (resume from event_07)"后**：
@@ -5350,10 +5377,10 @@ run:sess_001 ▸ e         ← 打开 vim/nano
   Enter confirm   Esc cancel
 ```
 
-**完成时**（首轮或显式 `/run --end`）：
+**完成时**（单轮执行完成或开发者用 `/exit` 结束当前 run）：
 
 ```text
-[09:42:30.580] ✓ run_end (turn 1)   duration=18.4s tokens=4,820 cost=$0.06
+[09:42:30.580] ✓ turn.completed (turn 1)   duration=18.4s tokens=4,820 cost=$0.06
 
   Artifacts (ws_001):
     comparison-table.md      2.1 KB    /open ws_001/comparison-table.md
@@ -5365,10 +5392,15 @@ run:sess_001 ▸ e         ← 打开 vim/nano
     total_cost               $0.10 (session累计)
     approvals                1 (mcp.github.create_issue)
 
-  Suggested:
-    /open ws_001/comparison-table.md    查看产物
+  Suggested in Run:
+    /artifacts                           查看当前 run 产物
+    /diff                                查看当前 run diff
+    直接输入下一轮 prompt                 继续同一 session
+    /exit                                回到项目层
+
+  After /exit:
     /test new                            为本次输入固化测试
-    /run "..."                           换一组输入再跑
+    /run "..."                           从项目层换一组输入再跑
 ```
 
 **完成信号**：
@@ -5379,7 +5411,7 @@ run:sess_001 ▸ e         ← 打开 vim/nano
 **失败完成**（有错误但 run 结束）：
 
 ```text
-[09:42:30.580] ✗ run_end (turn 1)   duration=12.3s  errors=2
+[09:42:30.580] ✗ turn.completed (turn 1)   duration=12.3s  errors=2
 
   Errors (2):
     [09:42:15.200] ✗ tool.web_search    NETWORK_ERROR
@@ -5441,14 +5473,6 @@ variables:                      # 可选：填充 prompt 占位符，同一模�
   competitors: Cursor, GitHub Copilot, Claude Code
   dimensions: positioning, core features, pricing, differentiation, official URL
 
-assertions:                     # 必填：期望行为/产物
-  - run_end.status == succeeded
-  - file_exists: workspace/output/comparison-table.md
-  - table_has_columns:
-      - Product
-      - Positioning
-      - Pricing
-
 fixture:                        # 可选：引用 fixtures/ 下的输入文件
   workspace: empty
 ```
@@ -5459,13 +5483,13 @@ fixture:                        # 可选：引用 fixtures/ 下的输入文件
 /test                       # 全量运行 test/
 /test --failed              # 仅运行上次失败或新增的用例
 /test --case <id>           # 运行单个用例
-/test new <name>            # 用最近一次成功 /run 的输入/产物固化新 case
+/test new [name]            # 创建测试骨架并进入 Editor
 ```
 
 参数说明：
 - `--failed`：日常修复最常用，只跑失败和新增用例。
 - `--case <id>`：精确定位单个测试，`id` 来自 `test/<id>.test.yaml`。
-- `new <name>`：从最近一次成功 run 复制 prompt、workspace fixture 和产物断言，生成可编辑测试骨架。
+- `new [name]`：创建一个只包含输入与变量的测试骨架并进入 `Editor ▸`；不手写 `assertions`，输出断言由测试运行器和 generated contract 解析。
 - CI / JSON 报告留给底层执行器，不作为交互主命令展示；需要时由 `/submit` 预检内部调用。
 
 ### 14.3 交互输出
@@ -5634,7 +5658,7 @@ Suggested
 
 ## 17. MCP
 
-MCP (Model Context Protocol) 工具通过 `/tool mcp` 页面管理，与自定义工具保持一致的交互体验。主流程是输入 `/tool mcp` 打开 MCP Control Page，再在页面内选择 `add/list/status/auth/tools/schema/logs/reload/remove`。`/tool mcp add github` 等直达命令只作为快捷路径保留。
+MCP (Model Context Protocol) 工具通过 `/tool mcp` 页面管理，与自定义工具保持一致的交互体验。主流程是输入 `/tool mcp` 打开 MCP Control Page，再在页面内选择 `add/list/status/show/edit/auth/schema/logs/reload/remove`。开发者可编辑配置写在 `tools/mcp/<server>.yaml`；`trismind/generated/mcp/<server>.yaml` 只由 `/sync mcp` 生成，不作为手工编辑入口。
 
 ### 17.1 命令
 
@@ -5644,13 +5668,13 @@ MCP (Model Context Protocol) 工具通过 `/tool mcp` 页面管理，与自定�
 /tool mcp status
 /tool mcp add
 /tool mcp remove <name>
-/tool mcp enable <name>
-/tool mcp disable <name>
+/tool mcp show <name>
+/tool mcp edit <name>
 /tool mcp auth <name>
 /tool mcp test <name>
-/tool mcp tools <name>
 /tool mcp schema <name> <tool>
 /tool mcp logs <name>
+/tool mcp reload <name>
 ```
 
 **命令归并说明**：
@@ -5663,13 +5687,13 @@ MCP (Model Context Protocol) 工具通过 `/tool mcp` 页面管理，与自定�
 `/tool mcp add` 的作用是把一个 MCP server 注册为当前 Agent 项目里的**工具提供方**。它不是“直接调用某个 MCP 工具”的命令，而是完成接入前的四件关键工作：
 
 1. 确认 MCP server 来源：远端 streamable HTTP endpoint，或本地 stdio command；legacy SSE 只用于兼容导入并提示迁移到 HTTP。
-2. 启动发现流程，读取 server 暴露的 tool 列表、schema、transport、版本与来源 hash。
-3. 让开发者显式选择哪些 tool 可以 export 到 Agent 项目，形成 allowlist；未选择的 MCP tool 即使 server 暴露也不可被 Agent 调用。
-4. 写入 `trismind/generated/mcp/<server>.yaml` 的 server/tool 装配信息，并在需要时引导 `/tool mcp auth <name>` 绑定 connection。
+2. 生成可编辑的 `tools/mcp/<server>.yaml`，记录 transport、auth、tool allowlist、capability、HTTP methods、超时与脱敏设置。
+3. 开发者通过 `edit <name>` 调整哪些 MCP tool 可以暴露给 Agent 项目；未写入配置的 tool 即使 server 暴露也不可被 Agent 调用。
+4. 需要时引导 `/tool mcp auth <name>` 绑定 connection，再通过 `/sync mcp` 生成 `trismind/generated/mcp/<server>.yaml`。
 
-这个命令的重要性在于：MCP server 往往一次暴露很多外部能力，里面可能包含写入、删除、发布、费用或隐私风险操作。`/tool mcp add` 用“发现 → 显式 export → 鉴权 → policy 控制”的流程把外部能力纳入 DevKit 的审计、权限和提交前校验，而不是默认把整个 MCP server 交给 Agent 使用。
+这个命令的重要性在于：MCP server 往往一次暴露很多外部能力，里面可能包含写入、删除、发布、费用或隐私风险操作。`/tool mcp add` 用“接入来源 → 编辑 allowlist/权限配置 → 鉴权 → /sync 合成 generated”的流程把外部能力纳入 DevKit 的审计、权限和提交前校验，而不是默认把整个 MCP server 交给 Agent 使用。
 
-边界也要明确：`/tool mcp add` 只负责 server 装配和 export allowlist，不授予运行时权限。某个 exported MCP tool 是 `auto_permissions`、`user_confirm` 还是 `deny`，由 `trismind/policy.yaml` 和平台策略合成的 `effective_policy` 决定。
+边界也要明确：`/tool mcp add` 只负责 server 装配和可编辑配置，不授予运行时权限。某个 MCP tool 是 `auto_permissions`、`user_confirm` 还是 `deny`，由 `tools/mcp/<server>.yaml`、`trismind/policy.yaml` 和平台策略合成的 `effective_policy` 决定。
 
 `/tool mcp add` 支持两种主来源和一种兼容来源：
 
@@ -5678,37 +5702,37 @@ market-research-agent ▸ /tool mcp add
 
 > ● Remote streamable HTTP       (recommended)
   ○ Local stdio command          (local executable server)
-  ○ Legacy SSE import            (compatibility only; prefer HTTP)
   ○ Cancel
 ```
 
-选定来源后发现 server 并要求**显式 export allowlist**（不默认全开，对齐 V2 §6.3.4）：
+选定来源后写入可编辑配置。以 GitHub MCP 为例：
 
 ```text
 Selected: Remote streamable HTTP
 URL ▸ https://mcp.github.example.com/mcp
 
-[10:11:02] ▸ mcp.discover   github
+[10:11:02] ✓ mcp.config.created   github
             transport   streamable_http
-            version     1.4.0       hash sha256:9f3c...
-            tools       18 discovered
+            config      tools/mcp/github.yaml
+            next        edit github | auth github | /sync mcp
 
-  选择要 export 的 tool（仅选中的进入 allowlist，其余不可调用）：
-  [x] github.create_issue     ticket.create     → user_confirm
-  [x] github.get_repo         repo.read         → auto_permissions
-  [ ] github.delete_repo      repo.delete       → deny（不建议 export）
-  ... (15 more)
-
-  Space 勾选   a 全选   n 全不选   Enter 确认
+tools/mcp/github.yaml
+  tools:
+    github.search_repos:
+      capabilities: [web.read]
+      control: auto_permissions
+      methods: [GET]
+    github.create_issue:
+      capabilities: [ticket.create]
+      control: user_confirm
+      methods: [POST]
 ```
 
-确认后写入单 server generated MCP 配置（server 声明 + export allowlist + 每个 tool 的 capability/enabled/auth_ref），并询问是否立即鉴权。运行时控制策略不写入 MCP 文件，而是由 `policy.yaml` 与平台策略合成 `effective_policy`：
+配置创建后询问是否立即鉴权：
 
 ```text
-[10:11:08] ✓ mcp.installed   github v1.4.0
-            exported    2 tools (create_issue, get_repo)
-            transport   streamable_http
-            config      trismind/generated/mcp/github.yaml
+[10:11:08] ✓ mcp.installed   github
+            config      tools/mcp/github.yaml
             未鉴权。
 
 > ● Bind auth now (/tool mcp auth github)
@@ -5718,8 +5742,8 @@ URL ▸ https://mcp.github.example.com/mcp
 
 - 本地 stdio server 校验可执行文件来源 / 版本 / hash，并声明 command、args、cwd、环境变量白名单与 stdout/stderr 脱敏（V2 Token Passthrough 约束）。
 - HTTP/SSE 远端断连展示 reconnecting/failed/retry；stdio 失败后不自动重启，只提示检查 command/env/cwd。
-- `/tool mcp reload <name>` 只重新初始化连接并刷新 discovered tools/resources/prompts/schema，不升级 server 包，也不管理外部服务生命周期。
-- export allowlist 之外的 tool 即使 server 暴露也不可调用。
+- `/tool mcp reload <name>` 只重新初始化连接，不升级 server 包，也不管理外部服务生命周期；generated schema 更新通过 `/sync mcp` 完成。
+- `tools/mcp/<server>.yaml` 之外的 tool 即使 server 暴露也不可调用。
 - **工具权限策略映射**：根据 tool 的 capability 自动映射到三级策略（auto_permissions / user_confirm / deny），显示在选择列表中供开发者参考；最终控制策略落在 `policy.yaml` / `effective_policy`。
 
 ### 17.3 鉴权
@@ -5803,13 +5827,12 @@ Artifacts
 
 ### 19.2 长任务恢复
 
-中断后 session 不丢，下次：
+中断后 session 不丢。CLI 启动参数仍可恢复；TUI 项目层统一通过 `/run` setup 选择已有 session：
 
 ```text
 trismind --resume                # 恢复最近一个
-/resume                           # 在 TUI 内恢复
-/resume sess_042                  # 显式恢复
-/resume --list                    # 列出所有可恢复 session
+/run                              # 在 TUI 内打开 session picker
+/run --session sess_042           # 显式选择 session
 ```
 
 恢复后 Stream 显示中断点之后的 OP 留白，提示 `Resumed from event_07. Continue or restart?`。
@@ -5852,12 +5875,12 @@ trismind --resume                # 恢复最近一个
 
 ```text
 /init                                    初始化缺失源文件
-/doctor                                  项目诊断，只检查不写盘
+/validate                                项目诊断，只检查不写盘
 /edit <alias|path>                       编辑项目源文件
 /edit metadata                           metadata.yaml
-/edit project                            trismind/project.yaml
+/edit config                             trismind/config.yaml
 /edit policy                             trismind/policy.yaml
-/env                                     项目环境变量
+/config get|set env.<NAME>              项目环境变量引用
 /config                                  项目默认配置
 /sync   /sync <agent|tool|mcp|knowledge> 同步 generated config
 /build                                   构建并刷新 generated config
@@ -5868,28 +5891,25 @@ trismind --resume                # 恢复最近一个
 /prompt                                  Prompt Control Page
 /policy                                  权限策略查看/校验/解释
 /workspace                               Workspace Control Page
+/session                                 Session List / show / delete
 /test                                    测试
 /run                                     启动新 run/session，进入 run:<session_id> ▸
-/resume   /resume <id>   /resume --list 恢复 session，进入 run:<session_id> ▸
-/diff                                    项目或最近 run 的文件 diff
 /submit   /submit --bump   /submit --version
 /review   /review <id>   /review --watch
-/ide                                     IDE 连接
-/close                                   关闭当前项目，回到 devkit ▸
-/exit                                    等同 /close
+/exit                                    关闭当前项目，回到 devkit ▸
 ```
 
-项目层不展示 session 内控制命令：`/approve`、`/reject`、`/skip`、`/back`、`/run step`、`/run from`、`/run plan-*`、`/artifacts`、`/rewind`、`/compact`。`/resume` 是项目层入口命令，恢复成功后才进入 `run:<session_id> ▸`。
+项目层只展示进入 Run 前的项目命令：`/init`、`/validate`、`/edit`、`/config`、`/tool`、`/tool mcp`、`/skill`、`/prompt`、`/knowledge`、`/policy`、`/sync`、`/build`、`/test`、`/exit`、`/submit`、`/review`、`/workspace`、`/session`、`/run`。项目层不展示 session 内控制命令：`/approve`、`/reject`、`/approval`、`/plan`、`/step`、`/from`、`/plan-*`、`/artifacts`。`/doctor` 合并到 `/validate`；`/env` 合并到 `/config get|set env.<NAME>`；`/diff`、`/resume`、`/ide`、`/status` 不属于项目层主命令。
 
 ### 20.3 页面命令
 
 ```text
-Knowledge ▸ list/add/edit/remove/validate/preview/reindex/back/exit
-Workspace ▸ list/show/init/switch/edit/archive/delete/prune-missing/snapshot/revert/diff/back/exit
-Skill ▸ new/import/list/edit/validate/remove/back/exit
-Tool ▸ new/import/list/validate/schema/test/remove/mcp servers/back/exit
-MCP ▸ add/list/status|get/enable/disable/auth|login/tools/schema/logs/reload/remove/back/exit
-Prompt ▸ list/init system/edit system/render-preview system/validate system/back/exit
+Knowledge ▸ list/add/edit/remove/validate/preview/reindex/back
+Workspace ▸ list/show/init/switch/mode/delete/prune-missing/snapshot/revert/diff/back
+Skill ▸ new/import/list/edit/validate/remove/back
+Tool ▸ new/import/list/edit/validate/test/remove/mcp/back
+MCP ▸ add/list/status/show/edit/auth/schema/logs/reload/remove/back
+Prompt ▸ list/init system/edit system/render-preview system/validate system/remove system/back
 ```
 
 快捷路径仍可用，但不作为主流程展示：
@@ -5899,12 +5919,12 @@ Prompt ▸ list/init system/edit system/render-preview system/validate system/ba
 /prompt edit system
 /knowledge add <path>
 /knowledge edit <name>
-/workspace init --mode <versioned|direct|readonly>
+/workspace
 /workspace prune-missing
 /skill new <name>
-/tool new <name> --kind <http|custom>
-/tool import <project.tool>
-/tool mcp add <url>
+/tool new <name>
+/tool import <path|registry-coordinate>
+/tool mcp
 /tool mcp auth <name>
 ```
 
@@ -5912,19 +5932,16 @@ Prompt ▸ list/init system/edit system/render-preview system/validate system/ba
 
 ```text
 普通文本                                  追加为下一轮 prompt
-/approve   /reject   /skip   /back        审批与阶段控制
-/run --end                                结束当前 run，回到项目层
-/run step <n>   /run from <n>             editable plan 单步/续跑
-/run plan-edit  /run plan-reset           editable plan 编辑/重置
-/run plan-add   /run plan-del   /run plan-move
+/help                                     只展示 Run 层命令
+/mode                                     进入 Mode ▸，选择 plan_control 与 approval behavior
 /artifacts                                列出当前 run 产物
 /diff                                     当前 run 文件 diff
-/rewind                                   回滚当前 run 的 workspace snapshot
-/compact                                  压缩当前 session 上下文
 /exit                                     结束/中断当前 run，回到项目层
 ```
 
-Run 层禁用项目维护命令：`/resume`、`/submit`、`/build`、`/test`、`/edit`、`/doctor`、`/skill`、`/tool`、`/prompt`、`/workspace`、`/knowledge`、`/policy`、`/sync`。这些命令必须提示先 `/run --end`。
+Run 层的 `/help` 只展示本小节 Run 命令。Run 层不展示、不补全、也不执行其他项目层和全局层命令，包括：`/login`、`/logout`、`/version`、`/upgrade`、`/resume`、`/submit`、`/review`、`/build`、`/test`、`/edit`、`/doctor`、`/skill`、`/tool`、`/prompt`、`/workspace`、`/knowledge`、`/policy`、`/sync`。
+
+Run 层也不把模型发起的等待动作设计成 slash 命令：没有 `/approve`、`/reject`、`/approval`；命中 `approval.required` 后进入 `Approval ▸` picker，由开发者选择 `Allow once`、`Allow this host/tool for current session`、`Deny` 或 `Details`。计划控制不使用 `/plan`、`/step`、`/from`、`/plan-edit`、`/plan-add`、`/plan-del`、`/plan-move`；editable 模式下的计划调整在计划审阅块里用 NORMAL 键位和内置 Editor 完成。开发者需要先 `/exit` 回到项目层，再执行项目层命令。
 
 ### 20.5 NORMAL 模式键位与 ex 命令
 
@@ -5974,12 +5991,12 @@ Suggested:
 
 1. **§23 是主规范**：命令细节、文件编辑规则、资产影响、成功/失败输出均以 §23 对应例程为准。
 2. **任何输出都要给 next-step**：错误、警告、完成提示都要附 `Suggested:`、`fix` 或 `next`。
-3. **DevKit 不写业务内容**：`metadata.yaml`、`trismind/project.yaml`、`trismind/policy.yaml` 由 `/edit` 修改；skill / tool / `prompts/system.md` / knowledge 由对应页面 `edit` 修改。
+3. **DevKit 不写业务内容**：`metadata.yaml`、`trismind/config.yaml`、`trismind/policy.yaml` 由 `/edit` 修改；skill / tool / `prompts/system.md` / knowledge config 由对应页面 `edit` 修改。
 4. **generated 不可手改**：`trismind/generated/*` 只由 `/sync` 或 `/build` 写入。
 5. **`/` 与 `:` 严格分工**：`/` 是 INSERT slash 命令，`:` 是 NORMAL ex 命令。
 6. **token / secret / 鉴权 URL 不打印**；Waterfall 中以 `<redacted>` 显示。
 7. **离线状态自动输出**：不提供离线查询命令；Topbar 和 `network.error` 说明暂停命令。
-8. **session 永不丢**：中断后可通过项目层 `/resume` 恢复；删除需显式 `/delete session <id>`。
+8. **session 永不丢**：中断恢复由 Run/session 体系处理；项目层不展示 `/resume` 主命令。
 
 ---
 
@@ -6056,11 +6073,11 @@ Editor ▸                  DevKit 内置终端编辑器，保存退出后先校
 | `knowledge/retrieval.yaml`、`knowledge/<name>/retrieval.yaml` | 开发者 | `Knowledge ▸ edit <path>` 或项目层 `/edit <path>` | 项目默认或目录级知识检索参数；不放全局 run/model/env 配置 |
 | `skills/<name>/SKILL.md` | 开发者 | `Skill ▸ new/edit/import` | frontmatter + Markdown；DevKit 只生成骨架，不写业务策略 |
 | `tools/<name>/tool.py`、`tools/<name>/README.md` | 开发者 | `Tool ▸ new/edit/import` | 工具源码和说明；schema/contract 由源码、docstring 和 `@tool` 生成 |
-| `trismind/generated/tools/<name>/tool.yaml` | DevKit | `Tool ▸ schema <name>` 或 `/sync tool` | 只读 generated tool contract；开发者不能手改 |
+| `trismind/generated/tools/<name>/tool.yaml` | DevKit | `/sync tool` 或 `/sync` | 只读 generated tool contract；开发者通过 `Tool ▸ edit <name>` 修改源码后重新生成 |
 | `tools/mcp/*.yaml` | 开发者 | `MCP ▸ edit <name>` 或 `/edit tools/mcp/<name>.yaml` | MCP 开发者配置；`trismind/generated/mcp/*` 只用于审阅 |
 | `trismind/generated/*` | DevKit | `/sync`、`/build` | 只读 generated；任何手改在下次 sync/build 被覆盖 |
 | `workspace registry` | DevKit | `Workspace ▸ ...` | 管理本地路径、mode、current、snapshot；不上传云端 |
-| `test/*.test.yaml` | 开发者 | `Editor ▸` 或 `/test new` | 使用 prompt/variables/assertions；不再使用旧 `test/cases/` 结构 |
+| `test/*.test.yaml` | 开发者 | `Editor ▸` 或 `/test new` | 使用 name/prompt/variables；不再使用旧 `test/cases/` 结构 |
 
 **统一 demo 设定**
 
@@ -6275,6 +6292,9 @@ Keys: ↑↓/j/k select · Enter confirm · Esc cancel · type minimal/full/empt
 New project ▸ Enter
 template selected  Full
 
+-- INSERT --   New project wizard
+New project picker: ↑↓/j/k select · Enter confirm · Esc cancel
+
 Project path ▸
   ./market-research-agent-demo
 
@@ -6315,7 +6335,7 @@ devkit ▸ /open market-research-agent-demo
 [10:02:12] ✓ project.opened
             project    market-research-agent-demo
             path       ./market-research-agent-demo
-            next       /doctor
+            next       /validate
 
 market-research-agent-demo ▸ _
 ```
@@ -6398,7 +6418,7 @@ variables:
 model:
   default: gpt-5-mini
 run:
-  default_plan_control: editable
+  default_plan_control: none
   default_workspace_mode: versioned
   default_capability_tier: advanced
   limits:
@@ -6538,7 +6558,7 @@ network:
 
   # 每个 host 也可以声明控制策略和允许能力。method 决策看 methods.hosts；
   # host control/capability 再与 capability_permissions、MCP 配置和平台上限叠加。
-  hosts:
+  host_controls:
     cursor.com:
       control: auto_permissions
       allow_capabilities: [web.read]
@@ -6639,9 +6659,10 @@ tools:
     - generated: trismind/generated/mcp/github.yaml
       source: tools/mcp/github.yaml
 
-run:
-  default_plan_control: editable
-  default_capability_tier: advanced
+runtime_defaults:
+  # Synced from trismind/config.yaml and run setup. Do not edit generated values here.
+  plan_control: editable
+  capability_tier: advanced
   max_iterations: 8
   max_tool_calls: 50
 
@@ -6676,7 +6697,7 @@ devkit ▸ /open market-research-agent
             input      /open market-research-agent
             project    market-research-agent
             path       ./market-research-agent
-            next       /doctor
+            next       /validate
 
 devkit ▸ /open
 [10:01:24] ▸ project.picker
@@ -6690,7 +6711,7 @@ devkit ▸ /open ./market-research-agent
             input      /open ./market-research-agent
             project    market-research-agent
             path       ./market-research-agent
-            next       /doctor
+            next       /validate
 
 devkit ▸ /open ./market-research-agent
 [10:01:28] ✗ project.open.failed
@@ -6777,15 +6798,14 @@ devkit ▸ /run
 
 ```text
 /init
-/doctor
+/validate [--all|--knowledge]
 /edit metadata
 /edit config
 /edit policy
 /edit <project-relative-path>
 /edit <alias|path> set <field.path> <value>
-/env list|set|unset <name>
 /config list|set|get <key> [value]
-/diff
+
 ```
 
 `/edit` 规则：
@@ -6793,20 +6813,22 @@ devkit ▸ /run
 - 不接受 `trismind/generated/*`，generated 文件必须通过 `/sync` 或 `/build` 刷新。
 - Prompt 与 Knowledge 的主流程不走项目层 `/edit`，而是 `Prompt ▸ edit system`、`Knowledge ▸ edit <name>`。
 - `/edit <alias|path>` 进入 DevKit 内置终端编辑器，不打开 VS Code；文件不存在直接报错，不自动创建。
-- Editor 有 `INSERT` / `NORMAL` 两种模式：`i` 进入 INSERT；`Esc` 回 NORMAL；NORMAL 支持 `h/j/k/l`、`gg/G`、`/` 搜索、`:w` 保存、`:q` 退出、`:wq` 保存退出、`:q!` 放弃。
+- Editor 有 `INSERT` / `NORMAL` 两种模式：`i` 进入 INSERT；`Esc` 或 `/normal` 回 NORMAL；NORMAL 支持 `h/j/k/l`、`gg/G`、`/` 搜索、`:w` 保存、`q`/`:q` 保存+校验+退出、`:wq` 保存+校验+退出、`:q!` 放弃。
+- 原型中的内置 Editor 至少支持真实修改文件：`append <text>` 在 NORMAL 模式追加一行；`i` 后输入文本按行追加；`j/k`、`gg/G`、`/pattern` 在当前文件 buffer 内导航和搜索；`q` 或 `:q` 会写入当前 buffer、只校验当前文件，校验通过后同步相关 generated 文件并退出；`:w` 只写入当前 buffer；`:q!` 放弃退出。
 - `/edit <alias|path> set <field.path> <value>` 只修改结构化文件或 Markdown frontmatter 中已存在字段；字段不存在时报错。
-- 保存退出后统一进入 `edit.validation` 校验页，校验通过才回到原作用域；结构化文件校验失败只能 `reopen` 或 `discard`，不能 `save anyway`；Markdown 正文可 `save anyway`，但 frontmatter schema 错误仍必须修复。
+- 保存退出后统一进入 `edit.validation` 校验页，校验通过才回到原作用域并同步相关 generated 文件；校验失败不执行 `/sync`。结构化文件校验失败只能 `reopen` 或 `discard`，不能 `save anyway`；Markdown 正文可 `save anyway`，但 frontmatter schema 错误仍必须修复。
 
 **成功：初始化和诊断**
 
 ```text
 market-research-agent ▸ /init
-Template ▸
+Template picker
   ○ Minimal   metadata.yaml + trismind/ + test/ + workspace/
   ● Full      + skills/ tools/ prompts/ knowledge/
   ○ Empty     metadata.yaml + trismind/
+  keys        ↑↓/j/k select · Enter confirm · Esc cancel
 
-[10:02:00] ✓ project.initialized
+[10:02:00] ✓ init.done
             input      /init
             template   full
             checked    metadata.yaml trismind/config.yaml trismind/policy.yaml prompts/system.md
@@ -6814,10 +6836,10 @@ Template ▸
             created    skills/research_planner/SKILL.md
             created    tools/market_research_exporter/tool.py tools/market_research_exporter/README.md
             created    test/basic-ai-coding-assistants.test.yaml
-            next       /doctor
+            next       /validate
 
-market-research-agent ▸ /doctor
-[10:02:05] ⚠ doctor.run
+market-research-agent ▸ /validate
+[10:02:05] ⚠ validate.run
             metadata   ok
             config     ok
             prompt     prompts/system.md exists
@@ -6826,7 +6848,22 @@ market-research-agent ▸ /doctor
             next       /knowledge, then /sync
 ```
 
-`/doctor` 是项目健康检查；`/validate` 作为具体资源校验动作保留在 Prompt、Knowledge、Policy、Skill、Tool、Test 等页面内，不再新增一个项目层 `/validate` 与 `/doctor` 重叠。
+`/validate` 是项目健康检查与资源校验入口；`/doctor` 已合并到 `/validate`，不再作为项目层命令展示。`/validate --knowledge` 只显示 Knowledge 源、retrieval config、generated index 和本地索引状态，不混入 metadata、skills、tools 等全项目检查。
+
+```text
+market-research-agent ▸ /validate --knowledge
+[10:02:08] ▸ validate.run  target=--knowledge
+
+Knowledge validation
+
+  ✓  knowledge/                exists
+  ✓  markdown_sources          3 found
+  ✓  retrieval_config          knowledge/retrieval.yaml
+  ⚠  generated_index           missing — run /sync knowledge
+  ⚠  local_index               missing — run /knowledge reindex
+
+  Next: /knowledge validate · /knowledge reindex · /sync knowledge
+```
 
 **成功：编辑 metadata 与 config**
 
@@ -6834,7 +6871,7 @@ market-research-agent ▸ /doctor
 market-research-agent ▸ /edit metadata
 ┌─ Editor ▸ metadata.yaml ───────────────────────────────────────┐
 │ NORMAL · YAML · Schema: agent.metadata.v1                      │
-│ i insert  / search  :w save  :q close  :wq save+close          │
+│ i insert  /normal NORMAL  / search  :w save  q/:q/:wq validate │
 ├────────────────────────────────────────────────────────────────┤
 │ schema_version: agent.trismind.dev/v0.4                        │
 │ metadata:                                                      │
@@ -6849,6 +6886,7 @@ market-research-agent ▸ /edit metadata
             changed    display_name description
             schema     valid
             refs       assembly path ok
+            synced     trismind/generated/agent.yaml
             next       /edit config
 ```
 
@@ -6856,7 +6894,7 @@ market-research-agent ▸ /edit metadata
 market-research-agent ▸ /edit config
 ┌─ Editor ▸ trismind/config.yaml ─────────────────────────────────┐
 │ NORMAL · YAML · Schema: trismind.config.v1                     │
-│ i insert  / search  :w save  :q close  :wq save+close          │
+│ i insert  /normal NORMAL  / search  :w save  q/:q/:wq validate │
 ├────────────────────────────────────────────────────────────────┤
 │ variables:                                                     │
 │   default_market: "AI coding assistants"                       │
@@ -6867,7 +6905,7 @@ market-research-agent ▸ /edit config
 │   output_format: "markdown_table_csv_evidence"                 │
 │   citation_required: true                                      │
 │   pricing_currency: "USD"                                      │
-│ run: { default_plan_control: editable }                        │
+│ run: { default_plan_control: none }                            │
 │ env: { GITHUB_TOKEN: "${local_secure_store:GITHUB_TOKEN}" }    │
 └────────────────────────────────────────────────────────────────┘
 
@@ -6876,6 +6914,7 @@ market-research-agent ▸ /edit config
             changed    variables.default_market variables.default_competitors env.GITHUB_TOKEN
             schema     valid
             refs       valid
+            synced     trismind/generated/agent.yaml
             next       /sync
 ```
 
@@ -6930,36 +6969,25 @@ market-research-agent ▸ /config get env.GITHUB_TOKEN
             key        env.GITHUB_TOKEN
             value      <redacted>
 
-market-research-agent ▸ /env set GITHUB_TOKEN
-[10:03:50] ✓ env.updated
-            name       GITHUB_TOKEN
-            storage    local secure store
-            printed    false
+market-research-agent ▸ /config set env.GITHUB_TOKEN ${local_secure_store:GITHUB_TOKEN}
+[10:03:50] ✓ config.updated
+            key        env.GITHUB_TOKEN
+            value      <redacted>
+            wrote      trismind/config.yaml
 ```
 
-`trismind/config.yaml` 字段说明：
+`/env` 不再是项目层命令；环境变量引用统一作为 `trismind/config.yaml` 的 `env.<NAME>` 普通键值对管理。`trismind/config.yaml` 字段说明如下。这里列的是文件中可编辑字段；`user.input`、`workspace.*`、`session.*`、`run.plan_control` 等运行时变量由 DevKit 注入，不写入 config 文件：
 
 ```yaml
 # trismind/config.yaml
 variables:                 # Prompt、测试和运行输入默认变量；可被运行参数覆盖
-  user:
-    input: string
-  workspace:
-    root: string
-  session:
-    id: string
-    turn: integer
-  run:
-    plan_control: none | locked | editable
-    capability_tier: basic | advanced | auto
-  variables:
-    default_market: string
-    default_region: string
-    default_competitors: [string]
-    report_language: string
-    output_format: markdown | csv | evidence | markdown_table_csv_evidence
-    citation_required: boolean
-    pricing_currency: string
+  default_market: string
+  default_region: string
+  default_competitors: [string]
+  report_language: string
+  output_format: markdown | csv | evidence | markdown_table_csv_evidence
+  citation_required: boolean
+  pricing_currency: string
 model:
   default: string          # 默认模型；不授予额外工具权限
 run:
@@ -6999,26 +7027,31 @@ market-research-agent ▸ /edit tools/missing/tool.py
 
 ```text
 market-research-agent ▸ /init
-[10:04:06] ✗ project.init.blocked
-            reason     metadata.yaml already exists
-            detail     current directory is already a DevKit project
-            fix        /doctor or /init --repair
+Template picker
+  ○ Minimal   metadata.yaml + trismind/ + test/ + workspace/
+  ● Full      + skills/ tools/ prompts/ knowledge/
+  ○ Empty     metadata.yaml + trismind/
+  keys        ↑↓/j/k select · Enter confirm · Esc cancel
+
+[10:04:06] ⚠ init.existing_files
+            template  full
+            existing  7 DevKit files
+            default   keep existing files
+
+Overwrite existing DevKit template files? y/n
+
+Init project ▸ n
+[10:04:10] ✓ init.done
+            template   full
+            kept       metadata.yaml trismind/config.yaml trismind/policy.yaml prompts/system.md
+            next       /validate
 ```
 
 ```text
-market-research-agent ▸ /init --path ./existing-not-empty
-[10:04:07] ✗ project.init.blocked
-            reason     target directory is not empty and has no metadata.yaml
-            path       ./existing-not-empty
-            fix        choose an empty directory, or run /new and enter a different path
-```
-
-```text
-market-research-agent ▸ /init --path /readonly/demo
-[10:04:08] ✗ project.init.failed
-            reason     no write permission
-            path       /readonly/demo
-            fix        choose a writable project path
+market-research-agent ▸ /init anything
+[10:04:07] ✗ init.arg.unexpected
+            reason     /init is an interactive project repair wizard and does not accept arguments.
+            retry      /init
 ```
 
 ```text
@@ -7030,8 +7063,8 @@ market-research-agent ▸ /config set run.default_plan_control magic
 ```
 
 ```text
-market-research-agent ▸ /doctor
-[10:04:15] ✗ doctor.failed
+market-research-agent ▸ /validate
+[10:04:15] ✗ validate.failed
             reason     metadata.yaml has invalid assembly path
             detail     assembly must point to trismind/generated/agent.yaml
             retry      /edit metadata
@@ -7039,7 +7072,7 @@ market-research-agent ▸ /doctor
 
 ### 23.4 Prompt：`Prompt ▸`
 
-**目标**：只编辑 L5 Agent system prompt，并展示 L1-L7 合成预览。Prompt 业务内容由开发者写，DevKit 不自动生成业务策略。
+**目标**：只编辑 L5 Agent system prompt，并提供变量填充后的 render preview。`render-preview system --var default_market="AI coding assistants"` 只把参数填进模板并展示渲染后的全文，不展示 L1-L7 多层级合成细节；完整合成只在运行期 Waterfall 的 `prompt_rendered` OP 中查看。
 
 **进入与菜单**
 
@@ -7056,12 +7089,9 @@ Actions:
   edit system
   render-preview system [--var key=value]
   validate system
+  remove system
+  help | ?
   back
-  exit
-
-Shortcuts:
-  /prompt init system
-  /prompt edit system
 ```
 
 **编辑规则**
@@ -7119,18 +7149,73 @@ Ask for clarification before executing ambiguous research steps or when the comp
             variables  variables.default_market
             next       validate system
 
-Prompt ▸ render-preview system --var default_market="AI coding assistants"
+Prompt ▸ render-preview system
 [10:06:10] ✓ prompt.preview
-            layers     L1 platform + L2 org + L3 product + L4 runtime + L5 agent + L6 skills + L7 tools
-            variables  default_market default_region default_competitors output_format citation_required
             output     .trismind/preview/system.rendered.md
-            redacted   secrets
+            mode       variables filled only
+            unbound    variables.default_market variables.target_segment
+
+Preview:
+    │ You are Market Research Agent.
+    │
+    │ Task:
+    │ - Research {{variables.default_market}} for US.
+    │ - Compare these competitors: Cursor, GitHub Copilot, Claude Code, Windsurf.
+    │ - Target segment: {{variables.target_segment}}.
+    │ - Produce markdown_table_csv_evidence in en.
+    │ - Use USD for pricing fields when prices are available.
+    │
+    │ Output files:
+    │ - reports/ai-coding-assistants.md
+    │ - data/pricing.csv
+    │ - evidence/sources.jsonl
+    │
+    │ Rules:
+    │ - Prefer official product pages, pricing pages, docs, release notes, and public repositories.
+    │ - Every factual pricing or positioning claim must cite a source when `citation_required` is true.
+
+Note:
+    │ `prompts/system.md` keeps `{{variables.default_market}}` as the editable template placeholder.
+    │ `--var default_market="AI coding assistants"` only fills the runtime preview context.
+    │ The prompt file is not rewritten; the Preview below is the rendered full content.
+
+Prompt ▸ render-preview system --var default_market="AI coding assistants"
+[10:06:12] ✓ prompt.preview
+            output     .trismind/preview/system.rendered.md
+            mode       variables filled only
+            unbound    variables.target_segment
+
+Preview:
+    │ You are Market Research Agent.
+    │
+    │ Task:
+    │ - Research AI coding assistants for US.
+    │ - Compare these competitors: Cursor, GitHub Copilot, Claude Code, Windsurf.
+    │ - Target segment: {{variables.target_segment}}.
+    │ - Produce markdown_table_csv_evidence in en.
+    │ - Use USD for pricing fields when prices are available.
+    │
+    │ Output files:
+    │ - reports/ai-coding-assistants.md
+    │ - data/pricing.csv
+    │ - evidence/sources.jsonl
+    │
+    │ Rules:
+    │ - Prefer official product pages, pricing pages, docs, release notes, and public repositories.
+    │ - Every factual pricing or positioning claim must cite a source when `citation_required` is true.
 
 Prompt ▸ validate system
 [10:06:20] ✓ prompt.valid
             file       prompts/system.md
-            variables  resolved
-            next       back, then /knowledge
+            syntax     jinja2 subset ok
+            variables  resolved from trismind/config.yaml + run context
+            redaction  no secret placeholder printed
+            next       render-preview system or back
+
+Prompt ▸ remove system
+[10:06:25] ✓ prompt.removed
+            file       prompts/system.md
+            next       init system
 ```
 
 **失败态**
@@ -7139,8 +7224,8 @@ Prompt ▸ validate system
 Prompt ▸ validate system
 [10:06:40] ✗ prompt.invalid
             reason     undefined variable
-            detail     {{variables.target_segment}} is not defined in trismind/config.yaml
-            retry      market-research-agent ▸ /edit config
+            detail     variables.target_segment is not defined by trismind/config.yaml or runtime context
+            retry      /edit config or render-preview system --var target_segment="enterprise teams"
 ```
 
 ```text
@@ -7168,7 +7253,7 @@ Actions:
   add <project-path>
   edit <name|config-path>
   remove <name>
-  validate [name]
+  validate [name|--all]
   preview <name> [--query <text>]
   reindex [name|--all]
   back
@@ -7185,7 +7270,8 @@ Shortcuts:
 - 支持 Markdown + 可选 YAML frontmatter：`title`、`tags`、`source`、`updated_at`。
 - `name` 由文件名或目录名推导：`knowledge/ai-coding-assistants.md` → `ai-coding-assistants`，`knowledge/vendor-notes/` → `vendor-notes`。
 - `reindex` 只刷新本地索引和 generated 引用，不修改原 Markdown 内容。
-- 项目可有默认 `knowledge/retrieval.yaml`；目录知识库可用 `knowledge/<name>/retrieval.yaml` 覆盖默认检索参数。
+- 项目可有默认 `knowledge/retrieval.yaml`；文件知识库可用 `knowledge/<name>.retrieval.yaml` 覆盖默认检索参数，目录知识库可用 `knowledge/<name>/retrieval.yaml` 覆盖默认检索参数。
+- `Knowledge ▸ edit <name>` 只编辑该知识库的 retrieval 配置，不编辑 Markdown 知识内容；知识内容通过 `add`、外部文件更新、`remove` 管理。
 - 开发者先把文件/文件夹放到项目路径，或通过上传流程放到 DevKit 可访问路径，再执行 `add`。
 
 **成功：添加、编辑、预览、reindex**
@@ -7195,11 +7281,27 @@ Knowledge ▸ add knowledge/ai-coding-assistants.md
 [10:07:20] ✓ knowledge.added
             name       ai-coding-assistants
             file       knowledge/ai-coding-assistants.md
-            next       edit ai-coding-assistants
+            next       preview ai-coding-assistants --query "pricing"
 
 Knowledge ▸ edit ai-coding-assistants
-[10:07:30] ✓ editor.opened
-            file       knowledge/ai-coding-assistants.md
+[10:07:30] ▸ knowledge.config.opened
+            file      knowledge/ai-coding-assistants.retrieval.yaml
+            note      knowledge content is managed by add/remove; edit only changes retrieval config
+
+┌─ Editor ▸ knowledge/ai-coding-assistants.retrieval.yaml ───────┐
+│ NORMAL · YAML · Schema: knowledge.retrieval.v1                 │
+│ i insert  /normal NORMAL  / search  :w save  q/:q/:wq validate │
+├────────────────────────────────────────────────────────────────┤
+│ retrieval:                                                     │
+│   top_k: 10                                                    │
+│   score_threshold: 0.75                                        │
+│   retrieval_mode: hybrid                                       │
+│   max_chunks: 5                                                │
+│   use_chat_history: true                                       │
+│ rerank:                                                        │
+│   enabled: true                                                │
+│   top_n: 5                                                     │
+└────────────────────────────────────────────────────────────────┘
 ```
 
 ```markdown
@@ -7234,15 +7336,21 @@ Knowledge ▸ add knowledge/vendor-notes/
             next       validate vendor-notes
 
 Knowledge ▸ validate --all
-[10:08:08] ✓ knowledge.valid
-            files      2
+[10:08:08] ✓ knowledge.validate   ok
+            target    --all
+            sources   2
             next       reindex --all
 
 Knowledge ▸ preview ai-coding-assistants --query "pricing"
 [10:08:12] ✓ knowledge.preview
-            hits       2
-            top_hit    knowledge/ai-coding-assistants.md#ai-coding-assistants
-            note       retrieval preview only; no model call
+            source    knowledge/ai-coding-assistants.md
+            query     pricing
+            hits      2
+            note      retrieval preview only; no model call
+
+    │ - Cursor: IDE-native assistant, common paid plan around $20/user/month.
+    │ - GitHub Copilot: editor-integrated assistant, individual plan around $10/user/month.
+    │ Use these notes as seed context only; verify current pricing before final claims.
 
 Knowledge ▸ reindex --all
 [10:08:20] ✓ knowledge.indexed
@@ -7251,13 +7359,32 @@ Knowledge ▸ reindex --all
             generated  trismind/generated/agent.yaml -> knowledge.retrieval pending /sync
 ```
 
+**重名处理**
+
+```text
+Knowledge ▸ add knowledge/ai-coding-assistants.md
+[10:08:16] ▸ knowledge.add.detected
+            source    knowledge/ai-coding-assistants.md
+            target    knowledge/ai-coding-assistants.md
+            conflict  existing source with same name
+
+Knowledge add conflict
+
+  ● Open existing             open existing source summary; content is not edited here
+  ○ Rename to ai-coding-assistants_2.md  add as a new knowledge source
+  ○ Replace existing          overwrite the current knowledge file
+  ○ Cancel                    leave knowledge unchanged
+
+Keys: ↑↓/j/k select · Enter confirm · Esc cancel · type open/rename/replace/cancel
+```
+
 **成功：编辑目录知识库配置**
 
 ```text
 Knowledge ▸ edit vendor-notes/retrieval.yaml
 ┌─ Editor ▸ knowledge/vendor-notes/retrieval.yaml ────────────────┐
 │ NORMAL · YAML · Schema: knowledge.retrieval.v1                 │
-│ i insert  / search  :w save  :q close  :wq save+close          │
+│ i insert  /normal NORMAL  / search  :w save  q/:q/:wq validate │
 ├────────────────────────────────────────────────────────────────┤
 │ retrieval:                                                     │
 │   top_k: 10                                                    │
@@ -7277,11 +7404,9 @@ Knowledge ▸ edit vendor-notes/retrieval.yaml
             next       validate vendor-notes, then reindex vendor-notes
 
 Knowledge ▸ validate vendor-notes
-[10:08:50] ✓ knowledge.valid
-            source     knowledge/vendor-notes/
-            markdown   12 files
-            config     retrieval.yaml valid
-            index      stale
+[10:08:50] ✓ knowledge.validate   ok
+            target    vendor-notes
+            sources   12
             next       reindex --all
 ```
 
@@ -7357,6 +7482,13 @@ Knowledge ▸ remove competitor-notes
 ```
 
 ```text
+Knowledge ▸ validate missing-source
+[10:08:46] ✗ knowledge.not_found
+            name       missing-source
+            retry      list or validate --all
+```
+
+```text
 Knowledge ▸ validate vendor-notes
 [10:08:56] ✗ knowledge.config.invalid
             file       knowledge/vendor-notes/retrieval.yaml
@@ -7400,6 +7532,7 @@ Actions:
 market-research-agent ▸ /policy show
 [10:09:05] ✓ policy.show
             file       trismind/policy.yaml
+            mode       full
 
 --- trismind/policy.yaml ---
 # Agent permission policy.
@@ -7435,7 +7568,7 @@ network:
         GET: allow
         HEAD: allow
         POST: deny
-  hosts:
+  host_controls:
     cursor.com:
       control: auto_permissions
       allow_capabilities: [web.read]
@@ -7522,7 +7655,7 @@ network:
         GET: allow
         HEAD: allow
         POST: deny
-  hosts:
+  host_controls:
     cursor.com:
       control: auto_permissions
       allow_capabilities: [web.read]
@@ -7540,37 +7673,24 @@ network:
       allow_capabilities: [web.read]
 mcp_policy_refs:
   github: tools/mcp/github.yaml
-risk:
-  R4:
-    allow_session_auto_permissions: false
 ```
 
-能力级 `allow_hosts` / `deny_hosts` 与全局名单按并集合成；若同一 host 同时命中 allow 与 deny，deny 优先。HTTP method 控制允许同时存在 `network.methods.default` 和 `network.methods.hosts.<host>`：先看 `deny_hosts`，再看 `network.methods.hosts.<host>` 的 URL/host 细则，未命中时使用 `network.methods.default`，最后叠加 `network.hosts.<host>.control`、capability、MCP 配置和平台上限。MCP 工具级权限不在 `policy.yaml` 内平铺，而是在对应 MCP 配置文件声明：
+能力级 `allow_hosts` / `deny_hosts` 与全局名单按并集合成；若同一 host 同时命中 allow 与 deny，deny 优先。HTTP method 控制只使用一套结构：`network.methods.default` 是默认 HTTP 方法控制，`network.methods.hosts.<host>` 是每个 host 的细粒度方法覆盖；host 的控制策略放在 `network.host_controls.<host>`，避免与 `network.methods.hosts` 混淆。判定顺序是：先看 `deny_hosts`，再看 `network.methods.hosts.<host>`，未命中时使用 `network.methods.default`，最后叠加 `network.host_controls.<host>.control`、capability、MCP 配置和平台上限。MCP 工具级权限不在 `policy.yaml` 内平铺，而是在对应 MCP 配置文件声明：
 
 ```yaml
 # tools/mcp/github.yaml
 name: github
-enabled_tools:
-  - github.search_repos
-  - github.create_issue
-tool_permissions:
+transport: streamable_http
+url: https://mcp.github.example.com/mcp
+tools:
   github.search_repos:
-    capabilities:
-      web.read: auto_permissions
-    network:
-      allow_hosts: [api.github.com]
-      methods:
-        GET: allow
+    capabilities: [web.read]
+    control: auto_permissions
+    methods: [GET]
   github.create_issue:
-    capabilities:
-      ticket.create: user_confirm
-    network:
-      allow_hosts: [github.com]
-      methods:
-        POST: user_confirm
-  github.delete_repo:
-    capabilities:
-      external.delete: deny
+    capabilities: [ticket.create]
+    control: user_confirm
+    methods: [POST]
 ```
 
 ```text
@@ -7591,37 +7711,36 @@ Policy ▸ validate
             mcp_refs   github ok
             next       /sync
 
-Policy ▸ explain mcp.github.create_issue
-[10:09:50] ✓ policy.explain
-            callable   mcp.github.create_issue
-            control    user_confirm
-            source     tools/mcp/github.yaml
-            reason     ticket.create + POST github.com + R4 session auto-permission disabled
-```
-
-```text
 Policy ▸ test web.read --host api.github.com --method GET
 [10:10:00] ✓ policy.test
+            mode       dry-run decision preview; no tool or network call is executed
+            inputs     trismind/policy.yaml + tools/mcp/*.yaml + platform limits
             capability web.read
             host       api.github.com
             method     GET
             method_rule network.methods.default.GET
-            host_rule   network.hosts.<missing>
+            host_rule   network.host_controls.<missing>
             decision   auto_permissions
-            next       run will show approval.required before call
+            reason     read method is allowed for approved host
+            meaning    auto_permissions=no prompt · user_confirm=approval required · deny=blocked
 ```
 
 ```text
 Policy ▸ test ticket.create --host github.com --method POST
 [10:10:04] ✓ policy.test
+            mode       dry-run decision preview; no tool or network call is executed
+            inputs     trismind/policy.yaml + tools/mcp/*.yaml + platform limits
             capability ticket.create
             host       github.com
             method     POST
             method_rule network.methods.hosts.github.com.POST
-            host_rule   network.hosts.github.com.control
+            host_rule   network.host_controls.github.com.control
             decision   user_confirm
             reason     host POST requires user confirmation and ticket.create is user_confirm
+            meaning    auto_permissions=no prompt · user_confirm=approval required · deny=blocked
 ```
+
+`Policy ▸ test` 不调用工具、不联网、不写文件；它只根据 `trismind/policy.yaml`、`tools/mcp/*.yaml` 和平台上限预演 `/run` 时会得到的权限判定。`auto_permissions` 表示运行中可自动放行，`user_confirm` 表示运行中会出现 approval，`deny` 表示运行中直接阻断。
 
 **失败态**
 
@@ -7793,7 +7912,7 @@ Actions:
   exit
 ```
 
-**成功：创建模板、编辑、生成 schema**
+**成功：创建模板、编辑、生成只读 contract**
 
 ```text
 Tool ▸ new market_research_exporter
@@ -7837,11 +7956,6 @@ Tool ▸ validate market_research_exporter
 [10:14:00] ✓ tool.valid
             source     tools/market_research_exporter/tool.py @tool metadata + README.md
             generated  trismind/generated/tools/market_research_exporter/tool.yaml pending /sync tool
-
-Tool ▸ schema market_research_exporter
-[10:14:08] ✓ tool.schema
-            source     generated contract
-            output     trismind/generated/tools/market_research_exporter/tool.yaml pending /sync
 ```
 
 ```yaml
@@ -7883,6 +7997,14 @@ generated_from:
 ```
 
 ```text
+Tool ▸ test market_research_exporter
+[10:14:12] ▸ tool.test.example
+            function  export_report(records: list[ResearchRecord], output_dir: str = "workspace/output", basename: str = "market-research-export", format: Literal["markdown_and_json"] = "markdown_and_json")
+            json      {"records":[{"competitor":"Cursor","dimension":"pricing","claim":"Cursor has a Pro plan","source_url":"https://cursor.com/pricing","confidence":"medium"}],"output_dir":"workspace/output","basename":"ai-coding-assistants","format":"markdown_and_json"}
+            file      @test/fixtures/market_research_exporter.json
+
+Run: test market_research_exporter --input '{"records":[...],"output_dir":"workspace/output","basename":"ai-coding-assistants","format":"markdown_and_json"}'
+
 Tool ▸ test market_research_exporter --input @test/fixtures/basic-market-report.json
 [10:14:20] ✓ tool.test.completed
             input      test/fixtures/basic-market-report.json
@@ -7891,6 +8013,8 @@ Tool ▸ test market_research_exporter --input @test/fixtures/basic-market-repor
             wrote      workspace/output/evidence/sources.jsonl
             next       /sync tool
 ```
+
+`Tool ▸ schema <name>` 不再是页面命令。Schema/contract 由 `@tool` 和源码解析后在 `/sync tool` 或 `/sync` 中生成到 `trismind/generated/tools/<name>/tool.yaml`，该文件只读，开发者通过 `edit <name>` 修改源码和装饰器元数据。
 
 **失败态**
 
@@ -7956,31 +8080,109 @@ market-research-agent ▸ /tool mcp
 
 MCP ▸ help
 Actions:
-  add [url]
+  add
+  add github
   list
   show <name>
   edit <name>
   status <name>
   auth <name>
-  discovered <name>
-  exports <name>
   schema <name> <tool>
   logs <name>
-  reload <name> [--refresh-schema]
+  reload <name>
   remove <name>
+  help | ?
   back
-  exit
+
+Demo flow for market-research-agent-demo:
+  add
+  add github
+  edit github
+  auth github
+  show github
+  schema github github.create_issue
+  reload github
 ```
 
 **Remote HTTP 与可编辑配置**
 
 ```text
-MCP ▸ add https://mcp.github.example.com/mcp
-[10:15:20] ✓ mcp.added
+MCP ▸ add
+[10:15:10] ▸ mcp.add
+            step      choose transport
+
+  ● Remote HTTP    streamable_http endpoint, OAuth or connection_ref
+  ○ Local stdio    local command, args, cwd, env allowlist
+
+Keys: ↑↓/j/k select · Enter confirm · Esc cancel
+
+MCP add ▸ Enter
+[10:15:12] ▸ mcp.add
+            transport streamable_http
+            step      enter endpoint URL
+
+URL ▸ https://mcp.github.example.com/mcp
+
+MCP add ▸ https://mcp.github.example.com/mcp
+[10:15:16] ✓ mcp.installed
+            name      github
+            transport streamable_http
+            url       https://mcp.github.example.com/mcp
+            tools     2 configured
+            config    tools/mcp/github.yaml
+            enabled   github.search_repos, github.create_issue
+            control   search_repos=auto_permissions · create_issue=user_confirm
+            next      edit github
+            auth      auth github
+
+MCP ▸ add
+[10:15:18] ▸ mcp.add
+            step      choose transport
+
+  ○ Remote HTTP    streamable_http endpoint, OAuth or connection_ref
+  ● Local stdio    local command, args, cwd, env allowlist
+
+MCP add ▸ Enter
+[10:15:19] ▸ mcp.add
+            transport stdio
+            step      enter command
+
+cmd ▸ node
+
+MCP add ▸ node
+[10:15:20] ▸ mcp.add
+            transport stdio
+            command   node
+            step      enter args
+
+args ▸ ./mcp/local-docs-server.js
+
+MCP add ▸ ./mcp/local-docs-server.js
+[10:15:22] ✓ mcp.installed
+            name      local_docs
+            transport stdio
+            command   node
+            args      ./mcp/local-docs-server.js
+            config    tools/mcp/local_docs.yaml
+            tools     local_docs.search
+            next      edit local_docs
+
+MCP ▸ list
+[10:15:24] ✓ mcp.list
+            config    tools/mcp/*.yaml
+
+  ⚠ auth required  github      streamable_http · tools/mcp/github.yaml
+      tools         github.search_repos, github.create_issue
+  ⚠ auth required  local_docs  stdio · tools/mcp/local_docs.yaml
+      tools         local_docs.search
+
+MCP ▸ add github
+[10:15:20] ✓ mcp.installed
             name       github
             transport  streamable_http
             wrote      tools/mcp/github.yaml
-            enabled    false
+            tools      github.search_repos github.create_issue
+            control    create_issue=user_confirm · search_repos=auto_permissions
             next       edit github
 
 MCP ▸ edit github
@@ -7996,13 +8198,10 @@ transport: streamable_http
 url: https://mcp.github.example.com/mcp
 auth:
   connection_ref: github_oauth
-export:
-  tools:
-    - github.search_repos
-    - github.create_issue
-permissions:
+tools:
   github.search_repos:
     capabilities: [web.read]
+    control: auto_permissions
     methods: [GET]
   github.create_issue:
     capabilities: [ticket.create]
@@ -8034,19 +8233,19 @@ MCP ▸ auth github
             connection github_oauth
             printed    false
 
-MCP ▸ discovered github
-[10:16:44] ✓ mcp.discovered
-            name       github
-            tools      github.search_repos github.create_issue github.read_file
-            resources  none
-            prompts    none
+原型默认处于 Online 状态，因此 `auth github` 默认展示上述成功路径。只有显式切到离线或网络中断时才展示失败态：
 
-MCP ▸ exports github
-[10:16:48] ✓ mcp.exports
+MCP ▸ auth github
+[10:16:42] ✗ network.error NETWORK_OFFLINE
+            reason     该操作需要联网；网络恢复后请重新执行当前命令
+            retry      auth github
+
+MCP ▸ show github
+[10:16:48] ✓ mcp.show
             name       github
-            exported   github.search_repos github.create_issue
-            hidden     github.read_file
-            source     tools/mcp/github.yaml
+            config     tools/mcp/github.yaml
+            tools      github.search_repos github.create_issue
+            permissions github.search_repos=auto_permissions github.create_issue=user_confirm
 
 MCP ▸ schema github github.create_issue
 [10:16:52] ✓ mcp.schema
@@ -8054,16 +8253,9 @@ MCP ▸ schema github github.create_issue
             input      title body repo labels
             control    user_confirm
             generated  trismind/generated/mcp/github.yaml pending /sync
-
-MCP ▸ reload github --refresh-schema
-[10:16:20] ✓ mcp.reloaded
-            action     reconnect + rediscover tools/resources/prompts/schema
-            package    unchanged
-            discovered github.search_repos github.create_issue
-            generated  trismind/generated/mcp/github.yaml pending /sync
 ```
 
-`--refresh-schema` 只刷新 discovery/schema，不升级外部 MCP server 包。
+如果要调整可用工具、权限或 HTTP 方法，执行 `edit github` 修改 `tools/mcp/github.yaml`；`reload github` 只重新连接，不刷新或升级外部 server 包。修改配置后通过 `/sync mcp` 重新生成 `trismind/generated/mcp/github.yaml`。
 
 **Local stdio 示例**
 
@@ -8103,11 +8295,11 @@ MCP ▸ add ftp://mcp.example.com
 ```
 
 ```text
-MCP ▸ reload github --refresh-schema
+MCP ▸ reload github
 [10:17:48] ✗ mcp.reload.failed
             reason     server unreachable
             detail     NETWORK_OFFLINE
-            retry      reload github --refresh-schema
+            retry      reload github
 ```
 
 ### 23.10 Workspace：`Workspace ▸`
@@ -8158,6 +8350,9 @@ Mode picker
   ○ direct     direct writes, no versioned snapshots
   ○ readonly   file writes blocked
   keys         ↑↓/j/k select · Enter confirm · Esc cancel · type mode in prototype
+
+-- INSERT --   Workspace picker
+Workspace picker: ↑↓/j/k select · Enter confirm · Esc cancel
 
 Workspace ▸ Enter
 Path ▸
@@ -8222,7 +8417,7 @@ Workspace(snap_003) ▸ diff snap_001 snap_003
             added      reports/ai-coding-assistants.md
             added      data/pricing.csv
             added      evidence/sources.jsonl
-	```
+```
 
 已知 mode/path 时也可以直达：
 
@@ -8417,12 +8612,12 @@ run:sess_001 ▸ /workspace list
 [10:18:40] ✗ command.blocked
             scope      run
             reason     workspace management belongs to project Workspace page
-            fix        /run --end, then /workspace
+            fix        /exit, then /workspace
 ```
 
-### 23.11 Sync、Build、Doctor、Diff：项目层
+### 23.11 Sync、Build、Validate：项目层
 
-**目标**：把开发者源文件编译成 generated 配置，构建前检查边界，并提供项目 diff 入口。外部 IDE 入口不在 §23 例程展示，文件编辑统一走 `/edit` 或页面内 `edit`。
+**目标**：把开发者源文件编译成 generated 配置，并用 `/validate` 在构建前检查边界。外部 IDE 入口不在 §23 例程展示，文件编辑统一走 `/edit` 或页面内 `edit`。
 
 **菜单**
 
@@ -8430,8 +8625,7 @@ run:sess_001 ▸ /workspace list
 /sync
 /sync agent|tool|mcp|knowledge
 /build
-/doctor
-/diff
+/validate [--all|--knowledge]
 ```
 
 **成功：sync/build**
@@ -8445,6 +8639,7 @@ market-research-agent ▸ /sync
             wrote      trismind/generated/effective_policy.yaml
             wrote      trismind/generated/mcp/github.yaml source=tools/mcp/github.yaml
             wrote      trismind/generated/tools/market_research_exporter/tool.yaml source=tools/market_research_exporter/tool.py
+            wrote      trismind/generated/knowledge/index.yaml source=knowledge/
             next       /build
 ```
 
@@ -8500,21 +8695,36 @@ tools:
 mcp:
   - generated: trismind/generated/mcp/github.yaml
     source: tools/mcp/github.yaml
+tests:
+  - test/basic-ai-coding-assistants.test.yaml
 policy: trismind/generated/effective_policy.yaml
 ```
 
 ```text
 market-research-agent ▸ /build
-[10:19:20] ✓ build.completed
+[10:19:20] ▸ build.start
+            stage     validate source files
+  ✓ source files valid
+            stage     sync generated configs
+  ✓ generated refreshed
+            stage     test discovery
+  ✓ 6 tests discovered
+            stage     package
+
+[10:19:24] ✓ build.completed
+            validate   ok
             generated  up_to_date
+            generated_files 5
             prompt     valid
             policy     valid
             tools      1 valid
             tests      6 discovered
-            next       /doctor or /test
+            manifest   .trismind/builds/manifest.yaml
+            package    .trismind/builds/market-research-agent.zip
+            next       /validate or /test
 
-market-research-agent ▸ /doctor
-[10:19:28] ✓ doctor.run
+market-research-agent ▸ /validate
+[10:19:28] ✓ validate.run
             config     ok
             generated  ok
             workspace  ws_008 mounted
@@ -8522,16 +8732,9 @@ market-research-agent ▸ /doctor
             next       /test or /run
 ```
 
-**diff**
-
-```text
-market-research-agent ▸ /diff
-[10:19:40] ✓ diff.opened
-            scope      project
-            files      metadata.yaml trismind/config.yaml trismind/policy.yaml prompts/system.md knowledge/vendor-notes/retrieval.yaml tools/market_research_exporter/tool.py tools/mcp/github.yaml
-```
-
 **失败态**
+
+**MCP generated 阻塞：鉴权缺失**
 
 ```text
 market-research-agent ▸ /sync mcp
@@ -8542,6 +8745,30 @@ market-research-agent ▸ /sync mcp
             fix        /tool mcp auth github
 ```
 
+**Tool generated 阻塞：源码缺少 `@tool` 入口**
+
+```text
+market-research-agent ▸ /sync tool market_research_exporter
+[10:19:58] ✗ sync.failed
+            reason     @tool function entry not found
+            source     tools/market_research_exporter/tool.py
+            generated  trismind/generated/tools/market_research_exporter/tool.yaml not updated
+            fix        /tool edit market_research_exporter
+```
+
+**Knowledge generated 阻塞：检索配置格式错误**
+
+```text
+market-research-agent ▸ /sync knowledge
+[10:19:59] ✗ sync.failed
+            reason     malformed retrieval config
+            source     knowledge/ai-coding-assistants.retrieval.yaml
+            generated  trismind/generated/knowledge/index.yaml not updated
+            fix        /knowledge edit ai-coding-assistants
+```
+
+**Build 阻塞：generated stale**
+
 ```text
 market-research-agent ▸ /build
 [10:20:00] ✗ build.failed
@@ -8550,9 +8777,31 @@ market-research-agent ▸ /build
             fix        /sync knowledge, then /build
 ```
 
+**Build 阻塞：工具源码无效**
+
 ```text
-market-research-agent ▸ /doctor
-[10:20:08] ✗ doctor.failed
+market-research-agent ▸ /build
+[10:20:04] ✗ build.failed
+            reason     missing @tool decorator
+            source     tools/broken_build_tool/tool.py
+            fix        /tool edit broken_build_tool
+```
+
+**Build 阻塞：测试 schema 无效**
+
+```text
+market-research-agent ▸ /build
+[10:20:08] ✗ build.failed
+            reason     test schema missing variables
+            source     test/basic-ai-coding-assistants.test.yaml
+            fix        /edit test/basic-ai-coding-assistants.test.yaml
+```
+
+**Validate 阻塞：generated 引用缺失**
+
+```text
+market-research-agent ▸ /validate
+[10:20:08] ✗ validate.failed
             reason     generated agent references missing tool
             detail     trismind/generated/tools/market_research_exporter/tool.yaml not found
             fix        /tool validate market_research_exporter, then /sync tool
@@ -8560,33 +8809,22 @@ market-research-agent ▸ /doctor
 
 ### 23.12 Test：项目层 `/test`
 
-**目标**：在 Run 前验证项目行为、工具输出和产物格式。测试命令在项目层，不在 run 层；`/test new <name>` 创建测试模板后直接进入统一 Editor，保存退出自动校验 test schema。
+**目标**：在 Run 前验证项目行为、工具输出和产物格式。测试命令在项目层，不在 run 层；`/test new [name]` 直接创建测试模板并进入统一 Editor，保存退出自动校验 test schema。
 
 **菜单**
 
 ```text
 /test
+/test list
 /test --failed
 /test --case <name>
+/test new
 /test new <name>
 ```
 
-**测试候选**
-
-```text
-market-research-agent ▸ /test new
-[10:20:30] ▸ test.template.picker
-            title      Select a test scenario
-            ● Basic market report
-            ○ Empty competitors should error
-            ○ CSV columns order stable
-            ○ Citation required
-            ○ Tool permission denied fallback
-            ○ Knowledge directory indexing
-            keys       ↑↓ select · Enter create · Esc cancel
-```
-
 **测试文件规则**
+
+`/test new` 不进入选择器，直接创建一个默认测试文件；`/test new <name>` 创建指定名称的测试文件。测试文件只描述输入与变量，不再包含 `assertions`。输出断言与回归检查由测试运行器和 generated contract 解析，不在开发者手写 YAML 中维护。
 
 ```yaml
 # test/basic-ai-coding-assistants.test.yaml
@@ -8597,44 +8835,57 @@ variables:
   default_region: "US"
   default_competitors: [Cursor, GitHub Copilot, Claude Code, Windsurf]
   citation_required: true
-assertions:
-  - type: file_exists
-    path: reports/ai-coding-assistants.md
-  - type: csv_has_columns
-    path: data/pricing.csv
-    columns: [vendor, price, positioning, team_size, source_url, confidence]
-  - type: markdown_contains_citation
-    path: reports/ai-coding-assistants.md
-  - type: file_exists
-    path: evidence/sources.jsonl
-  - type: jsonl_each_has_fields
-    path: evidence/sources.jsonl
-    fields: [claim, source_url, retrieved_at]
 ```
 
 **成功**
 
 ```text
-market-research-agent ▸ /test new basic-ai-coding-assistants
-[10:20:50] ✓ test.template.created
+market-research-agent ▸ /test new
+[10:20:30] ✓ test.template.created
             file       test/basic-ai-coding-assistants.test.yaml
             next       edit test/basic-ai-coding-assistants.test.yaml
 
 Editor ▸ NORMAL · YAML · test/basic-ai-coding-assistants.test.yaml
-[10:21:10] ✓ edit.validation
+[10:20:42] ✓ edit.validation
             file       test/basic-ai-coding-assistants.test.yaml
             schema     valid
             refs       valid
-            changed    assertions[2]
             next       /test --case basic-ai-coding-assistants
 ```
 
 ```text
+market-research-agent ▸ /test new basic-ai-coding-assistants
+[10:20:50] ✓ test.template.created
+            file       test/basic-ai-coding-assistants-2.test.yaml
+            reason     test/basic-ai-coding-assistants.test.yaml already exists
+            next       edit test/basic-ai-coding-assistants-2.test.yaml
+
+Editor ▸ NORMAL · YAML · test/basic-ai-coding-assistants-2.test.yaml
+[10:21:10] ✓ edit.validation
+            file       test/basic-ai-coding-assistants-2.test.yaml
+            schema     valid
+            refs       valid
+            changed    variables.default_competitors
+            next       /test --case basic-ai-coding-assistants-2
+```
+
+```text
+market-research-agent ▸ /test list
+[10:21:16] ▸ test.list
+
+  • basic-ai-coding-assistants              test/basic-ai-coding-assistants.test.yaml
+  • empty-competitors-should-error          test/empty-competitors-should-error.test.yaml
+  • csv-columns-order-stable                test/csv-columns-order-stable.test.yaml
+  • citation-required                       test/citation-required.test.yaml
+
 market-research-agent ▸ /test --failed
-[10:21:20] ▸ test.selector
+[10:21:20] ▸ test.failed.run
             scope      failed_or_new
-            candidates empty-competitors-should-error csv-columns-order-stable citation-required tool-permission-denied-fallback knowledge-directory-indexing
-            keys       ↑↓ select · Enter run · Esc cancel
+            cases      empty-competitors-should-error csv-columns-order-stable citation-required
+
+  ✓ empty-competitors-should-error          1.2s
+  ✓ csv-columns-order-stable                1.2s
+  ✓ citation-required                       1.2s
 
 market-research-agent ▸ /test
 [10:21:50] ✓ test.completed
@@ -8647,6 +8898,13 @@ market-research-agent ▸ /test
 ```
 
 **失败态**
+
+```text
+market-research-agent ▸ /test --case missing-case
+[10:21:54] ✗ test.case.not_found
+            case       missing-case
+            retry      /test
+```
 
 ```text
 market-research-agent ▸ /test --case empty-competitors-should-error
@@ -8664,104 +8922,53 @@ market-research-agent ▸ /test
             fix        /sync, then /test
 ```
 
-### 23.13 Resume：项目层 `/resume`
-
-**目标**：恢复已有 session。`/resume` 保留，但只在项目层有效；恢复成功后进入 `run:<session_id> ▸`。`/run` 不替代 `/resume`。
-
-**菜单**
-
 ```text
-/resume
-/resume <session_id>
-/resume --list
+market-research-agent ▸ /test new invalid-case
+Editor ▸ :wq
+[10:22:08] ✗ edit.validation_failed
+            file       test/invalid-case.test.yaml
+            schema     invalid
+            reason     missing prompt
+            options    reopen | discard
 ```
 
-**成功**
+### 23.13 Run、Waterfall、审批、计划、多轮与中断：`run:<session_id> ▸`
 
-```text
-market-research-agent ▸ /resume
-[10:22:20] ▸ Session picker
-            title      Select session
-            ● sess_042  "上次跑通的 prompt..."   ctx 41%  ws_008 available  2h ago
-            ○ sess_017  "首次运行..."            ctx 78%  missing           1 day ago
-            keys       ↑↓ select · Enter resume · Esc cancel
-
-market-research-agent ▸ /resume sess_042
-[10:22:30] ✓ session.resumed
-            session    sess_042
-            workspace  ws_008 (versioned, available)
-            ctx        41%
-            next       continue prompt or /run --end
-
-run:sess_042 ▸ _
-```
-
-```text
-market-research-agent ▸ /resume --list
-[10:22:36] ✓ sessions.list
-            sess_042  "上次跑通的 prompt..."   ctx 41%  ws_008 available  2h ago
-            sess_017  "首次运行..."            ctx 78%  missing           1 day ago
-```
-
-**失败态**
-
-```text
-market-research-agent ▸ /resume sess_999
-[10:22:42] ✗ session.not_found
-            reason     no resumable session with id sess_999
-            fix        /resume
-```
-
-```text
-market-research-agent ▸ /resume sess_017
-[10:22:48] ✗ session.resume.blocked
-            reason     last workspace path missing
-            workspace  ws_old_manual
-            fix        /workspace prune-missing, then /workspace init --mode versioned
-```
-
-```text
-run:sess_042 ▸ /resume sess_017
-[10:22:54] ✗ command.blocked
-            scope      run
-            reason     resume belongs to project scope
-            fix        /run --end, then /resume sess_017
-```
-
-### 23.14 Run、Waterfall、审批、计划、多轮与中断：`run:<session_id> ▸`
-
-**目标**：启动新的 run/session，展示 workspace/session 选择、三种计划控制、审批模式、模型追问、多轮 Waterfall 与结束。Run 层不展示 `/workspace`、`/skill`、`/tool`、`/prompt`、`/submit`、`/test`、`/resume`。
+**目标**：启动新的 run/session，展示 workspace/session 选择、三种计划控制、审批模式、模型追问、多轮 Waterfall 与结束。`/run` 无 prompt 时进入 session/workspace/setup picker，可选择已有 session 继续；不再提供独立项目层 `/resume`。Run 层不展示 `/workspace`、`/skill`、`/tool`、`/prompt`、`/submit`、`/test`、`/resume`。
 
 **项目层入口**
 
 ```text
-/run [--session new|<session_id>] [--workspace <workspace_id>] [--plan none|locked|editable] [--approval auto|confirm|all] ["<prompt>"]
+/run [--session new|<session_id>] [--workspace <workspace_id>] [--plan none|locked|editable] [--approval auto|confirm|all] [--capability basic|advanced|auto] ["<prompt>"]
 ```
 
 ```text
 market-research-agent ▸ /run
 [10:23:00] ▸ run.setup
             prompt     empty
-            next       choose session, workspace, plan control and approval mode
+            next       choose session, workspace, plan control, approval mode and capability
 ```
 
-```text
-market-research-agent ▸ /run "研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV"
-[10:23:00] ▸ run.setup
-            prompt     accepted
-            next       choose session, workspace, plan control and approval mode
-```
+`/run "<prompt>"` 只属于项目层直达入口。下面的主流程先用 `/run` 进入 Run scope；一旦角标变成 `run:<session_id> ▸`，任务 prompt 一律直接输入文本，不再加 `/run`。本节后续凡是角标为 `run:sess_* ▸` 的示例，只有两类合法输入：普通文本 prompt，或 Run 菜单允许的 `/help`、`/mode`、`/artifacts`、`/diff`、`/exit`。
 
-参数直达流跳过对应 picker，但仍展示解析后的 session、workspace、plan 和审批模式：
+Run 输入归属规则必须在原型和实现里保持一致：
+
+- 项目层启动：`market-research-agent ▸ /run "...prompt..."` 合法。
+- Run 层继续：`run:sess_001 ▸ 研究 AI coding assistants ...` 合法。
+- Run 层再次输入 `/run "...prompt..."` 不合法，必须返回 `command.blocked scope=run`，提示“当前已经在 Run scope，直接输入 prompt”。
+- Run 层的模型追问、权限审批、计划确认都不通过 slash 命令完成；必须进入 `Choice ▸`、`Input ▸`、`Confirm ▸`、`Approval ▸` 或 `Plan ▸` 面板并停住等待用户选择。
+
+参数直达流只在项目层使用，会跳过对应 picker，但仍展示解析后的 session、workspace、plan 和审批模式：
 
 ```text
-market-research-agent ▸ /run --session new --workspace ws_008 --plan locked --approval confirm "Research AI coding assistants pricing, positioning, and differentiators. Export Markdown report, CSV, and evidence log."
+market-research-agent ▸ /run --session new --workspace ws_008 --plan locked --approval confirm --capability auto "Research AI coding assistants pricing, positioning, and differentiators. Export Markdown report, CSV, and evidence log."
 [10:23:02] ✓ run.setup.resolved
-            input          /run --session new --workspace ws_008 --plan locked --approval confirm "<prompt>"
+            input          /run --session new --workspace ws_008 --plan locked --approval confirm --capability auto "<prompt>"
             session        new -> sess_002
             workspace      ws_008 versioned .trismind/workspaces/ws_008
             plan_control   locked
-            approval_mode  ask_on_user_confirm
+            approval_mode  confirm
+            capability     auto
             prompt         accepted
             next           start run
 ```
@@ -8782,200 +8989,961 @@ market-research-agent ▸ /run --session new --workspace ws_008 --plan locked --
             ○ New versioned workspace
             keys       ↑↓ select · Enter continue · Esc cancel
 
-[10:23:12] ▸ plan_control.picker
-            title      Plan control
-            ○ none      No plan, stream Waterfall directly
-            ○ locked    Generate read-only plan and execute
-            ● editable  Generate editable plan and wait for approval
-            shortcut   Shift+P cycle plan control
-
-[10:23:16] ▸ approval mode.picker
-            title      Approval mode
-            ● Auto approve low risk
-            ○ Ask on user_confirm
-            ○ Ask every tool call
-            shortcut   Shift+A cycle approval mode
+[10:23:12] ▸ Mode picker
+            title      Run mode
+            plan       none | locked | editable
+            approval   auto | confirm | all
+            capability basic | advanced | auto
+            selected   plan=none approval=confirm capability=auto
+            keys       ↑↓ move · Space toggle · Enter continue · Esc cancel
 ```
 
-`/run` 不带 prompt 完成 setup 后进入交互输入界面，不是失败态：
+`/run` 不带 prompt 完成 setup 后进入交互输入界面，不是失败态。进入 `run:<session_id> ▸` 后，下一轮 prompt 直接输入文本，不再加 `/run`：
 
 ```text
 [10:23:20] ✓ session.started
             session        sess_001
             workspace      ws_008 mounted
-            plan_control   editable
-            approval_mode  ask_on_user_confirm
+            plan_control   none
+            approval_mode  confirm
+            capability     auto
             prompt         waiting
 
-run:sess_001 ▸ _
+Topbar: market-research-agent · sess_001 · ws_008:v · plan:none · approval:confirm · capability:auto
+
+run:sess_001 ▸ 研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV
 ```
 
 **Run 菜单**
 
 ```text
 普通文本
-/approve
-/reject [reason]
-/skip
-/back
-/run --approval auto|confirm|all
-/run --plan none|locked|editable
-/run step <n>
-/run from <n>
-/run plan-edit
-/run plan-add <after_n> <text>
-/run plan-del <n>
-/run plan-move <from> <to>
+/help
+/mode
 /artifacts
 /diff
-/run --end
 /exit
 ```
 
-**三种 plan_control 使用同一任务**
+Run 层 `/help` 只展示上面的 Run 命令。Run 层绝对不展示、不补全、也不执行 `/login`、`/submit`、`/test` 等全局层或项目层命令。Run 层也没有 `/approve`、`/approval`、`/reject`、`/plan`、`/step`、`/from`、`/plan-edit`、`/plan-add`、`/plan-del`、`/plan-move`、`/skip`、`/back` 或 `/run --end`。
 
-任务：`AI coding assistants market report`
+**触发词与模式匹配规则**
+
+Run scope 中的普通文本 prompt 是唯一任务触发入口；不同瀑布流由当前 `plan_control` 决定，而不是由 Run 层新增 slash 命令决定：
+
+- `plan_control=none`：普通任务 prompt 触发 no-plan 瀑布流，立即进入 OP/approval/结束；不打开 `Choice ▸` / `Input ▸` / `Plan ▸`，缺失变量使用项目配置、历史上下文或 `auto/global` 等保守默认。
+- `plan_control=locked`：普通任务 prompt 触发确认式 plan 流，先展示 `Plan ▸ Accept and execute / Other information`，确认后执行。
+- `plan_control=editable`：普通任务 prompt 触发可编辑 plan 流，允许模型先追问缺失变量，但必须先进入 `Requirement ▸` 收集/确认用户需求；需求提交后才生成 plan，之后进入对话修改、Editor 手改、确认、单步/续跑。
+- `prompt.accepted` 必须写明 `plan_control`、`mode_source` 和 Topbar；只有 `/run --plan <档位>` setup 或 `/mode` picker 确认后的档位能触发对应流程。若 `/mode` 取消，下一轮 prompt 仍按原档位执行，不能突然进入 editable。
+
+**主流程：默认 none 模式首轮 prompt 与 Waterfall**
+
+任务：`研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV`
+
+下面是 Run 层原型契约。它发生在 `/run` setup 已完成、角标已经是 `run:sess_001 ▸` 之后，因此任务输入必须是普通文本。所有 `⏸` 都表示真实暂停：界面进入对应页面并等待开发者选择或输入；没有预设答案、没有隐式自动继续。实现原型时不能把这些步骤一次性流完，也不能在用户尚未选择时预填分支结果。分支示例只在用户已经选择对应选项之后才发生，不表示系统默认答案。
 
 ```text
-run:sess_001 ▸ Research AI coding assistants pricing, positioning and differentiators. Export Markdown report and CSV.
-[10:23:35] ▸ plan:none
+run:sess_001 ▸ 研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV
+[10:23:35] ✓ prompt.accepted
             session      sess_001
+            turn         1
             workspace    ws_008 versioned .trismind/workspaces/ws_008
             plan_control none
-            approval     auto
-            prompt       AI coding assistants market report
-            behavior     no plan is shown; Waterfall starts immediately
+            approval     confirm
+            capability   auto
+            mode_source  run setup
+            trigger      no_plan_prompt
+            topbar       plan:none · approval:confirm · capability:auto
 
-[10:23:35.120] ✓ prompt_rendered        layers=7             42ms
-[10:23:35.340] ✓ knowledge_retrieval    hits=5              220ms
-[10:23:36.010] ✓ tool_call              market_research_exporter.export_report
-               wrote      reports/ai-coding-assistants.md data/pricing.csv evidence/sources.jsonl
-```
-
-```text
-[10:24:00] ▸ plan:locked
-            session      sess_002
-            workspace    ws_008 versioned .trismind/workspaces/ws_008
-            plan_control locked
-            approval     ask_on_user_confirm
-            editable     false
-            steps        4
-
-Plan:
-  1. Retrieve local knowledge about AI coding assistants
-  2. Search approved official sources for current pricing
-  3. Compare positioning, buyer, pricing, and differentiators
-  4. Export Markdown report, CSV pricing table, and evidence log
-
-[10:24:08] ✓ plan.accepted
-            mode       locked
-            next       run step 1
-```
-
-```text
-[10:24:30] ▸ plan:editable
-            session      sess_003
-            workspace    ws_008 versioned .trismind/workspaces/ws_008
-            plan_control editable
-            approval     ask_every_tool_call
-            editable     true
-            steps        4
-
-Plan:
-  1. Retrieve local knowledge about AI coding assistants
-  2. Search approved official sources for current pricing
-  3. Compare positioning, buyer, pricing, and differentiators
-  4. Export Markdown report, CSV pricing table, and evidence log
-
-Options:
-  /approve       approve plan
-  /run plan-edit open plan in Editor
-  /reject        reject and ask model to propose a new plan
-
-run:sess_001 ▸ /run plan-add 2 "Check GitHub Copilot and Cursor official pricing pages"
-[10:24:48] ✓ plan.updated
-            added_after 2
-            steps      5
-
-run:sess_001 ▸ /run plan-edit
-[10:24:50] ✓ editor.opened
-            file       .trismind/sessions/sess_003/plan.yaml
-            mode       NORMAL
-            rule       edit current editable plan only
-
-[10:24:53] ✓ edit.validation
-            file       .trismind/sessions/sess_003/plan.yaml
-            schema     valid
-            changed    steps[2].text
-            next       /approve
-
-run:sess_001 ▸ /approve
-[10:24:55] ✓ plan.approved
-            mode       editable
-            next       run step 1
-```
-
-**模型追问与多轮交互**
-
-```text
-[10:25:10] ⏸ user.ask
-            question   Which region should pricing focus on?
-            options    US / EU / Global / Custom
-            reason     variables.default_region is empty
-
-run:sess_001 ▸ US
-[10:25:18] ✓ user.answer
-            selected   US
-            next       continue run
-```
-
-**Waterfall 与审批**
-
-```text
-[10:25:30.100] ✓ prompt_rendered        layers=7             42ms
-[10:25:30.340] ✓ knowledge_retrieval    hits=5              240ms
-[10:25:31.020] ⚠ approval.required      network.http.get
+[10:23:35.080] ✓ prompt_rendered        layers=7             42ms
+[10:23:35.180] ✓ context.loaded         session=sess_001     workspace=ws_008
+[10:23:35.260] ✓ run.waterfall.start
+               plan_control none
+               reason       no-plan mode streams OPs directly
+[10:23:35.520] ✓ knowledge_retrieval    hits=5              220ms
+[10:23:35.880] ▸ tool_call              market_research_exporter.prepare
+               args      vendors=Cursor,GitHub Copilot,Claude Code region=auto/global
+[10:23:36.040] ⚠ approval.required      network.http.get
                target     https://cursor.com/pricing
                control    user_confirm
                policy     trismind/generated/effective_policy.yaml
+               reason     official pricing source required
+               next       Approval ▸
 
-Allow this action?
-  [y] allow once
-  [s] allow for this session
-  [n] deny
-  [d] details
+Approval ▸
+  action  network.http.get
+  target  https://cursor.com/pricing
+  state   no default selected
 
-run:sess_001 ▸ y
-[10:25:38] ✓ approval.granted
-            scope      once
-            target     network.http.get cursor.com
-            audit      trace://sess_001/event_014
+  ○ Allow once
+  ○ Allow this host for current session
+  ○ Deny
+  ○ Details
+
+[10:23:55.040] … waiting for user input
+               run paused at trace://sess_001/event_014
 ```
 
-高危动作只能允许一次：
+**显式切到 locked：/mode 或 /run --plan locked 后的计划确认流**
 
 ```text
-[10:26:00.210] ⚠ approval.required      mcp.github.create_issue
-               risk       R4
+run:sess_001 ▸ /mode
+Mode ▸ Enter
+[10:23:58] ✓ run.mode.updated
+            plan_control   none -> locked
+            approval_mode  confirm -> confirm
+            capability     auto -> auto
+            mode_source    explicit /mode
+            topbar         plan:locked · approval:confirm · capability:auto
+
+run:sess_001 ▸ 研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV
+[10:24:05] ✓ prompt.accepted
+            session      sess_001
+            turn         2
+            workspace    ws_008 versioned .trismind/workspaces/ws_008
+            plan_control locked
+            approval     confirm
+            capability   auto
+            mode_source  explicit /mode
+            trigger      locked_plan_prompt
+            topbar       plan:locked · approval:confirm · capability:auto
+
+[10:23:35.260] ▸ plan:locked
+               editable   false
+               reason     locked plan mode shows plan and waits for accept or other information
+               topbar     plan:locked · approval:confirm · capability:auto
+
+Plan:
+  1. Retrieve local knowledge about AI coding assistants
+  2. Use configured or auto/global region without model questions
+  3. Search approved official sources for current pricing
+  4. Compare positioning, buyer, pricing, and differentiators
+  5. Export Markdown report, CSV pricing table, and evidence log
+
+[10:23:35.520] ⏸ Plan ▸
+            state      waiting for user input
+            options    Accept and execute / Other information
+            note       no model question is opened in locked mode
+
+Plan ▸ Other information
+[10:23:41] ▸ Input
+            label      Other information for this plan
+            hint       e.g. also compare enterprise security and keep CSV column order stable
+
+Input ▸ 也比较企业安全能力，并保持 CSV 字段顺序稳定
+[10:23:48] ✓ plan.feedback.received
+            effect     plan updated through conversation
+            interaction plan_feedback_not_user_ask
+            next       Plan ▸ Accept and execute | Other information
+
+Plan ▸ Accept and execute
+[10:23:54] ✓ plan.accepted
+            mode       locked
+            interaction conversation_feedback
+            next       Waterfall step 1
+
+[10:23:54.120] ✓ knowledge_retrieval    hits=5              220ms
+[10:23:54.320] ✓ query.scoped           region=auto/global  source=config|session|capability:auto
+[10:23:54.680] ▸ tool_call              market_research_exporter.prepare
+               args      vendors=Cursor,GitHub Copilot,Claude Code region=auto/global
+[10:23:55.040] ⚠ approval.required      network.http.get
+               target     https://cursor.com/pricing
                control    user_confirm
+               policy     trismind/generated/effective_policy.yaml
+               reason     official pricing source required
+               next       Approval ▸
 
-Allow this action?
-  [y] allow once
-  [n] deny
-  [d] details
+Approval ▸
+  action  network.http.get
+  target  https://cursor.com/pricing
+  state   no default selected
 
-run:sess_001 ▸ s
-[10:26:05] ✗ approval.rejected
-            reason     high risk action cannot be approved for entire session
-            fix        press y to allow once or n to deny
+  ○ Allow once
+  ○ Allow this host for current session
+  ○ Deny
+  ○ Details
+
+[10:23:55.040] … waiting for user input
+               run paused at trace://sess_001/event_014
 ```
 
-**artifact、diff、end**
+`locked` 档只允许计划层的对话补充，不进入 `Choice ▸ user.ask`。如果任务缺少变量，Agent 使用项目配置、历史 session 或 `capability:auto` 的默认推断继续；需要模型追问用户时，必须使用 `editable` 档。接受计划后仍会在工具、网络、MCP 或高风险动作前进入 `Approval ▸`，并停住等待用户选择；`Allow once`、`Allow this host for current session`、`Deny`、`Details` 各自都有不同 Waterfall 结果，不允许默认同意。下面的完整“模型提问 → 用户回答 → 需求收集 → 计划 → 调整 → 单步/续跑 → 审批 → 结束”瀑布流属于 `editable` 档。
+
+**显式进入 editable：/run setup 或 /mode**
+
+计划模式不会在 Run 中突然变成 editable。只有两种入口能让下一轮 prompt 使用 editable：项目层 `/run --plan editable ...` 在 setup 阶段已经选定，或当前 Run 中开发者显式输入 `/mode`、进入 `Mode ▸` picker 并按 Enter 应用。下面的 editable 主流程承接一次明确的 `/mode` 切换；如果 `/mode` 取消或未确认，Topbar 仍保持 `plan:locked · approval:confirm · capability:auto`，下一轮普通文本继续按 locked 规则执行。每个 `prompt.accepted` 都必须输出 `mode_source`，用于证明当前计划模式来自 setup 还是 `/mode`，不得在示例或实现中无来源地变成 editable。
+
+```text
+run:sess_001 ▸ /mode
+
+Mode ▸
+  Current
+    plan_control   locked
+    approval       confirm
+    capability     auto
+    applies_to     current run config
+
+  Plan control
+    ○ none       No plan, stream Waterfall directly
+    ● locked     Show plan, accept or add other information, then execute
+    ○ editable   Open editable plan block before execution
+
+  Approval behavior
+    ○ auto       Auto-allow low-risk actions
+    ● confirm    Ask on user_confirm actions
+    ○ all        Ask before every tool/MCP/network action
+
+  Model capability
+    ○ basic      普通  Use the normal model capability tier
+    ○ advanced   高级  Use the advanced model capability tier
+    ● auto       自动  Let DevKit choose per task and plan mode
+
+  Pending changes are preview-only until Enter.
+  ↑↓/jk move   Space toggle   Enter apply   Esc cancel
+
+Mode ▸ picker selection
+  plan_control   editable
+  approval       all
+  capability     advanced
+Mode ▸ Enter
+[10:23:58] ✓ run.mode.updated
+            session        sess_001
+            plan_control   locked -> editable
+            approval_mode  confirm -> all
+            capability     auto -> advanced
+            applies_to     next prompt and next tool decision
+            mode_source    explicit /mode
+            topbar         plan:editable · approval:all · capability:advanced
+
+run:sess_001 ▸ /mode
+Mode ▸ Esc
+[10:24:00] ✓ run.mode.cancelled
+            plan_control   locked
+            approval_mode  confirm
+            capability     auto
+            mode_source    unchanged
+            topbar         plan:locked · approval:confirm · capability:auto
+            next           run:sess_001 ▸
+```
+
+**主流程：editable 模式模型追问、计划调整、审批与结束**
+
+固定触发词仍是同一个任务，但本段必须发生在 setup 已选 editable，或上面的 `/mode` 已确认之后。进入 editable 后，如果缺少 region 等关键变量，Agent 先进入 `Choice ▸` 真暂停；用户回答后进入 `Requirement ▸` 收集/确认目标、范围、输出格式和验收标准；需求提交后才生成计划。不同选择回到 Run 后给出不同 Waterfall：
+
+```text
+run:sess_002 ▸ 研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV
+[10:24:00] ✓ prompt.accepted
+            session      sess_002
+            turn         1
+            workspace    ws_008 versioned .trismind/workspaces/ws_008
+            plan_control editable
+            approval     all
+            capability   advanced
+            mode_source  explicit /mode or run setup
+            topbar       plan:editable · approval:all · capability:advanced
+
+[10:24:00.210] ✓ knowledge_retrieval    hits=5              220ms
+[10:24:00.360] ⏸ user.ask
+            question   Which region should pricing focus on?
+            options    US / EU / Global / Custom
+            reason     plan step 2 needs variables.default_region
+            plan_mode  editable
+            next       Choice ▸
+
+Choice ▸
+  title   Which region should pricing focus on?
+  state   no default selected
+
+  ○ US
+  ○ EU
+  ○ Global
+  ○ Custom
+
+  ↑↓/jk move   Enter choose   Esc keep run paused
+
+[10:24:00.360] … waiting for user input
+               run paused at trace://sess_002/event_008
+```
+
+`Choice ▸` 没有默认值，也不会把第一项当作隐式选择。无效输入不会回到 Run prompt，不会猜默认区域，只会继续停在当前选择页；Esc 也只是保持暂停，等待开发者稍后继续选择。
+
+```text
+Choice ▸ Asia
+[10:24:02] ✗ choice.invalid
+            input      Asia
+            expected   US | EU | Global | Custom
+            next       Choice ▸
+
+[10:24:02] … waiting for user input
+               run paused at trace://sess_002/event_008
+
+Choice ▸ Esc
+[10:24:04] ✓ run.paused
+            page       Choice
+            reason     user kept run paused without answering
+            next       Choice ▸
+```
+
+如果模型追问是 yes/no 确认，不把答案写回 `run:sess_* ▸`，也不新增 `/yes`、`/no`、`/approve` 或 `/reject` 命令；系统进入 `Confirm ▸`，直到用户选择：
+
+```text
+[10:24:06.100] ⏸ user.ask
+               question   Continue with this optional step?
+               options    Yes / No
+               reason     model needs explicit confirmation before continuing
+               next       Confirm ▸
+
+Confirm ▸
+  title   Continue with this optional step?
+  state   no default selected
+
+  ○ Yes
+  ○ No
+
+  ↑↓/jk move   Enter choose   Esc keep run paused
+
+Confirm ▸ Maybe
+[10:24:07] ✗ confirm.invalid
+            expected   Yes | No
+            next       Confirm ▸
+
+Confirm ▸ Esc
+[10:24:08] ✓ run.paused
+            page       Confirm
+            reason     user kept run paused without answering
+            next       Confirm ▸
+
+Confirm ▸ No
+[10:24:10] ✓ user.answer
+            selected   No
+            effect     optional step skipped; run returns to prompt
+            next       prompt | /artifacts | /diff | /exit
+```
+
+不同输入对应不同 Waterfall 反馈：
+
+| 用户输入 | 记录到 session | 后续 Waterfall 变化 |
+|---|---|---|
+| `US` | `variables.default_region=US` | 查询美国公开定价页，优先 Cursor、GitHub Copilot、Claude Code 官方价格页 |
+| `EU` | `variables.default_region=EU` | 查询欧盟/欧洲价格、VAT、公共部门条款；报告中增加区域限制说明 |
+| `Global` | `variables.default_region=Global` | 不做单一区域假设，输出全球可比口径和缺失项 |
+| `Custom` | 进入 `Input ▸` | 等待用户输入自定义市场范围，再重写查询条件 |
+
+分支 A：选择 US，Waterfall 继续查询美国定价页。
+
+```text
+Choice ▸ US
+[10:23:42] ✓ user.answer
+            selected   US
+            stored     variables.default_region=US
+            next       generate editable plan
+
+[10:23:42.080] ▸ plan:editable
+            editable   true
+            based_on   variables.default_region=US
+            next       Plan ▸
+
+Plan ▸
+  > 1. Retrieve local knowledge about AI coding assistants
+    2. Prepare vendor/region scope for US
+    3. Fetch official pricing pages with policy checks
+    4. Compare positioning, buyer, pricing, differentiators
+    5. Export Markdown report, CSV pricing table, and evidence log
+
+  Start execution
+  Other information
+  e Editor
+  j/k move selected step
+  Exit run
+
+[10:23:42.080] … waiting for user input
+
+Plan ▸ Other information
+Input ▸ 增加企业安全能力，并确保 CSV 字段顺序稳定
+[10:23:45] ✓ plan.feedback.received
+            effect     editable plan updated through conversation
+            interaction conversation_feedback
+            next       Plan ▸ Start execution | Other information | e Editor
+
+Plan ▸ e
+[10:23:47] ✓ editor.opened
+            file       .trismind/sessions/sess_002/plan.yaml
+            mode       NORMAL
+            keys       j/k move · / search · :wq save and return to Plan
+
+Editor ▸ :wq
+[10:23:48] ✓ edit.validation
+            file       .trismind/sessions/sess_002/plan.yaml
+            schema     valid
+            refs       valid
+            next       Plan ▸ Start execution
+
+Plan ▸ Start execution
+[10:23:49] ✓ plan.approved
+            mode       editable
+            next       Plan ▸ s step current | c continue from current
+
+Plan ▸ s
+[10:23:50] ▸ plan.step.running
+            step       1
+            title      retrieve knowledge:industry-overview
+
+[10:23:50.220] ✓ knowledge_retrieval    hits=5              220ms
+[10:23:50.360] ⏸ plan.paused
+            cursor     step 2
+            next       Plan ▸ s | c | Exit run
+
+Plan ▸ c
+[10:23:52] ✓ plan.continue
+            from       current cursor
+            next       Waterfall
+
+[10:23:52.120] ✓ tdc.check              DoD/role/facts/redlines valid
+[10:23:52.260] ▸ tool_call              market_research_exporter.prepare
+               args      region=US vendors=Cursor,GitHub Copilot,Claude Code
+[10:23:52.640] ⚠ approval.required      network.http.get
+               target     https://cursor.com/pricing
+               control    user_confirm
+               policy     trismind/generated/effective_policy.yaml
+               reason     official pricing source required
+               next       Approval ▸
+
+Approval ▸
+  action  network.http.get
+  target  https://cursor.com/pricing
+  control user_confirm
+  policy  network.hosts.cursor.com.control
+  risk    R2 network read
+  payload method=GET headers=<redacted-auth> body=<none>
+  state   no default selected
+
+  ○ Allow once
+  ○ Allow this host for current session
+  ○ Deny
+  ○ Details
+
+  ↑↓/jk move   Enter choose   Esc keep run paused
+
+[10:23:52.640] … waiting for user input
+               run paused at trace://sess_002/event_014
+```
+
+`Approval ▸` 是模型主动发起的等待页，不是 Run 命令。用户选择前，`network.http.get` 不会执行；`Esc` 只保持 run 暂停并回到等待状态，不会自动拒绝或自动允许。
+
+分支 A1：允许一次，工具继续执行并写入产物。
+
+```text
+Approval ▸ Allow once
+[10:23:48] ✓ approval.granted
+            scope      once
+            target     network.http.get cursor.com
+            audit      trace://sess_002/event_014
+
+[10:23:48.180] ✓ network.http.get       cursor.com/pricing                         310ms
+[10:23:48.620] ⚠ approval.required      network.http.get
+               target     https://github.com/features/copilot/plans
+               control    user_confirm
+               next       Approval ▸
+
+Approval ▸ Allow this host for current session
+[10:23:52] ✓ approval.granted
+            scope      session_host
+            target     network.http.get github.com
+            audit      trace://sess_002/event_019
+
+[10:23:52.410] ✓ network.http.get       github.com/features/copilot/plans          380ms
+[10:23:53.050] ✓ network.http.get       anthropic.com/claude-code                  420ms
+[10:23:53.520] ✓ tool_call              market_research_exporter.export_report
+               wrote      reports/ai-coding-assistants.md
+               wrote      data/pricing.csv
+               wrote      evidence/sources.jsonl
+[10:23:53.760] ✓ tdc.check              citations=valid no_secret_leak=true
+[10:23:53.900] ✓ workspace_snapshot     snap_005
+[10:23:54.020] ✓ turn.completed         turn=1 artifacts=3
+            next       prompt | /artifacts | /diff | /exit
+```
+
+分支 A2：拒绝外部网络访问，不需要 reason 命令，Run 使用本地知识和缺口标记继续。
+
+```text
+Approval ▸ Deny
+[10:23:48] ✓ approval.denied
+            target     network.http.get cursor.com
+            effect     network step blocked; continue with local knowledge and citation gaps
+
+[10:23:48.220] ⚠ source.gap
+               vendor    Cursor
+               reason    official pricing page not fetched
+               fallback  knowledge/vendor-notes/cursor.md
+[10:23:49.100] ✓ tool_call              market_research_exporter.export_report
+               wrote      reports/ai-coding-assistants.md
+               wrote      data/pricing.csv
+               wrote      evidence/sources.jsonl
+[10:23:49.360] ⚠ tdc.check              citations=partial network_denied=true
+[10:23:49.520] ✓ turn.completed         turn=1 artifacts=3 warnings=2
+            next       prompt | /artifacts | /diff | /exit
+```
+
+分支 A3：查看详情，只展开 payload 和治理依据，之后仍停在 Approval 面板等待选择。
+
+```text
+Approval ▸ Details
+[10:23:48] ▸ approval.details
+            action     network.http.get
+            target     https://cursor.com/pricing
+            method     GET
+            policy     network.hosts.cursor.com.control=user_confirm
+            payload    query=<none> body=<none> headers.authorization=<redacted>
+            effect     allow once will fetch this URL only; deny will continue with local notes
+            audit      trace://sess_002/event_014
+            next       Approval ▸ waiting for decision
+
+Approval ▸
+  state   no default selected
+
+  ○ Allow once
+  ○ Allow this host for current session
+  ○ Deny
+  ○ Details
+```
+
+分支 B：选择 Custom，先进入短文本输入页，再按用户输入生成不同查询。
+
+```text
+Choice ▸ Custom
+[10:23:42] ▸ Input
+            label      Pricing region or market scope
+            hint       e.g. US enterprise, EU public sector, Global startup plans
+            keys       Enter submit · Esc keep run paused
+
+Input ▸ EU public sector
+[10:23:50] ✓ user.answer
+            selected   Custom
+            value      EU public sector
+            stored     variables.default_region="EU public sector"
+            next       generate editable plan
+
+[10:23:50.180] ✓ query.rewritten
+               include   EU procurement, VAT, public sector terms
+               exclude   US-only enterprise discounts
+[10:23:50.420] ▸ plan:editable
+               based_on   variables.default_region="EU public sector"
+               next       Plan ▸
+```
+
+分支 B1：自定义输入为空时，不回到 Run prompt，也不猜默认区域；继续停在 `Input ▸`。
+
+```text
+Input ▸ <empty>
+[10:23:44] ✗ input.validation_failed
+            field      pricing region or market scope
+            reason     value is required for Custom
+            next       Input ▸
+
+[10:23:44] … waiting for user input
+```
+
+分支 C：选择 EU，Waterfall 不复用 US 查询假设，先重写区域查询和报告约束。
+
+```text
+Choice ▸ EU
+[10:23:42] ✓ user.answer
+            selected   EU
+            stored     variables.default_region=EU
+            next       generate editable plan
+
+[10:23:42.140] ✓ query.rewritten
+               include   EU pricing pages, VAT notes, public sector terms
+               exclude   US-only promotions
+               output    report adds regional caveats and availability gaps
+
+[10:23:42.420] ▸ plan:editable
+               based_on   variables.default_region=EU
+               next       Plan ▸
+```
+
+分支 D：选择 Global，Waterfall 不强行套单一区域；缺失价格以 `unknown` 和 citation gap 明示。
+
+```text
+Choice ▸ Global
+[10:23:42] ✓ user.answer
+            selected   Global
+            stored     variables.default_region=Global
+            next       generate editable plan
+
+[10:23:42.160] ✓ query.rewritten
+               include   globally comparable public pricing
+               normalize currency and billing period when available
+               mark      missing regional data as unknown with source gap
+
+[10:23:42.460] ▸ plan:editable
+               based_on   variables.default_region=Global
+               next       Plan ▸
+```
+
+高危动作只能允许一次；拒绝仍通过面板完成，不需要 reason 命令：
+
+```text
+[10:24:10.210] ⚠ approval.required      mcp.github.create_issue
+               control    user_confirm
+               sensitivity high
+               next       Approval ▸
+
+Approval ▸
+  action  mcp.github.create_issue
+  target  github.com/org/repo
+  control user_confirm
+  payload title="[Research] AI coding assistants pricing follow-up" body=<redacted preview>
+  state   no default selected
+
+  ○ Allow once
+  ○ Deny
+  ○ Details
+
+Approval ▸ Deny
+[10:24:15] ✓ approval.denied
+            target     mcp.github.create_issue
+            effect     external write blocked; run continues with local artifacts
+```
+
+**Mode picker：生效边界**
+
+`/mode` 的 picker 在上文已经展示。实现上必须保证三点：选项只在 `Mode ▸ Enter` 后生效；`Esc` 不修改当前 Run config；生效后 Topbar 和后续 `prompt.accepted` 都固定显示新的 `plan:<mode> · approval:<behavior> · capability:<tier>`。`/mode plan=editable`、`/approval all` 或 `/plan editable` 这类直接参数命令不属于 Run 层交互。
+
+**editable 模式计划审阅块**
+
+固定触发词仍使用同一个任务。切换到 editable 后，下一轮普通文本 prompt 必须先进入 `Requirement ▸` 收集/确认用户需求；如果上一段 `/mode` 取消或未确认，本段不得出现。`Plan ▸` 只能在 `Requirement ▸` 提交后生成，不是 Run slash 命令体系，它是 Agent 产出计划后的审阅页面。确认前只允许三类调整：确认执行、通过 `Other information` 对话修改、通过 `e Editor` 手动修改。确认前不提供插入步骤 picker、删除步骤确认、Regenerate plan 或 `s/c` 执行控制。
+
+```text
+run:sess_001 ▸ 继续同一份报告，但补充 Windsurf 和 Qodo，并检查 CSV 字段顺序
+[10:24:40] ✓ prompt.accepted
+            session      sess_001
+            turn         2
+            plan_control editable
+            approval     all
+            capability   advanced
+            mode_source  explicit /mode at 10:24:30
+            topbar       plan:editable · approval:all · capability:advanced
+
+[10:24:40.180] ⏸ requirement_phase
+            mode       editable
+            status     collecting user requirements before plan generation
+            next       Requirement ▸
+
+Requirement ▸
+            title      Confirm task requirements
+            prompt     继续同一份报告，但补充 Windsurf 和 Qodo，并检查 CSV 字段顺序
+            ask        补充目标、范围、输出格式、约束或验收标准；确认无补充也请明确输入。
+
+Requirement ▸ 目标=补充 Windsurf 和 Qodo；输出=更新 Markdown 报告和 CSV；验收=CSV 字段顺序保持稳定
+[10:24:45.120] ✓ requirement.collected
+            effect     generate editable plan
+            next       Plan ▸
+
+[10:24:45.180] ▸ plan:editable
+            editable     true
+            next         Plan ▸
+
+┌─ Execution plan (editable) ────────────────────────────────────┐
+│ > 1. Load previous artifacts and current CSV schema            │
+│   2. Retrieve local notes for Windsurf and Qodo                │
+│   3. Fetch official pricing pages for Windsurf and Qodo        │
+│   4. Compare positioning, buyer, pricing, differentiators      │
+│   5. Rewrite Markdown report and regenerate CSV/evidence log   │
+│                                                                │
+│ mode plan:editable · approval:all · capability:advanced        │
+│ dirty:false · valid:true                                       │
+│ j/k move selected step                                         │
+│ Start execution   Other information   e Editor   Exit run      │
+└────────────────────────────────────────────────────────────────┘
+
+[10:24:40.180] … waiting for user input
+               focus step=1 mode=NORMAL dirty=false
+```
+
+`j/k` 只移动当前选中的步骤，方便开发者决定从哪里执行；它不修改 plan。确认前不允许 `s/c`：
+
+```text
+Plan ▸ s
+[10:24:44] ✗ plan.not_approved
+            reason     Step execution is available only after Start execution approves the plan
+            fix        Start execution
+```
+
+步骤修改只通过两种方式完成：`Other information` 对话修改，或 `e Editor` 手动修改。没有 inline step editor、没有 insert step picker、没有 delete step action、没有 Regenerate plan。
+
+多行修改进入内置 Editor，保存退出后校验 schema、依赖和权限：
+
+```text
+Plan ▸ e
+[10:24:50] ✓ editor.opened
+            file       .trismind/sessions/sess_001/plan.yaml
+            mode       NORMAL
+            rule       edit current editable plan only
+
+Editor ▸ :wq
+[10:24:53] ✓ edit.validation
+            file       .trismind/sessions/sess_001/plan.yaml
+            schema     valid
+            refs       valid
+            changed    steps[3].text steps[5].outputs
+            next       Plan ▸ Start execution
+```
+
+确认计划后，plan 冻结，不能继续修改。此时才出现执行控制：`s` 仅执行当前选中步骤，`c` 从当前步骤继续到 Waterfall。二者仍然是 `Plan ▸` 页面动作，不暴露 `/step` 或 `/from`：
+
+```text
+Plan ▸ Start execution
+[10:24:56] ✓ plan.approved
+            mode       editable
+            next       Plan ▸ s step current | c continue from current
+
+Plan ▸ s
+[10:24:58] ▸ plan.step.running
+            step       1
+            title      Load previous artifacts and current CSV schema
+            mode       debug-step
+
+[10:24:58.220] ✓ file.read              reports/ai-coding-assistants.md
+[10:24:58.260] ✓ file.read              data/pricing.csv
+[10:24:58.320] ⏸ plan.paused
+            cursor     step 2
+            next       Plan ▸ s | c | Exit run
+
+Plan ▸ c
+[10:25:02] ✓ plan.continue
+            from       current cursor
+            mode       debug-continue
+            next       Waterfall
+```
+
+**三种 plan_control 的同一触发词原型**
+
+同一任务在三种模式下必须使用同一个触发词，差异只来自 `/run` setup 或 `/mode` 选择出的 `plan_control`。实现原型时可固定以下输入作为验收脚本：
+
+```text
+研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV
+```
+
+#### plan:none
+
+无计划块，普通文本被接受后立即进入 Waterfall；不允许模型追问，也不允许 plan 编辑。若缺少 region 等变量，使用项目配置、历史上下文或 `auto/global` 等保守默认继续；只有工具、网络、MCP 或高风险动作按权限策略进入 `Approval ▸` 真暂停。
+
+```text
+run:sess_010 ▸ 研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV
+[10:31:00] ▸ plan:none
+            plan_control none
+            approval     confirm
+            capability   auto
+            behavior     no plan is shown; Waterfall starts immediately
+            trigger      no_plan_prompt
+            topbar       plan:none · approval:confirm · capability:auto
+
+[10:31:00.120] ✓ prompt_rendered        layers=7             42ms
+[10:31:00.340] ✓ knowledge_retrieval    hits=5              220ms
+[10:31:00.420] ✓ query.scoped
+               region     auto/global
+               reason     no-plan mode uses automatic scope
+[10:31:00.520] ✓ tdc.check              DoD/role/facts/redlines valid
+[10:31:00.760] ▸ tool_call              market_research_exporter.prepare
+               args       vendors=Cursor,GitHub Copilot,Claude Code region=auto/global
+[10:31:01.040] ⚠ approval.required      network.http.get
+               target     https://cursor.com/pricing
+               control    user_confirm
+               next       Approval ▸
+
+Approval ▸
+  state   no default selected
+  ○ Allow once
+  ○ Allow this host for current session
+  ○ Deny
+  ○ Details
+```
+
+#### plan:locked
+
+先展示计划并暂停。开发者只能选择 `Accept and execute` 或 `Other information`；`Other information` 通过对话补充计划上下文，不进入手动步骤编辑。locked 档不触发 `Choice ▸ user.ask`；接受后直接执行，遇到工具权限仍进入 `Approval ▸`。
+
+```text
+run:sess_011 ▸ 研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV
+[10:32:00] ▸ plan:locked
+            plan_control locked
+            approval     confirm
+            capability   auto
+            editable     false
+            behavior     wait for Accept and execute or Other information
+            topbar       plan:locked · approval:confirm · capability:auto
+
+Plan:
+  1. Retrieve local knowledge about AI coding assistants
+  2. Use configured or auto/global region without model questions
+  3. Fetch official pricing sources with policy checks
+  4. Compare positioning and differentiators
+  5. Export Markdown, CSV and evidence log
+
+Plan ▸
+  Accept and execute
+  Other information
+
+Plan ▸ Other information
+[10:32:04] ✓ plan.feedback.received
+            interaction plan_feedback_not_user_ask
+            effect     plan updated through conversation
+            next       Plan ▸ Accept and execute | Other information
+
+Plan ▸ Accept and execute
+[10:32:08] ✓ plan.accepted
+            mode       locked
+            next       Waterfall step 1
+
+[10:32:08.610] ✓ knowledge_retrieval    hits=5              220ms
+[10:32:08.880] ✓ query.scoped           region=auto/global
+[10:32:09.360] ⚠ approval.required      network.http.get
+               target     https://cursor.com/pricing
+               control    user_confirm
+               next       Approval ▸
+
+Approval ▸
+  state   no default selected
+  ○ Allow once
+  ○ Allow this host for current session
+  ○ Deny
+  ○ Details
+
+[10:32:05.360] … waiting for user input
+```
+
+#### plan:editable
+
+必须由 `/run --plan editable` setup 或上一段 `/mode` 明确切换得到。若缺少关键变量，先进入 `Choice ▸` / `Input ▸` 真暂停；变量已解析后仍必须进入 `Requirement ▸` 收集/确认用户需求；需求提交后才进入 `Plan ▸`。没有用户确认就不能执行 Waterfall。
+
+```text
+run:sess_012 ▸ 研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV
+[10:33:00] ▸ plan:editable
+            plan_control editable
+            approval     all
+            capability   advanced
+            editable     true
+            behavior     ask missing variables, collect requirements, then enter Plan ▸ review block
+            topbar       plan:editable · approval:all · capability:advanced
+
+[10:33:00.160] ⏸ user.ask
+               question   Which region should pricing focus on?
+               options    US / EU / Global / Custom
+               reason     editable plan requires explicit variable confirmation
+               next       Choice ▸
+
+Choice ▸
+  title   Which region should pricing focus on?
+  state   no default selected
+
+  ○ US
+  ○ EU
+  ○ Global
+  ○ Custom
+
+[10:33:00.160] … waiting for user input
+
+Choice ▸ Global
+[10:33:04] ✓ user.answer
+            selected   Global
+            stored     variables.default_region=Global
+            next       Requirement ▸
+
+[10:33:04.220] ✓ query.rewritten
+               include   globally comparable public pricing
+               mark      missing regional data as unknown with source gap
+
+[10:33:04.260] ⏸ requirement_phase
+               mode       editable
+               prefilled  variables.default_region=Global
+               status     collecting user requirements before plan generation
+               next       Requirement ▸
+
+Requirement ▸
+  title   Confirm task requirements
+  prompt  研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV
+  region  Global
+  ask     补充目标、范围、输出格式、约束或验收标准；确认无补充也请明确输入。
+
+Requirement ▸ 目标=比较定价定位差异；输出=Markdown 报告和 CSV；验收=引用完整并输出证据日志
+[10:33:08] ✓ requirement.collected
+            effect     generate editable plan
+            next       Plan ▸
+
+Plan ▸
+  > 1. Retrieve local knowledge about AI coding assistants
+    2. Use selected region from Choice/Input: Global
+    3. Fetch official pricing sources for globally comparable data
+    4. Compare positioning, buyer and differentiators
+    5. Export Markdown report, CSV and evidence log
+
+  j/k move selected step
+  Start execution   Other information   e Editor   Exit run
+
+[10:33:04.300] … waiting for user input
+               focus step=1 mode=NORMAL dirty=false
+
+Plan ▸ Other information
+[10:33:06] ▸ Input
+            label      Other information for this plan
+            hint       e.g. include enterprise security and normalize billing periods
+
+Input ▸ 增加企业安全能力，并统一月付/年付价格口径
+[10:33:10] ✓ plan.feedback.received
+            interaction conversation_feedback
+            effect     editable plan updated through conversation
+            next       Plan ▸ Start execution | Other information | e Editor
+
+Plan ▸ e
+[10:33:12] ✓ editor.opened
+            file       .trismind/sessions/sess_012/plan.yaml
+            mode       NORMAL
+            keys       j/k move · / search · :wq save and return to Plan
+
+Editor ▸ :wq
+[10:33:16] ✓ edit.validation
+            file       .trismind/sessions/sess_012/plan.yaml
+            schema     valid
+            refs       valid
+            next       Plan ▸ Start execution
+
+Plan ▸ Start execution
+[10:33:18] ✓ plan.approved
+            mode       editable
+            next       Plan ▸ s step current | c continue from current
+
+Plan ▸ c
+[10:33:20] ✓ plan.continue
+            from       current cursor
+            next       Waterfall
+
+[10:33:20.260] ⚠ approval.required      knowledge.retrieval
+               target     knowledge/vendor-notes/
+               control    user_confirm
+               approval   all
+               next       Approval ▸
+
+Approval ▸
+  state   no default selected
+  ○ Allow once
+  ○ Deny
+  ○ Details
+
+[10:33:20.260] … waiting for user input
+```
+
+**artifacts、diff、exit**
 
 ```text
 run:sess_001 ▸ 补充：报告里增加一列适合团队规模，并把 CSV 字段顺序固定为 vendor,price,positioning,team_size
 [10:27:00] ✓ prompt.appended
             session    sess_001
+            turn       2
+            plan       editable
+            approval   all
+            capability advanced
+            topbar     plan:editable · approval:all · capability:advanced
             next       continue run
 
 run:sess_001 ▸ /artifacts
@@ -8988,15 +9956,49 @@ run:sess_001 ▸ /diff
             scope      run
             files      reports/ai-coding-assistants.md data/pricing.csv evidence/sources.jsonl
 
-run:sess_001 ▸ /run --end
-[10:29:30] ✓ run.ended
+run:sess_001 ▸ /exit
+[10:29:30] ▸ run.exit.confirm
             session    sess_001
             workspace  ws_008
+            question   Delete this session after exit?
+            options    y = exit and delete session / n = exit and keep session / cancel = stay in run
+
+delete.confirm ▸ n
+[10:29:34] ✓ run.exited
+            session    sess_001
+            workspace  ws_008
+            session_deleted false
             snapshot   snap_005
-            artifacts  2
-            next       /test or /submit
+            artifacts  3
+            next       project scope
 
 market-research-agent ▸ _
+```
+
+**项目层 Session List 与删除**
+
+`/run` 仍是开始或继续 Session 的唯一入口；项目层 `/session` 只负责查看和删除 Session 记录，不负责恢复执行，也不替代 `/run --session <id>`。
+
+```text
+market-research-agent ▸ /session list
+[10:30:00] ▸ Session List
+  > sess_001  succeeded  ctx 41%  $0.12  ws:ws_008  研究 AI coding assistants...
+    sess_017  failed     ctx 78%  $0.31  ws:ws_009  首次运行...
+
+Usage: /run --session <id> · /session show <id> · /session delete <id>
+
+market-research-agent ▸ /session delete sess_001
+[10:30:10] ▸ session.delete.confirm  session=sess_001
+            action    remove-session-record
+            workspace ws_008
+            files     not deleted
+            question  Confirm delete session? y/n
+
+delete.confirm ▸ y
+[10:30:14] ✓ session.deleted
+            session  sess_001
+            trace    registry removed from prototype state
+            files    not deleted
 ```
 
 **NORMAL 模式**
@@ -9009,8 +10011,6 @@ run:sess_001 ▸ Esc
   E/W        next error/warning
   T          open trace_ref
   /pattern   search Waterfall stream
-  Shift+P    cycle plan_control for next run
-  Shift+A    cycle approval mode
   :diff      open run diff
   :q or Esc  return INSERT
 ```
@@ -9018,11 +10018,11 @@ run:sess_001 ▸ Esc
 **失败态**
 
 ```text
-run:sess_001 ▸ /run step 9
-[10:23:20] ✗ run.step.failed
+Plan ▸ s
+[10:23:20] ✗ plan.step.failed
             reason     step out of range
             steps      5
-            fix        /run step 1
+            fix        move cursor to an existing step
 ```
 
 ```text
@@ -9030,7 +10030,7 @@ market-research-agent ▸ /run --session sess_999 --workspace ws_008 --plan edit
 [10:23:12] ✗ run.setup.failed
             reason     session not found
             session    sess_999
-            fix        /resume or /run --session new
+            fix        /run or /run --session new
 ```
 
 ```text
@@ -9068,27 +10068,13 @@ market-research-agent ▸ /run --approval maybe "Research AI coding assistants"
 ```
 
 ```text
-run:sess_001 ▸ /run plan-edit
+Plan ▸ Start execution
 [10:23:30] ✗ plan.edit.failed
-            reason     editor closed without a valid plan
-            retry      /run plan-edit or /reject "regenerate plan"
+            reason     current plan is invalid
+            retry      Open Editor or Other information
 ```
 
-```text
-run:sess_001 ▸ /submit
-[10:23:40] ✗ command.blocked
-            scope      run
-            reason     submit is disabled while a run is active
-            fix        /run --end, then /submit from project scope
-```
-
-```text
-run:sess_001 ▸ /test
-[10:23:44] ✗ command.blocked
-            scope      run
-            reason     tests run from project scope
-            fix        /run --end, then /test
-```
+Run 层不把项目层或全局层命令作为可输入项展示。`/submit`、`/test`、`/login` 等命令只在项目层或全局层可见；开发者需要先 `/exit` 回到项目层，再执行对应命令。
 
 ### 23.15 Submit、Review、网络错误与恢复：项目层
 
@@ -9190,7 +10176,7 @@ market-research-agent ▸ /submit
 [10:33:00] ✗ network.error NETWORK_OFFLINE
             reason     no internet connection detected
             paused     /submit /review /tool mcp auth /tool mcp reload
-            local_ok   /edit /knowledge /workspace /test /diff /doctor
+            local_ok   /edit /knowledge /workspace /test /validate
             fix        retry command after network recovers
 ```
 
@@ -9213,6 +10199,8 @@ market-research-agent ▸ /submit
 
 **失败态**
 
+**Submit 阻塞：测试失败**
+
 ```text
 market-research-agent ▸ /submit
 [10:30:40] ✗ submit.blocked
@@ -9220,6 +10208,8 @@ market-research-agent ▸ /submit
             failed     empty-competitors-should-error
             fix        /test --failed
 ```
+
+**Submit 阻塞：网络策略缺少 host**
 
 ```text
 market-research-agent ▸ /submit
@@ -9229,12 +10219,16 @@ market-research-agent ▸ /submit
             fix        /policy, then edit, validate, /sync, /submit
 ```
 
+**Review 阻塞：提交不存在**
+
 ```text
 market-research-agent ▸ /review sub_missing
 [10:31:00] ✗ review.not_found
             reason     submission id not found for this project
             fix        /review
 ```
+
+**Submit 阻塞：版本号非法**
 
 ```text
 market-research-agent ▸ /submit --version two
@@ -9249,15 +10243,15 @@ market-research-agent ▸ /submit --version two
 **收尾命令**
 
 ```text
-market-research-agent ▸ /doctor
-[10:40:00] ✓ doctor.run
+market-research-agent ▸ /validate
+[10:40:00] ✓ validate.run
             config     ok
             generated  up_to_date
             workspace  ws_008 mounted
             session    sess_001 ended
             submission sub_20260703_001 changes_requested
 
-market-research-agent ▸ /close
+market-research-agent ▸ /exit
 [10:40:10] ✓ project.closed
             project    market-research-agent
             next       /open market-research-agent or /exit
@@ -9274,7 +10268,7 @@ devkit ▸ /exit
 **验收标准**
 
 读者只看 §23 应能完成以下任务：
-- 知道每个命令属于哪个作用域，尤其是 `/resume` 只属于项目层，run 层禁用。
+- 知道每个命令属于哪个作用域，尤其是项目层不展示 `/doctor`、`/diff`、`/resume`，对应能力分别归 `/validate`、Workspace/Run 内部视图和 `/run` setup picker。
 - 知道 Prompt、Knowledge、Skill、Tool、MCP、Workspace 都是页面式子作用域，快捷路径只是熟练用户入口。
 - 知道 `/help` 是 scope-aware 命令参考，展示当前作用域可用命令、参数、说明和示例。
 - 知道 `metadata.yaml`、`trismind/config.yaml`、`trismind/policy.yaml`、`prompts/system.md`、`knowledge/*.md`、`knowledge/<name>/retrieval.yaml`、`skills/*/SKILL.md`、`tools/*/tool.py`、`tools/*/README.md`、`tools/mcp/*.yaml`、`test/*.test.yaml` 的编辑规则。
@@ -9284,7 +10278,7 @@ devkit ▸ /exit
 - 知道 Tool 创建的是源码模板，开发者通过编辑 `tool.py` 和 `@tool` 元数据完成实现，`trismind/generated/tools/<name>/tool.yaml` 是只读 generated contract。
 - 知道 MCP 可编辑配置在 `tools/mcp/*.yaml`，`trismind/generated/mcp/*` 是 `/sync mcp` 的只读结果。
 - 知道 Run 启动前有 Session picker、Workspace picker、plan_control picker 和 approval mode picker；`/run` 不带 prompt 会进入交互输入。
-- 知道 Test 在 Run 前作为项目层验证入口，`/test --failed` 会展示失败或新增用例选择器。
+- 知道 Test 在 Run 前作为项目层验证入口，`/test --failed` 会直接重跑上次失败用例，`/test list` 用于查看可运行用例。
 - 知道每个主命令组的成功输出、常见失败输出、资产影响和 next-step。
 - 知道断网没有查询命令，只通过 `network.error NETWORK_OFFLINE` 和 Topbar 呈现。
 
@@ -9298,22 +10292,29 @@ devkit ▸ /exit
 |---|---|---|---|
 | 全局通用 | 随当前层级变化 | 任意时刻 | `/help`、`/version`、`/upgrade`、`/login`、`/logout`、`/exit` |
 | DevKit 层 | `devkit ▸` | 首次启动、项目层 `/close` 或 `/exit` | `/new`、`/open`、`/delete`、`/login`、`/logout`、`/version`、`/upgrade`、`/help`、`/exit` |
-| 项目层 | `<project_name> ▸` | `/new`、`/open`、启动恢复项目 | `/init`、`/doctor`、`/edit`、`/env`、`/config`、`/sync`、`/build`、`/knowledge`、`/skill`、`/tool`、`/tool mcp`、`/prompt`、`/policy`、`/workspace`、`/test`、`/run`、`/resume`、`/diff`、`/submit`、`/review`、`/close`、`/exit` |
-| Prompt 页面 | `Prompt ▸` | 项目层 `/prompt` | `list`、`init system`、`edit system`、`render-preview system`、`validate system`、`back`、`exit` |
+| 项目层 | `<project_name> ▸` | `/new`、`/open`、启动恢复项目 | `/init`、`/validate`、`/edit`、`/config`、`/sync`、`/build`、`/knowledge`、`/skill`、`/tool`、`/tool mcp`、`/prompt`、`/policy`、`/workspace`、`/session`、`/test`、`/run`、`/submit`、`/review`、`/exit` |
+| Prompt 页面 | `Prompt ▸` | 项目层 `/prompt` | `list`、`init system`、`edit system`、`render-preview system`、`validate system`、`remove system`、`back` |
 | Knowledge 页面 | `Knowledge ▸` | 项目层 `/knowledge` | `list`、`add <project-path>`、`edit <name\|config-path>`、`validate [name\|--all]`、`preview <name>`、`reindex [name\|--all]`、`remove <name>`、`back`、`exit` |
 | Skill 页面 | `Skill ▸` | 项目层 `/skill` | `new`、`import`、`list`、`edit`、`validate`、`remove`、`back`、`exit` |
-| Tool 页面 | `Tool ▸` | 项目层 `/tool` | `new`、`import`、`list`、`edit`、`validate`、`schema`、`test`、`remove`、`mcp`、`back`、`exit` |
-| MCP 页面 | `MCP ▸` | Tool 页面 `mcp` 或项目层 `/tool mcp` | `add`、`list`、`show`、`edit`、`status`、`auth`、`discovered`、`exports`、`schema`、`logs`、`reload`、`remove`、`back`、`exit` |
+| Tool 页面 | `Tool ▸` | 项目层 `/tool` | `new`、`import`、`list`、`edit`、`validate`、`test`、`remove`、`mcp`、`back` |
+| MCP 页面 | `MCP ▸` | Tool 页面 `mcp` 或项目层 `/tool mcp` | `add`、`list`、`show`、`edit`、`status`、`auth`、`schema`、`logs`、`reload`、`remove`、`back` |
 | Workspace 页面 | `Workspace ▸` 或 `Workspace(snap_001) ▸` | DevKit 层或项目层 `/workspace` | `list`、`show`、`init`、`switch`、`mode`、`delete`、`prune-missing`、`snapshot`、`revert`、`diff`、`back` |
-| Run INSERT 层 | `run:<session_id> ▸` | 项目层 `/run ...` 或项目层 `/resume ...` 成功后 | 普通文本、`/approve`、`/reject`、`/skip`、`/back`、`/run step`、`/run from`、`/run plan-*`、`/artifacts`、`/diff`、`/run --end`、`/exit` |
+| Run INSERT 层 | `run:<session_id> ▸` | 项目层 `/run ...` setup 完成后 | 普通文本、`/help`、`/mode`、`/artifacts`、`/diff`、`/exit` |
+| Approval 页面 | `Approval ▸` | Run 中命中 `approval.required` | picker 选择 `Allow once`、`Allow session scope`、`Deny`、`Details`；`Esc` 保持暂停，不默认允许或拒绝 |
+| Mode 页面 | `Mode ▸` | Run 中输入 `/mode` 或 Run setup 需要选择运行模式 | picker 选择 `plan_control` 与 `approval behavior`，确认后固定更新 Topbar |
+| Plan 审阅块 | `Plan ▸` | `plan_control=editable` 时 Agent 产出 plan 后自动进入 | 确认前：`j/k`、`Start execution`、`Other information`、`e Editor`、`Exit run`；确认后：`s`、`c`、`Exit run` |
 | Run NORMAL 层 | `-- NORMAL --` | Run 层按 `Esc` | `j/k`、`Enter/o`、`c`、`E`、`W`、`T`、`/pattern`、`n/N`、`:write`、`:diff`、`:open-trace`、`:next-error`、`:q`、`Esc` |
-| 内置编辑器层 | `Editor ▸` | `/edit`、页面 `edit`、`/run plan-edit` | 终端内编辑、保存、退出、字段跳转；退出后 DevKit 执行校验 |
+| 内置编辑器层 | `Editor ▸` | `/edit`、页面 `edit`、Plan 审阅块按 `e` | 终端内编辑、保存、退出、字段跳转；退出后 DevKit 执行校验 |
 
 关键规则：
 - `devkit ▸` 不展示项目、资源、workspace、knowledge、run 命令。
-- `/resume` 是项目层命令，不是 run 内命令；恢复成功后才进入 `run:<session_id> ▸`。
-- `/run` 是新 run/session 入口，不替代 `/resume`。
+- `/resume` 不作为项目层主命令展示；继续已有 session 由 `/run` 无 prompt 进入 setup picker 后选择。
+- `/run` 是新 run/session 与继续已有 session 的统一入口。
 - Run 层不管理 Workspace；Workspace 的 list/show/init/switch/snapshot/revert 都回到 `Workspace ▸`。
+- Run 层 `/help` 只展示 Run 层命令；除此之外，Run 层绝对不展示、不补全、不执行全局/项目层命令，包括 `/login`、`/submit`、`/test`。
+- Run 层没有 `/approve`、`/reject`、`/approval`、`/plan`、`/step`、`/from`、`/plan-edit`、`/plan-add`、`/plan-del`、`/plan-move`；对应交互分别进入 Approval、Mode、Plan 审阅块或 Editor。
+- Plan 审阅块不提供 inline step editor、insert step picker、delete step action 或 `Regenerate plan`；步骤结构修改统一进入 `Editor ▸`，保存退出后校验。
+- Plan 审阅块的 `s/c` 只在 `Start execution` 确认计划之后出现；确认前输入 `s/c` 必须返回 `plan.not_approved`。
 - Prompt 和 Knowledge 的编辑主入口分别是 `Prompt ▸ edit system`、`Knowledge ▸ edit <name|config-path>`。
 - 页面内跨组命令必须提示 `back` 或项目层快捷路径。
 
@@ -9323,7 +10324,10 @@ devkit ▸ /exit
 |---|---|---|
 | Prompt / Knowledge / Skill / Tool / Workspace 页面 | 返回项目层 | 返回项目层 |
 | MCP 页面 | 返回 Tool 页面；若由 `/tool mcp` 直达，可返回项目层 | 返回 Tool 页面 |
-| Run INSERT 层 | 结束或中断当前 run，写 summary，回项目层 | 回到上一个等待块或计划阶段 |
+| Run INSERT 层 | 进入 `run.exit.confirm`，先写 summary，再询问是否删除当前 Session；确认后回项目层 | 不适用 |
+| Approval 页面 | 保持 run 暂停并停留在 `Approval ▸`，等待后续选择 | 不适用 |
+| Mode 页面 | 取消未应用的 pending changes，返回 Run INSERT 层 | 不适用 |
+| Plan 审阅块 | `Exit run` 结束当前 run，回项目层 | 不适用 |
 | 项目层 | 等同 `/close`，关闭当前项目，回到 `devkit ▸` | 不适用 |
 | DevKit 层 | 退出程序 | 不适用 |
 
@@ -9341,9 +10345,9 @@ devkit ▸ /exit
 
 不允许路径穿越项目根目录；secret 文件只显示路径和 redacted 状态，不打印值。
 
-### 24.4 `/run` 与 `/resume` 选择器
+### 24.4 `/run` Setup 选择器
 
-`/run` 无 prompt 时进入新 run setup，不恢复旧 session；setup 依次选择 session、workspace、plan control 和 approval mode，完成后进入 `run:<session_id> ▸` 等待输入 prompt：
+`/run` 无 prompt 时进入 run setup；setup 依次选择 session、workspace 和 Mode，完成后进入 `run:<session_id> ▸` 等待输入 prompt。选择已有 session 也在这里完成，不提供项目层 `/resume` 主命令：
 
 ```text
 [10:23:05] ▸ Session picker
@@ -9354,20 +10358,20 @@ devkit ▸ /exit
   ● ws_008  versioned  current
   ○ ws_009  readonly   available
 
-[10:23:12] ▸ plan_control.picker
-  ○ none
-  ○ locked
-  ● editable
-
-[10:23:16] ▸ approval mode.picker
-  ● Auto approve low risk
-  ○ Ask on user_confirm
-  ○ Ask every tool call
+[10:23:12] ▸ Mode picker
+  Plan control
+    ● none
+    ○ locked
+    ○ editable
+  Approval behavior
+    ○ auto
+    ● confirm
+    ○ all
 
 run:sess_001 ▸ _
 ```
 
-`/resume` 显示可恢复 session：
+选择已有 session 时，`/run` setup 显示可恢复 session：
 
 ```text
 Select session:
@@ -9419,7 +10423,7 @@ T 键打开规则：
 - 不提供离线查询命令；断网只通过 Topbar 和 `network.error NETWORK_OFFLINE` 输出。
 - 不展示 `clear`、`normal`、`error` 等旧 slash 命令。
 - Workspace 不使用旧的清理/重置命名；使用 `prune-missing`、`snapshot`、`revert`、`diff`。
-- MCP 不提供外部包更新命令；`reload <name> --refresh-schema` 只做 reconnect 和 schema rediscover。
+- MCP 不提供外部包更新命令；`reload <name>` 只做 reconnect。工具暴露、schema 与权限通过 `tools/mcp/<server>.yaml` 编辑后由 `/sync mcp` 生成。
 
 ---
 

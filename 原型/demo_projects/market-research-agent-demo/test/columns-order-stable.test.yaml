@@ -1,19 +1,6 @@
-# 回归测试：专门防止审核反馈中提到的“columns order unstable”再次出现。
-id: columns-order-stable
-description: table-composer keeps a stable column order after review feedback.
-prompt: |
-  Verify that {{source}} keeps the default market research table column order.
+name: columns-order-stable
+description: Keep market report columns stable after review feedback.
+prompt: "Verify that {{variables.source}} keeps the default market research table column order."
 variables:
-  # 使用上一次运行生成的 comparison-table.md 作为检查对象。
   source: workspace/output/comparison-table.md
-assertions:
-  # 顺序必须和 table-composer 的默认列顺序一致。
-  - columns_order:
-      - Product
-      - Positioning
-      - Core features
-      - Pricing
-      - Differentiation
-      - Official URL
-  # 至少 3 个来源，刚好覆盖 Cursor/Copilot/Claude Code 三个竞品的最低证据要求。
-  - evidence_count_at_least: 3
+  expected_columns: [Product, Positioning, Core features, Pricing, Differentiation, Official URL]

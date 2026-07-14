@@ -16,7 +16,7 @@ OP_TYPES = [
     "session_start", "prompt_rendered", "knowledge_retrieval",
     "skill_call", "tool_call", "auth_event", "approval.required",
     "approval.resolved", "user.ask", "tdc_decision", "file_write",
-    "workspace_snapshot", "plan_context_compacted", "run_end",
+    "workspace_snapshot", "plan_context_compacted", "turn.completed", "run_end",
 ]
 
 
@@ -140,6 +140,7 @@ class ExecutionPlan:
     modified: bool = False    # 整体是否被编辑过
     run_id: str = ""
     selected_step: int = 1     # NORMAL 模式下 plan 内部光标
+    phase: str = ""            # draft / approved; controls visible Plan actions
     # 原始提案快照（/run plan-reset 恢复用）
     original: List[PlanStep] = field(default_factory=list)
 

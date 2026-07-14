@@ -90,10 +90,10 @@ def render_plan(plan: ExecutionPlan) -> str:
     ctrl = plan.control
     if ctrl == "editable":
         title = "Execution plan (editable" + (", modified ✎" if plan.modified else "") + ")"
-        head = f"{Color.yellow()}⏸  plan_control = editable    waiting for /approve{Style.RESET}"
+        head = f"{Color.yellow()}⏸  Plan ▸    editable plan waiting for user input{Style.RESET}"
     else:
         title = "Execution plan"
-        head = f"{Color.blue()}▸  plan_control = locked  →  auto-executing{Style.RESET}"
+        head = f"{Color.yellow()}⏸  Plan ▸    locked plan waiting for Accept and execute or Other information{Style.RESET}"
 
     lines.append(head)
     lines.append("")
@@ -124,14 +124,19 @@ def render_plan(plan: ExecutionPlan) -> str:
 
     if ctrl == "editable":
         lines.append("")
-        cmds = [
-            ("/approve", "批准并执行"),
-            ("/run plan-edit", "打开 $EDITOR 编辑 plan.yaml"),
-            ("/run plan-del <n>", "删除第 n 步"),
-            ("/run plan-add <type> <target>", "追加一步"),
-            ("/reject", "放弃本次 run"),
-        ]
-        for cmd, desc in cmds:
-            lines.append(f"  {Color.green()}{cmd:<28}{Style.RESET}  {Style.DIM}{desc}{Style.RESET}")
-        lines.append(f"  {Style.DIM}NORMAL: j/k 选择 · Enter 编辑 · a 插入 · dd 删除 · p 粘贴{Style.RESET}")
+        if plan.phase == "approved":
+            lines.append(f"  {Color.green()}Plan ▸ s{Style.RESET}                   {Style.DIM}step current{Style.RESET}")
+            lines.append(f"  {Color.green()}Plan ▸ c{Style.RESET}                   {Style.DIM}continue from current{Style.RESET}")
+            lines.append(f"  {Color.green()}Plan ▸ Exit run{Style.RESET}            {Style.DIM}leave current run{Style.RESET}")
+            lines.append(f"  {Style.DIM}NORMAL: j/k move selected step · s step · c continue · Esc keep run paused{Style.RESET}")
+        else:
+            lines.append(f"  {Color.green()}Plan ▸ Start execution{Style.RESET}     {Style.DIM}confirm current plan{Style.RESET}")
+            lines.append(f"  {Color.green()}Plan ▸ Other information{Style.RESET}   {Style.DIM}revise by conversation{Style.RESET}")
+            lines.append(f"  {Color.green()}Plan ▸ e{Style.RESET}                   {Style.DIM}open built-in Editor for plan.yaml{Style.RESET}")
+            lines.append(f"  {Color.green()}Plan ▸ Exit run{Style.RESET}            {Style.DIM}leave current run{Style.RESET}")
+            lines.append(f"  {Style.DIM}NORMAL: j/k move selected step · e Editor · Start execution · Esc keep run paused{Style.RESET}")
+    elif ctrl == "locked":
+        lines.append("")
+        lines.append(f"  {Color.green()}Plan ▸ Accept and execute{Style.RESET}   {Style.DIM}accept this plan and start Waterfall{Style.RESET}")
+        lines.append(f"  {Color.green()}Plan ▸ Other information{Style.RESET}   {Style.DIM}revise by conversation{Style.RESET}")
     return "\n".join(lines)

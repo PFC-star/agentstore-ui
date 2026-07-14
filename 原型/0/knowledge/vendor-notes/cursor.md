@@ -1,0 +1,5 @@
+---
+name: cursor
+---
+
+Cursor notes.

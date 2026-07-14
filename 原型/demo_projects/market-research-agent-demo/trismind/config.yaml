@@ -1,0 +1,27 @@
+version: 1
+variables:
+  project.name: market-research-agent-demo
+  project.display_name: Market Research Agent Demo
+  default_market: AI coding assistants
+  default_region: US
+  default_competitors:
+    - Cursor
+    - GitHub Copilot
+    - Claude Code
+    - Windsurf
+  report_language: en
+  output_format: markdown_table_csv_evidence
+  citation_required: true
+  pricing_currency: USD
+model:
+  default: gpt-5-mini
+run:
+  default_plan_control: locked
+  default_workspace_mode: versioned
+  default_capability_tier: advanced
+  limits:
+    max_duration: 30m
+    max_tool_calls: 50
+env:
+  GITHUB_TOKEN: ${local_secure_store:GITHUB_TOKEN}
+  BING_API_KEY: ${local_secure_store:BING_API_KEY}

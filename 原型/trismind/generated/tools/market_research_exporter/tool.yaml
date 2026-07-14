@@ -2,7 +2,7 @@
 # Source: developer-editable project files under skills/, tools/, prompts/, trismind/project.yaml, trismind/policy.yaml.
 # Update: run /sync or /build.
 # Target: tools/market_research_exporter/tool.yaml
-# Generated at: 2026-07-04 22:22:29
+# Generated at: 2026-07-05 09:22:55
 
 # Source: tools/market_research_exporter/tool.py and README.md.
 id: market_research_exporter

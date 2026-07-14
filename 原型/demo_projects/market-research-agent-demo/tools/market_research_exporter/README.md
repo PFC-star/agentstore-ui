@@ -24,9 +24,9 @@ This is a complete Custom Tool example for developers.
 ## CLI Editing Flow
 
 ```text
-/tool new market_research_exporter --kind custom --language python
-/edit tools/market_research_exporter/tool.yaml
-/edit tools/market_research_exporter/tool.py
+/tool new market_research_exporter
+/tool
+Tool ▸ edit market_research_exporter
 /tool validate market_research_exporter
 /tool test market_research_exporter
 ```

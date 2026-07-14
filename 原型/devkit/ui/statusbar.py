@@ -52,7 +52,7 @@ def render_statusbar(state, width: int = None, flash: str = "", flash_kind: str 
             mode = f"{Color.yellow()}{Style.BOLD}⏸  APPROVAL{Style.RESET}"
         elif run_state == "waiting_user":
             mode = f"{Color.yellow()}{Style.BOLD}⏸  USER ASK{Style.RESET}"
-        elif run_state == "plan_review":
+        elif run_state in ("plan_review", "plan_paused"):
             mode = f"{Color.yellow()}{Style.BOLD}⏸  PLAN REVIEW{Style.RESET}"
         elif run_state == "interrupt_choice":
             mode = f"{Color.red()}{Style.BOLD}⚡ INTERRUPTED{Style.RESET}"
@@ -81,20 +81,60 @@ def render_statusbar(state, width: int = None, flash: str = "", flash_kind: str 
         right_parts.append(f"{Style.DIM}${cost:.2f}{Style.RESET}")
     right = f"  {Style.DIM}·{Style.RESET}  ".join(right_parts) if right_parts else ""
 
-    # Hint line — context sensitive
-    if state.edit_mode == "INSERT":
+    # Hint line — context sensitive. Pending pickers own the input even if the
+    # previous page left NORMAL mode active.
+    if getattr(state, "pending_new", None):
+        stage = state.pending_new.get("stage", "wizard")
+        if stage == "template":
+            hint = f"{Color.cyan()}New project picker: ↑↓/j/k select · Enter confirm · Esc cancel{Style.RESET}"
+        else:
+            hint = f"{Color.cyan()}New project wizard: type value · Enter continue · y/n confirm{Style.RESET}"
+    elif getattr(state, "pending_init", None):
+        stage = state.pending_init.get("stage", "wizard")
+        if stage == "template":
+            hint = f"{Color.cyan()}Init project picker: ↑↓/j/k select · Enter confirm · Esc cancel{Style.RESET}"
+        elif stage == "confirm_overwrite":
+            hint = f"{Color.cyan()}Init overwrite: y overwrite · n keep existing · Esc cancel{Style.RESET}"
+        else:
+            hint = f"{Color.cyan()}Init project wizard: type value · Enter continue{Style.RESET}"
+    elif getattr(state, "pending_test", None):
+        hint = f"{Color.cyan()}Test picker: ↑↓/j/k select · Enter confirm · Esc cancel{Style.RESET}"
+    elif getattr(state, "pending_mcp", None):
+        stage = state.pending_mcp.get("stage", "wizard")
+        if stage in ("transport", "preset"):
+            hint = f"{Color.cyan()}MCP add picker: ↑↓/j/k select · Enter confirm · Esc cancel{Style.RESET}"
+        else:
+            hint = f"{Color.cyan()}MCP add wizard: type value · Enter continue · Esc cancel{Style.RESET}"
+    elif getattr(state, "pending_tool_import", None):
+        hint = f"{Color.cyan()}Tool import picker: ↑↓/j/k select · Enter confirm · Esc cancel{Style.RESET}"
+    elif getattr(state, "pending_knowledge_add", None):
+        hint = f"{Color.cyan()}Knowledge add picker: ↑↓/j/k select · Enter confirm · Esc cancel{Style.RESET}"
+    elif getattr(state, "pending_mode", None):
+        hint = f"{Color.cyan()}Mode picker: set plan=editable · set approval=all · set capability=advanced · Enter apply · Esc cancel{Style.RESET}"
+    elif getattr(state, "pending_workspace", None):
+        stage = state.pending_workspace.get("stage", "wizard")
+        if stage in ("init_mode", "mode", "switch", "revert"):
+            hint = f"{Color.cyan()}Workspace picker: ↑↓/j/k select · Enter confirm · Esc cancel{Style.RESET}"
+        else:
+            hint = f"{Color.cyan()}Workspace wizard: type value · Enter continue · y/n confirm{Style.RESET}"
+    elif state.edit_mode == "INSERT":
         if run_state == "executing":
-            hint = f"{Style.DIM}/diff 查看变更 · /run --end 结束 · Ctrl+C 中断{Style.RESET}"
+            hint = f"{Style.DIM}/diff 查看变更 · /exit 退出 run · Ctrl+C 中断{Style.RESET}"
         elif run_state == "waiting_prompt":
-            hint = f"{Style.DIM}纯文本=下一轮 prompt · /test · /diff · /submit · Esc=NORMAL{Style.RESET}"
+            hint = f"{Style.DIM}纯文本=下一轮 prompt · /help · /mode · /artifacts · /diff · /exit · Esc=NORMAL{Style.RESET}"
         elif run_state in ("waiting", "waiting_approval"):
-            hint = f"{Color.yellow()}输入 y/n/a/t/d 回答 · /skip 跳过{Style.RESET}"
+            hint = f"{Color.yellow()}Approval ▸ 选择 Allow once / Deny / Details；Run slash 命令不可回答审批{Style.RESET}"
         elif run_state == "waiting_user":
-            hint = f"{Color.yellow()}输入自然语言回答 · /skip 跳过{Style.RESET}"
-        elif run_state == "plan_review":
-            hint = f"{Color.yellow()}/approve 批准 · /run plan-edit/del/add 修改 · /reject 放弃{Style.RESET}"
+            hint = f"{Color.yellow()}Choice/Input ▸ 在等待页面选择或输入；Esc 保持 run paused{Style.RESET}"
+        elif run_state in ("plan_review", "plan_paused"):
+            if getattr(state, "plan_control", "") == "locked":
+                hint = f"{Color.yellow()}Plan ▸ 接受并执行 / 其它信息；locked 用对话补充，不进入 user.ask{Style.RESET}"
+            elif run_state == "plan_paused" or getattr(state, "plan_phase", "") == "approved":
+                hint = f"{Color.yellow()}Plan ▸ s step current · c continue from current · Exit run{Style.RESET}"
+            else:
+                hint = f"{Color.yellow()}Plan ▸ j/k · Start execution · Other information · e Editor · Exit run{Style.RESET}"
         elif run_state == "interrupt_choice":
-            hint = f"{Color.red()}K=Keep · R=Revert · C=Continue{Style.RESET}"
+            hint = f"{Color.red()}K=Keep · R=Revert · D=Diff · C=Continue · E=Exit{Style.RESET}"
         else:
             hint = f"{Style.DIM}Tab=补全 · ↑↓=历史 · @file · !bash · #memo · Esc=NORMAL · ?=帮助{Style.RESET}"
     else:

@@ -1,0 +1,9 @@
+name: custom_http
+transport: streamable_http
+url: https://mcp.custom.example.com/mcp
+command: custom-mcp-server
+tools:
+  custom_http.search:
+    capabilities: [web.read]
+    control: auto_permissions
+    methods: [GET]

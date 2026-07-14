@@ -221,8 +221,8 @@ def test_export():
     app.dispatch('/run --plan none "test"')
     ops = [m.op.op_type for m in app.stream.messages if m.op]
     labels = [m.op.label for m in app.stream.messages if m.op]
-    check("prompt_rendered" in ops and "workspace_snapshot" in ops and "run_end" in ops,
-          "run Waterfall 包含 prompt_rendered/workspace_snapshot/run_end")
+    check("prompt_rendered" in ops and "workspace_snapshot" in ops and "turn.completed" in ops,
+          "run Waterfall 包含 prompt_rendered/workspace_snapshot/turn.completed")
     check("plan_context_compacted" in labels, "run Waterfall 包含 plan_context_compacted")
     txt = all_text(app)
     check("Final answer" in txt and "Artifacts" in txt, "run 收尾包含最终可见结果和产物块")

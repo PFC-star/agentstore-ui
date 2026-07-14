@@ -1,4 +1,4 @@
-"""Headless 测试：P2 功能（warning OP / 错误诊断 / resume 增强 / Ctrl+C 中断）。
+"""Headless 测试：P2 功能（warning OP / 错误诊断 / run setup / Ctrl+C 中断）。
 
 运行：./venv/bin/python -m devkit.tests.test_p2
 """
@@ -37,12 +37,45 @@ def fresh(suffix=""):
     proj = os.path.join(tempfile.gettempdir(), f"p2_proj{suffix}")
     if os.path.exists(proj):
         shutil.rmtree(proj)
-    app.dispatch(f"/new p {proj} full")
+    os.makedirs(proj, exist_ok=True)
+    with open(os.path.join(proj, "metadata.yaml"), "w", encoding="utf-8") as f:
+        f.write("name: market-research-agent-demo\n")
+    app.state.current_project = "market-research-agent-demo"
+    app.state.project_path = proj
+    app.state.current_scope = "project"
+    app.state.current_page = "Project"
+    app.state.current_session = None
+    app.state.current_workspace = None
+    app.state.plan_control = "locked"
+    app.state.approval_behavior = "confirm"
+    app.state.capability_tier = "auto"
+    app.state.run_state = "idle"
+    app.state.sessions = {}
+    app.state.workspaces = {}
+    app.state.save()
     return app
 
 
 def all_text(app):
     return strip_ansi("\n".join(m.text for m in app.stream.messages if m.text))
+
+
+def node_paths(op):
+    paths = {}
+
+    def walk(nodes, prefix=""):
+        for node in nodes:
+            path = f"{prefix}.{node.key}" if prefix else node.key
+            paths.setdefault(path, []).append(node.value)
+            paths.setdefault(node.key, []).append(node.value)
+            walk(node.children, path)
+
+    walk(op.sections)
+    return paths
+
+
+def has_path(op, path):
+    return path in node_paths(op)
 
 
 # ============================================================================
@@ -85,7 +118,7 @@ def test_error_diagnosis():
 
 
 # ============================================================================
-# TDC / effective run config / run_end budget（P2-05）
+# TDC / effective run config / turn.completed budget（P2-05）
 # ============================================================================
 def test_tdc_decision_four_dimensions():
     print("\n[TEST] TDC 四维约束")
@@ -97,6 +130,21 @@ def test_tdc_decision_four_dimensions():
     check("├─ fact_consistency" in exp, "包含事实一致性维度")
     check("├─ semantic_redlines" in exp, "包含红线语义约束维度")
     check("triggered_rules" in exp and "developer_reason" in exp, "包含触发规则和开发者可读原因")
+    for path in ("tdc.dod", "tdc.role_constraints", "tdc.fact_consistency", "tdc.semantic_redlines"):
+        check(has_path(op, path), f"结构化 TDC 字段 {path}")
+    for path in ("audit.actor", "audit.action", "audit.resource", "audit.result"):
+        check(has_path(op, path), f"TDC OP 包含审计字段 {path}")
+
+
+def test_approval_and_snapshot_audit_structure():
+    print("\n[TEST] approval / snapshot 结构化审计")
+    required = op_builders.build_approval_required()
+    resolved = op_builders.build_approval_resolved(choice="y", scope="once")
+    snapshot = op_builders.build_workspace_snapshot(workspace="ws_008", version="snap_005")
+    for op, label in ((required, "approval.required"), (resolved, "approval.resolved"), (snapshot, "workspace_snapshot")):
+        for path in ("audit.actor", "audit.action", "audit.resource", "audit.result"):
+            check(has_path(op, path), f"{label} 包含审计字段 {path}")
+    check(has_path(snapshot, "workspace.snapshot_id"), "workspace_snapshot 包含 workspace.snapshot_id")
 
 
 def test_run_start_effective_config():
@@ -109,16 +157,25 @@ def test_run_start_effective_config():
     check("plan_control" in txt and "capability_tier" in txt, "展示计划档位和能力档位")
     check("effective_policy" in txt and "tool_allowlist" in txt, "展示 policy 与工具 allowlist")
     check("budget" in txt and "tdc" in txt, "展示预算和 TDC")
+    for field in ("budget.max_turns", "budget.max_tool_calls", "budget.max_cost",
+                  "tdc.dod", "tdc.role_constraints", "tdc.fact_consistency", "tdc.semantic_redlines",
+                  "audit.actor", "audit.action", "audit.resource", "audit.result"):
+        check(field in txt, f"run.start 输出结构化字段 {field}")
 
 
-def test_run_end_budget_and_termination_reason():
-    print("\n[TEST] run_end budget 和 termination_reason")
-    op = op_builders.build_run_end()
+def test_turn_completed_budget_and_termination_reason():
+    print("\n[TEST] turn.completed budget 和 termination_reason")
+    op = op_builders.build_turn_completed()
     op.expanded = True
     exp = strip_ansi(render_op(op))
-    check("├─ budget" in exp, "run_end 包含 budget")
+    check("turn.completed" in exp, "输出 turn.completed")
+    check("├─ budget" in exp, "turn.completed 包含 budget")
     check("token" in exp and "cost" in exp and "tool_calls" in exp, "budget 包含 token/cost/tool_calls")
-    check("termination_reason" in exp and "completed" in exp, "run_end 包含 termination_reason")
+    check("termination_reason" in exp and "completed" in exp, "turn.completed 包含 termination_reason")
+    for path in ("budget.max_turns", "budget.max_tool_calls", "budget.max_cost",
+                 "workspace.snapshot_id",
+                 "audit.actor", "audit.action", "audit.resource", "audit.result"):
+        check(has_path(op, path), f"turn.completed 包含结构化字段 {path}")
 
 
 def test_executing_text_does_not_start_nested_turn():
@@ -129,47 +186,63 @@ def test_executing_text_does_not_start_nested_turn():
     app.dispatch("follow up while executing")
     txt = all_text(app)
     check(app.state.run_turn == before, "executing 中纯文本不增加 run_turn")
-    check("Run in progress" in txt, "提示等待 run_end")
+    check("Run in progress" in txt and "turn.completed" in txt, "提示等待 turn.completed")
 
 
 # ============================================================================
-# resume 增强（§18.2）
+# Run setup session/workspace resume semantics
 # ============================================================================
-def test_resume_enhanced():
-    print("\n[TEST] resume 增强（上下文预览 + --workspace）")
+def test_run_session_setup_replaces_resume():
+    print("\n[TEST] run setup 接管 session 选择，不提供独立 /resume")
     app = fresh("_resume")
     app.dispatch('/run --plan none "test1"')
     sess2 = app.state.new_session()
     app.state.sessions[sess2]["last_prompt"] = "长prompt测试"
     app.state.sessions[sess2]["status"] = "failed"
+    app.state.workspaces["ws_custom"] = {
+        "project": app.state.current_project,
+        "mode": "versioned",
+        "state": "local",
+        "path": "workspace/ws_custom",
+        "last_used": "2026-07-06 10:00",
+        "archived": False,
+    }
     app.state.save()
 
-    # /resume --list 上下文预览
+    app.state.run_state = "idle"
+    app.state.current_scope = "project"
+    app.state.current_page = "Project"
+    app.state.save()
+
+    # 独立 /resume 不属于当前命令体系。
+    before = len(app.stream.messages)
     app.dispatch("/resume --list")
+    delta = strip_ansi("\n".join(m.text or "" for m in app.stream.messages[before:]))
+    check("/resume: project scope" in delta or "not available in project scope" in delta,
+          "/resume is not available as an independent command")
+
+    # 当前设计通过项目层 /run --session/--workspace 恢复或切换。
+    app.dispatch("/run --session sess_001 --workspace ws_001")
     txt = all_text(app)
-    check("sess_001" in txt and "sess_002" in txt, "--list 列出所有 session")
-    check("succeeded" in txt or "failed" in txt, "--list 显示状态")
-    check("ctx" in txt and "%" in txt, "--list 显示 ctx%")
-    check("$" in txt, "--list 显示 cost")
-    check("ws:" in txt, "--list 显示 workspace")
-    check("last run failed" in txt, "--list 显示失败提示")
+    check(app.state.current_session == "sess_001", "/run --session restores session")
+    check(app.state.current_workspace == "ws_001", "/run --session restores original workspace")
+    check("run.setup" in txt and "Session picker" in txt and "Mode picker" in txt,
+          "/run without prompt shows setup pickers")
 
-    # /resume <id>
-    app.dispatch("/resume sess_001")
-    check(app.state.current_session == "sess_001", "resume 恢复 session")
-    check(app.state.current_workspace == "ws_001", "resume 恢复原 workspace")
-
-    # /resume <id> --workspace <ws>
-    app.dispatch("/resume sess_002 --workspace ws_custom")
-    check(app.state.current_session == "sess_002", "resume 切换 session")
-    check(app.state.current_workspace == "ws_custom", "--workspace 指定 workspace")
+    app.state.run_state = "idle"
+    app.state.current_scope = "project"
+    app.state.current_page = "Project"
+    app.state.save()
+    app.dispatch("/run --session sess_002 --workspace ws_custom")
+    check(app.state.current_session == "sess_002", "/run --session switches session")
+    check(app.state.current_workspace == "ws_custom", "/run --workspace switches workspace")
 
 
 # ============================================================================
 # Ctrl+C 中断流程（§19.4）
 # ============================================================================
 def test_ctrl_c_interrupt():
-    print("\n[TEST] Ctrl+C 中断流程（Keep/Revert/Continue）")
+    print("\n[TEST] Ctrl+C 中断流程（Keep/Revert/Diff/Continue/Exit）")
     app = fresh("_int")
     app.dispatch('/run --plan none "test"')
     app.state.run_state = "executing"
@@ -180,7 +253,16 @@ def test_ctrl_c_interrupt():
     check(app.state.run_state == "interrupt_choice", "Ctrl+C 进入选择")
     txt = all_text(app)
     check("interrupted" in txt, "显示中断提示")
-    check("Keep" in txt and "Revert" in txt and "Continue" in txt, "显示 K/R/C 选项")
+    check("partial writes detected" in txt and "Trace saved" in txt, "显示 partial writes 和 trace")
+    check("Keep" in txt and "Revert" in txt and "Show diff" in txt and "Continue from event_07" in txt and "Exit run" in txt,
+          "显示 K/R/D/C/E 选项")
+
+    # D (Show diff) stays in interrupt choice.
+    app.dispatch("D")
+    txt = all_text(app)
+    check(app.state.run_state == "interrupt_choice", "D 后仍停留在中断选择")
+    check("run.diff" in txt and "partial" in txt and "reports/ai-coding-assistants.md" in txt,
+          "D 显示 partial diff")
 
     # K (Keep)
     app.dispatch("K")
@@ -198,6 +280,8 @@ def test_ctrl_c_interrupt():
     app._handle_run_interrupt()
     app.dispatch("C")
     check(app.state.run_state == "executing", "C 后继续 executing")
+    check("resume.from_event" in all_text(app) and "event_07" in all_text(app),
+          "C 输出 resume.from_event")
 
     # 无效选项
     app._handle_run_interrupt()
@@ -208,16 +292,17 @@ def test_ctrl_c_interrupt():
 
 def main():
     print("=" * 60)
-    print("P2 功能测试（warning OP / 错误诊断 / resume / Ctrl+C）")
+    print("P2 功能测试（warning OP / 错误诊断 / run setup / Ctrl+C）")
     print("=" * 60)
 
     test_warning_op()
     test_error_diagnosis()
     test_tdc_decision_four_dimensions()
+    test_approval_and_snapshot_audit_structure()
     test_run_start_effective_config()
-    test_run_end_budget_and_termination_reason()
+    test_turn_completed_budget_and_termination_reason()
     test_executing_text_does_not_start_nested_turn()
-    test_resume_enhanced()
+    test_run_session_setup_replaces_resume()
     test_ctrl_c_interrupt()
 
     print("\n" + "=" * 60)

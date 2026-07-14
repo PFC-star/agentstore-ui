@@ -1,130 +1,73 @@
 # Agent permission policy.
-#
-# 这个文件支持开发者手动编辑。它只描述 Agent 的能力权限和网络访问策略：
-# - 不做工具级权限字段：工具是否启用由 `trismind/generated/agent.yaml -> tools` 决定。
-# - 不做 workspace 路径控制：workspace 读写边界由每次挂载 workspace 时的属性决定。
-# - 不做 approval UI 字段定义：确认弹窗展示内容由平台统一生成。
-#
-# 权限值说明：
-# - auto_permissions：交给平台根据工具、能力、参数、账号策略和运行上下文自动判定为 allow/user_confirm/deny。
-# - allow：明确允许。
-# - user_confirm：执行前需要用户确认。
-# - deny：明确拒绝。
-# - 最终权限由平台根据能力权限、网络策略和运行上下文综合判定。
-# policy schema 版本。
+# Values: auto_permissions / user_confirm / deny.
 version: 1
-
-# 未命中显式能力规则时的默认策略。
 default: auto_permissions
 
-# capability_permissions 控制抽象能力权限。
-# 能力权限是稳定语义，不绑定具体工具名称。
 capability_permissions:
-  # Agent 行为类。
   agent.plan: auto_permissions
-  agent.ask: auto_permissions
-
-  # 用户交互类。
   user.ask: allow
-  user.confirm: user_confirm
-
-  # 已挂载知识库检索。
   knowledge.read: allow
-
   workspace.read: auto_permissions
-  workspace.write: auto_permissions
+  workspace.write: user_confirm
   workspace.delete: deny
-
-  # 外部公开网页读取。
   web.read: auto_permissions
-
-  # 本地执行默认拒绝，避免市场研究 demo 通过 shell 做不透明操作。
+  ticket.create: user_confirm
+  external.delete: deny
   sandbox.execute: deny
 
-  # 外部发布/业务对象变更。
-  ticket.create: user_confirm
-  ticket.update: user_confirm
-  ticket.close: user_confirm
-  content.publish: user_confirm
-  message.send: user_confirm
-  external.create: user_confirm
-  external.update: user_confirm
-  external.delete: deny
-
-  # 数据、凭据、身份、支付等高风险能力。
-  data.export: user_confirm
-  data.import: user_confirm
-  secret.use: deny
-  identity.act_as_user: deny
-  order.create: deny
-  order.update: deny
-  order.cancel: deny
-  payment.pay: deny
-  payment.refund: deny
-  payment.subscribe: deny
-
-# network 控制外部网络访问。
-# 匹配顺序建议：deny_hosts -> allow_hosts -> per_capability -> default。
 network:
-  # 没有命中白名单或能力规则时交给平台自动判定。
   default: auto_permissions
-
-  # 全局黑名单。命中后直接拒绝。
   deny_hosts:
     - 169.254.169.254
     - localhost
     - 127.0.0.1
     - 0.0.0.0
-
-  # 全局白名单。只用于这个 demo 明确需要访问的公开来源。
   allow_hosts:
-    - api.bing.microsoft.com
-    - www.googleapis.com
+    - api.github.com
+    - docs.github.com
     - cursor.com
     - github.com
     - anthropic.com
-
-  # HTTP 方法控制。
+    - windsurf.com
   methods:
-    # 允许 GET 做搜索和网页读取。
-    GET: allow
-    # HEAD 可用于轻量探测公开页面状态。
-    HEAD: allow
-    # POST/PUT/PATCH/DELETE 涉及提交或修改，默认拒绝。
-    POST: deny
-    PUT: deny
-    PATCH: deny
-    DELETE: deny
-
-  # 按能力进一步约束网络行为。
+    default:
+      GET: allow
+      HEAD: allow
+      POST: deny
+      PUT: deny
+      PATCH: deny
+      DELETE: deny
+    hosts:
+      api.github.com:
+        GET: allow
+        HEAD: allow
+        POST: deny
+      github.com:
+        GET: allow
+        HEAD: allow
+        POST: user_confirm
+      cursor.com:
+        GET: allow
+        HEAD: allow
+        POST: deny
+  host_controls:
+    api.github.com:
+      control: auto_permissions
+      allow_capabilities: [web.read]
+    github.com:
+      control: user_confirm
+      allow_capabilities: [web.read, ticket.create]
+    cursor.com:
+      control: auto_permissions
+      allow_capabilities: [web.read]
   per_capability:
     web.read:
       control: auto_permissions
-      allow_hosts:
-        - api.bing.microsoft.com
-        - www.googleapis.com
-        - cursor.com
-        - github.com
-        - anthropic.com
-      deny_hosts:
-        - 169.254.169.254
-        - localhost
-        - 127.0.0.1
-      methods: [GET, HEAD]
-
-    content.publish:
-      control: user_confirm
-      methods: [POST]
-
+      allow_hosts: [api.github.com, docs.github.com, cursor.com, anthropic.com, windsurf.com]
+      deny_hosts: [169.254.169.254, localhost, 127.0.0.1]
     ticket.create:
       control: user_confirm
-      allow_hosts:
-        - github.com
-      methods: [POST]
+      allow_hosts: [github.com]
 
-# callable_overrides 用于按具体 callable 收紧策略，不能放宽平台或企业上限。
-# MCP 文件只声明 server/tool 暴露边界；这些控制策略在这里集中治理。
-callable_overrides:
-  mcp.github.get_repo: auto_permissions
-  mcp.github.create_issue: user_confirm
-  mcp.github.delete_repo: deny
+mcp_policy_refs:
+  github: tools/mcp/github.yaml
