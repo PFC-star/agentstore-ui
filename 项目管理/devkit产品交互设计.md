@@ -50,7 +50,7 @@
 
 ### 1.1 三句话总纲
 
-1. **没有"页面"，只有一个永恒的输入框 + 一个永驻的状态条 + 一个滚动的消息流**。所有"欢迎页 / 项目主页"在 v0.4 里都退化成一次性 banner。
+1. **没有传统页面，只有固定 Topbar + 滚动 Stream + 固定 Inputbar；Run 内才增加 Run Statusbar**。所有"欢迎页 / 项目主页"在 v0.4 里都退化成 Stream 中的一次性 banner。
 2. **命令按上下文解释**，不按页面归属。同一个 `/status`，在不同上下文输出不同内容；不可用命令在补全里被划掉，回车给出原因 + 建议。
 3. **一切高风险动作显式化、可视化、可审计**。Agent 调用工具、跨网络、写入产物都要有 approval 拦截 + Waterfall 留痕。这是 PRD2 权限治理在交互层的着陆点。
 
@@ -92,8 +92,17 @@
 │   [09:42:01] ⏸ approval.required  next=Approval ▸                   │
 │                                                                      │
 ├─────────────────────────────────────────────────────────────────────┤
-│ -- INSERT --                                                         │  ← Statusbar
 │ devkit ▸                                                       _    │  ← Inputbar
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+进入 Run 后，底部固定区扩展为 Run Statusbar + Inputbar：
+
+```text
+├─────────────────────────────────────────────────────────────────────┤
+│ -- INSERT -- · run:sess_042 · ws_008:v · ctx 41% · $0.12           │  ← Run Statusbar（仅 Run）
+│ /diff · /artifacts · /mode · /exit · Esc=NORMAL                    │
+│ run:sess_042 ▸                                                _     │  ← Inputbar
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -101,10 +110,20 @@
 |---|---|---|
 | **Topbar** | 项目 / session / workspace + 在线状态 / 账号 / context% / cost / plan_control 档位 | 第一次启动且未识别到项目时仅显示账号与版本 |
 | **Stream** | 时间戳 + 状态符号 + OP 名 + summary，可展开为 Waterfall 详情 | 启动 banner 一次性显示，滚走不回 |
-| **Statusbar** | 当前模式（INSERT / NORMAL）+ 当前 plan_control 档位 + 当前可用键位摘要 | — |
+| **Run Statusbar** | 当前模式、Run/session/workspace 状态和当前可用键位摘要 | 只在 Run scope 出现；项目外、项目层和各对象页面不得显示 |
 | **Inputbar** | 全局层使用 `devkit ▸`；进入项目后使用 `<project_name> ▸`；进入 run 后使用 `run:<session_id> ▸` + 实时高亮 + 内联补全下拉 | 命令运行中变 `run:<session_id> ⏳`，可 `Ctrl+C` 中断；Run 进行中可继续输入追加 prompt（多轮对话） |
 
 输入角标不能跨层级残留：首次打开 DevKit 或关闭项目后必须是 `devkit ▸`；打开 `market-research-agent` 后必须是 `market-research-agent ▸`；只有 `/run` 进入 session 后才显示 `run:sess_001 ▸`。
+
+**全屏与滚动规则**：
+
+- DevKit 使用终端 alternate screen 运行，任何命令或按键只重绘当前帧，不把 Topbar / Inputbar 追加到 shell 历史。
+- Topbar 永远占据顶部固定行；Inputbar 永远占据最后一行；Run Statusbar 仅在 Run 中固定于 Inputbar 上方。
+- Stream 使用上下固定区之外的全部可用高度，并按真实渲染行数计算窗口；展开 OP、Plan 和多行错误必须占用真实行数，不能按消息条数粗略截断。
+- 新输出默认跟随 Stream 尾部；鼠标滚轮/触控板按行滚动，`PageUp` / `PageDown` 按视口翻页，NORMAL 模式 `j/k` 移动到屏幕外项目时自动滚动使选中项可见。
+- 补全、Picker 和临时选择列表显示在 Inputbar 上方的底部保留区，只压缩 Stream 高度，不移动 Topbar 或 Inputbar。
+- 每次重绘都读取当前终端宽高。终端 resize 后立即重新分配三区高度并裁切超宽行，不能出现重叠、额外换行或越过最后一行。
+- 极短终端优先保留 Inputbar，其次保留 Topbar；极窄终端按字段优先级裁切，但不得抛异常。
 
 **Topbar 字段动态更新规则**：
 
@@ -128,23 +147,15 @@ ctx ≤ 50%    →  绿 (#34d399)   正常
 ctx > 90%    →  红 (#f87171)   自动压缩已触发或即将 OOM
 ```
 
-**Statusbar 模式切换动画**：
+**模式切换反馈**：
 
 ```text
-INSERT → NORMAL (按 Esc)：
-  [frame 1, 0ms]    -- INSERT --              (绿底白字)
-  [frame 2, 50ms]   -- INSERT -- → NORMAL     (绿→蓝渐变)
-  [frame 3, 100ms]  -- NORMAL --              (蓝底白字)
+项目外、项目层和对象页面直接更新固定 Inputbar 的模式提示，不额外插入 Statusbar，也不播放会造成布局抖动的三帧动画。
 
-NORMAL → INSERT (按 i)：
-  [frame 1, 0ms]    -- NORMAL --              (蓝底白字)
-  [frame 2, 50ms]   -- NORMAL -- → INSERT     (蓝→绿渐变)
-  [frame 3, 100ms]  -- INSERT --              (绿底白字)
-
-渐变实现：终端不支持真渐变，用 3 帧离散色阶模拟
+Run 内切换 INSERT / NORMAL 时，Run Statusbar 在原位置直接更新模式色彩：INSERT 为绿，NORMAL 为蓝；Topbar、Stream 视口和 Inputbar 行位不变。
 ```
 
-**Statusbar 闪烁提示**（临时状态）：
+**Run Statusbar 闪烁提示**（临时状态，仅 Run）：
 
 ```text
 Run 完成（成功）：
@@ -155,13 +166,7 @@ Run 完成（失败）：
   [0-2000ms]   RUN FAILED · 12s · 2 errors   (红底白字)
   [2000ms]     恢复到 -- INSERT --
 
-Test 完成：
-  [0-1000ms]   TEST OK · 3/3 passed          (绿底白字)
-  [1000ms]     恢复到 -- INSERT --
-
-Submit 完成：
-  [0-1500ms]   SUBMITTED · v0.1.1 · rev_318  (青底白字)
-  [1500ms]     恢复到 -- INSERT --
+项目层 Test / Submit 完成状态写入 Stream，不临时创建第二状态栏。
 ```
 
 ### 2.2 状态符号系统
@@ -6000,7 +6005,9 @@ Suggested:
 
 ---
 
-## 附录 A：Statusbar 字段含义
+## 附录 A：Run Statusbar 字段含义
+
+以下字段只在 Run scope 的固定底部区域出现；项目外、项目层和对象页面仅显示固定 Inputbar。
 
 ```text
 -- INSERT --   market-research / sess_042   ws_008:v   ctx 41%   $0.12
@@ -6011,7 +6018,7 @@ Suggested:
 
 ```text
 移动      j/k      上下                     gg/G  顶/底
-          C-d/C-u  半屏
+          滚轮/触控板  按行滚动              PageUp/PageDown  按 Stream 视口翻页
 展开      Enter / o   展开当前               c    折叠
           zo / zc     展开/折叠 step          za   递归
 跳转      E    下一错误                       W    下一警告

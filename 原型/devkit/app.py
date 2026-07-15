@@ -5,17 +5,21 @@ NORMAL 模式：readchar 单键 → 导航 / 展开折叠 / 跳错误
 """
 
 import os
+import shutil
+import signal
 import sys
 import time
 
 from .state import AppState
-from .style import Style, Color
+from .style import Style, Color, visible_width
 from .ui.stream import Stream
 from .ui.topbar import render_topbar
-from .ui.statusbar import render_statusbar, render_mode_transition
+from .ui.statusbar import render_statusbar
+from .ui.layout import compose_footer, compose_frame, frame_to_ansi, physical_lines
 from .ui import completion as comp
 from .input import line_editor as le
 from .input import prefixes as px
+from .input.terminal import TerminalInput
 from .commands.handlers import Handler
 from . import VERSION
 
@@ -56,6 +60,9 @@ class DevKitApp:
         # NORMAL 模式光标
         self.cursor_msg_idx = -1
         self.normal_pending_key = ""
+        self.viewport_offset = 0
+        self.last_frame = None
+        self._rendering = False
 
         # plan 待批
         self.pending_plan = None
@@ -240,6 +247,7 @@ class DevKitApp:
     # 命令分发
     # ================================================================
     def dispatch(self, raw: str):
+        self.viewport_offset = 0
         raw = raw.rstrip("\n")
         if not raw.strip() and self.state.pending_new:
             self.stream.add(f"{Color.green()}{Style.BOLD}New project ▸{Style.RESET} ",
@@ -706,26 +714,12 @@ class DevKitApp:
         self.state.save()
 
     # ================================================================
-    # 模式切换（带 3 帧动画，§2.1）
+    # 模式切换（固定布局内直接更新，§2.1）
     # ================================================================
     def _switch_mode(self, target: str):
-        """切换编辑模式，播放 3 帧离散色阶过渡动画。"""
+        """Switch input mode without creating a second redraw path."""
         if self.state.edit_mode == target:
             return
-        # 仅在真实 TTY 播放动画，headless/测试直接切
-        if sys.stdout.isatty():
-            for frame in (1, 2, 3):
-                sys.stdout.write(Style.CLEAR_SCREEN)
-                print(render_topbar(self.state))
-                print()
-                normal = self.state.edit_mode == "NORMAL"
-                print(self.stream.render(max_lines=20,
-                                         cursor_msg_idx=self.cursor_msg_idx,
-                                         normal_mode=normal))
-                print()
-                print(render_mode_transition(target, frame))
-                sys.stdout.flush()
-                time.sleep(0.05)
         self.state.edit_mode = target
         self.state.save()
 
@@ -733,71 +727,107 @@ class DevKitApp:
     # 渲染
     # ================================================================
     def render(self):
-        sys.stdout.write(Style.CLEAR_SCREEN)
-        # Topbar (2 lines + separator)
-        print(render_topbar(self.state))
-        print()
-        # Stream — dynamically size to terminal height
+        if self._rendering:
+            return
+        self._rendering = True
         try:
-            term_h = os.get_terminal_size().lines
-        except Exception:
-            term_h = 40
-        # Reserve: topbar(3) + blank(1) + statusbar(2) + inputbar(2) + hint(1) = 9
-        reserved = 9
-        normal = self.state.edit_mode == "NORMAL"
-        max_lines = max(10, term_h - reserved)
-        if normal:
-            max_lines = min(80, max_lines + 20)  # NORMAL gets more lines
+            self._render_frame()
+        finally:
+            self._rendering = False
 
-        print(self.stream.render(max_lines=max_lines,
-                                 cursor_msg_idx=self.cursor_msg_idx,
-                                 normal_mode=normal))
-        print()
-        # Statusbar
+    def _render_frame(self):
+        size = shutil.get_terminal_size(fallback=(80, 24))
+        width = max(1, size.columns)
+        height = max(1, size.lines)
+        normal = self.state.edit_mode == "NORMAL"
+        top_lines = physical_lines(render_topbar(self.state, width=width))
+        content_lines, message_ranges = self.stream.render_rows(
+            cursor_msg_idx=self.cursor_msg_idx,
+            normal_mode=normal,
+        )
+
         flash = ""
         if self.flash and time.time() < self.flash_until:
             flash = self.flash
         else:
             self.flash = ""
-        print(render_statusbar(self.state, flash=flash, flash_kind=self.flash_kind))
-        # Inputbar / ex / search prompt
-        if self.state.edit_mode == "INSERT":
-            self._render_inputbar()
-        elif self.ex_active:
-            print(f"{Color.blue()}{Style.BOLD}:{Style.RESET}{self.ex_buffer}", end="")
-            sys.stdout.flush()
-        elif self.search_active:
-            # NORMAL 模式搜索输入行（§3.4）
-            match_hint = f"  {Style.DIM}({len(self.search_matches)} matches){Style.RESET}" if self.search_matches else ""
-            print(f"{Color.cyan()}/{self.search_buffer}{Style.RESET}{match_hint}", end="")
-            sys.stdout.flush()
+        in_run = self._in_run_scope()
+        run_status = physical_lines(render_statusbar(
+            self.state, width=width, flash=flash, flash_kind=self.flash_kind
+        )) if in_run else []
 
-    def _render_inputbar(self):
-        """Input bar with context-sensitive prompt prefix."""
-        # The statusbar hint line already shows context, so keep this minimal
-        run_state = self.state.run_state
-
-        # Prompt prefix varies by state
-        if run_state in ("waiting", "waiting_approval", "waiting_user") and self.pending_wait_block:
-            prompt_sym = f"{Color.yellow()}⏸ {self._prompt_label()} ▸{Style.RESET} "
-        elif run_state == "plan_review":
-            prompt_sym = f"{Color.yellow()}⏸ {self._prompt_label()} ▸{Style.RESET} "
-        elif run_state == "interrupt_choice":
-            prompt_sym = f"{Color.red()}⚡ {self._prompt_label()} ▸{Style.RESET} "
-        elif run_state == "executing":
-            prompt_sym = f"{Color.blue()}▸ {self._prompt_label()} ▸{Style.RESET} "
-        elif run_state == "waiting_prompt":
-            prompt_sym = f"{Color.green()}{Style.BOLD}{self._prompt_label()} ▸{Style.RESET} "
-        else:
-            prompt_sym = f"{Color.green()}{Style.BOLD}{self._prompt_label()} ▸{Style.RESET} "
-
-        buf = self.editor.buffer
-        print(f"{prompt_sym}{buf}", end="")
-        # Completion dropdown
+        completion_lines = []
         if self.comp_open and self.completions:
-            print()
-            print(comp.render_dropdown(self.completions, self.comp_index))
+            if width >= 16 and height >= 8:
+                dropdown = comp.render_dropdown(
+                    self.completions,
+                    self.comp_index,
+                    max_width=max(12, min(68, width)),
+                    max_rows=max(1, min(6, height // 4)),
+                    indent="",
+                )
+                completion_lines = physical_lines(dropdown)
+            else:
+                completion_lines = [f"{Style.DIM}{len(self.completions)} completions{Style.RESET}"]
+
+        input_line, input_cursor_col = self._input_line()
+        bottom_lines = compose_footer(
+            run_status,
+            input_line,
+            completion_lines,
+            in_run=in_run,
+        )
+
+        anchor_line = None
+        if normal and self.viewport_offset == 0 and self.cursor_msg_idx in message_ranges:
+            anchor_line = message_ranges[self.cursor_msg_idx][0]
+        frame = compose_frame(
+            top_lines,
+            content_lines,
+            bottom_lines,
+            width=width,
+            height=height,
+            scroll_offset=self.viewport_offset,
+            anchor_line=anchor_line,
+            input_cursor_col=input_cursor_col,
+        )
+        self.last_frame = frame
+        sys.stdout.write(frame_to_ansi(frame))
         sys.stdout.flush()
+
+    def _handle_terminal_resize(self, _signum=None, _frame=None):
+        """Recompose immediately when the terminal sends SIGWINCH."""
+        if self.running:
+            self.render()
+
+    def _input_line(self):
+        """Return the fixed bottom row and the cursor's visible column."""
+        if self.state.edit_mode == "INSERT":
+            prefix = self._input_prefix()
+            line = f"{prefix}{self.editor.buffer}"
+            return line, visible_width(prefix) + visible_width(self.editor.buffer[:self.editor.cursor])
+        elif self.ex_active:
+            prefix = f"{Color.blue()}{Style.BOLD}:{Style.RESET}"
+            return f"{prefix}{self.ex_buffer}", visible_width(prefix) + visible_width(self.ex_buffer)
+        elif self.search_active:
+            match_hint = f"  {Style.DIM}({len(self.search_matches)} matches){Style.RESET}" if self.search_matches else ""
+            prefix = f"{Color.cyan()}/{Style.RESET}"
+            return f"{prefix}{self.search_buffer}{match_hint}", visible_width(prefix) + visible_width(self.search_buffer)
+        line = f"{Color.blue()}{Style.BOLD}-- NORMAL --{Style.RESET}  {Style.DIM}j/k scroll · i INSERT · ? help{Style.RESET}"
+        return line, 0
+
+    def _input_prefix(self):
+        """Build the context-sensitive prompt prefix for the fixed input row."""
+        run_state = self.state.run_state
+        if run_state in ("waiting", "waiting_approval", "waiting_user") and self.pending_wait_block:
+            return f"{Color.yellow()}⏸ {self._prompt_label()} ▸{Style.RESET} "
+        elif run_state == "plan_review":
+            return f"{Color.yellow()}⏸ {self._prompt_label()} ▸{Style.RESET} "
+        elif run_state == "interrupt_choice":
+            return f"{Color.red()}⚡ {self._prompt_label()} ▸{Style.RESET} "
+        elif run_state == "executing":
+            return f"{Color.blue()}▸ {self._prompt_label()} ▸{Style.RESET} "
+        return f"{Color.green()}{Style.BOLD}{self._prompt_label()} ▸{Style.RESET} "
 
     # ================================================================
     # 补全刷新
@@ -843,22 +873,33 @@ class DevKitApp:
     # ================================================================
     def run(self):
         self.show_banner()
+        mouse_on = "\033[?1000h\033[?1006h"
+        mouse_off = "\033[?1006l\033[?1000l"
         try:
-            import readchar
-        except ImportError:
-            print("readchar required. ./venv/bin/python")
-            return
-        try:
-            while self.running:
-                self.render()
-                if self.state.edit_mode == "INSERT":
-                    self._insert_loop(readchar)
-                else:
-                    self._normal_loop(readchar)
+            previous_sigwinch = None
+            if sys.stdout.isatty():
+                sys.stdout.write("\033[?1049h\033[2J\033[H" + mouse_on + Style.HIDE_CURSOR)
+                sys.stdout.flush()
+                if hasattr(signal, "SIGWINCH"):
+                    previous_sigwinch = signal.getsignal(signal.SIGWINCH)
+                    signal.signal(signal.SIGWINCH, self._handle_terminal_resize)
+            with TerminalInput(sys.stdin) as terminal_input:
+                while self.running:
+                    self.render()
+                    if self.state.edit_mode == "INSERT":
+                        self._insert_loop(terminal_input)
+                    else:
+                        self._normal_loop(terminal_input)
         except (KeyboardInterrupt, SystemExit):
             pass
         finally:
-            print()
+            if sys.stdout.isatty() and previous_sigwinch is not None:
+                signal.signal(signal.SIGWINCH, previous_sigwinch)
+            if sys.stdout.isatty():
+                sys.stdout.write(mouse_off + Style.SHOW_CURSOR + "\033[?1049l")
+                sys.stdout.flush()
+            else:
+                print()
             print(f"{Style.DIM}Goodbye!{Style.RESET}")
 
     def _insert_loop(self, readchar):
@@ -873,7 +914,6 @@ class DevKitApp:
 
         if act.kind == "submit":
             text = act.text
-            print()
             le.set_text(self.editor, "")
             self.comp_open = False
             self.dispatch(text)
@@ -904,6 +944,14 @@ class DevKitApp:
                 elif self.history_index > 0:
                     self.history_index -= 1
                     le.set_text(self.editor, self.command_history[self.history_index])
+        elif act.kind == "scroll_up":
+            self._scroll_viewport(+1)
+        elif act.kind == "scroll_down":
+            self._scroll_viewport(-1)
+        elif act.kind == "wheel_up":
+            self._scroll_viewport_lines(+3)
+        elif act.kind == "wheel_down":
+            self._scroll_viewport_lines(-3)
         elif act.kind == "cancel":
             self.comp_open = False
             self.completions = []
@@ -1080,6 +1128,14 @@ class DevKitApp:
             self._move_cursor(nav, +1)
         elif key in ("k", le.KEY_UP):
             self._move_cursor(nav, -1)
+        elif key == le.KEY_PAGE_UP:
+            self._scroll_viewport(+1)
+        elif key == le.KEY_PAGE_DOWN:
+            self._scroll_viewport(-1)
+        elif key == le.KEY_WHEEL_UP:
+            self._scroll_viewport_lines(+3)
+        elif key == le.KEY_WHEEL_DOWN:
+            self._scroll_viewport_lines(-3)
         elif key == "g":
             # gg：顶部（简化为单 g）
             if nav:
@@ -1262,12 +1318,34 @@ class DevKitApp:
     def _move_cursor(self, nav, delta):
         if not nav:
             return
+        self.viewport_offset = 0
         if self.cursor_msg_idx not in nav:
             self.cursor_msg_idx = nav[-1]
             return
         pos = nav.index(self.cursor_msg_idx)
         pos = max(0, min(len(nav) - 1, pos + delta))
         self.cursor_msg_idx = nav[pos]
+
+    def _scroll_viewport(self, pages: int):
+        """Move the content viewport by roughly one page while keeping chrome fixed."""
+        page = 5
+        if self.last_frame is not None:
+            page = max(1, len(self.last_frame.content_lines) - 1)
+        self._scroll_viewport_lines(pages * page)
+
+    def _scroll_viewport_lines(self, delta: int):
+        """Scroll Stream rows, clamped like Claude Code's ScrollBox."""
+        rows, _ = self.stream.render_rows(
+            cursor_msg_idx=self.cursor_msg_idx,
+            normal_mode=self.state.edit_mode == "NORMAL",
+        )
+        viewport = len(self.last_frame.content_lines) if self.last_frame is not None else 1
+        max_offset = max(0, len(rows) - max(1, viewport))
+        self.viewport_offset = max(0, min(max_offset, self.viewport_offset + delta))
+        if delta < 0 and self.viewport_offset == 0:
+            nav = self.stream.navigable_ops()
+            if nav:
+                self.cursor_msg_idx = nav[-1]
 
     def _toggle_expand(self):
         if 0 <= self.cursor_msg_idx < len(self.stream.messages):

@@ -7,7 +7,7 @@
 - 错误/警告 OP 有左边框视觉
 """
 
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 from ..models import Message, OP, ExecutionPlan
 from ..style import Style, Color
 from .waterfall import render_op, render_phase_header
@@ -53,29 +53,45 @@ class Stream:
                 if m.op and m.op.is_warning]
 
     # ---- 渲染 ----
+    def render_rows(self, cursor_msg_idx: int = -1,
+                    normal_mode: bool = False) -> Tuple[List[str], Dict[int, Tuple[int, int]]]:
+        """Render all messages to physical terminal rows.
+
+        The returned ranges map message indices to half-open physical-row ranges,
+        allowing the fullscreen viewport to keep the NORMAL cursor visible.
+        """
+        rows: List[str] = []
+        ranges: Dict[int, Tuple[int, int]] = {}
+        for i, message in enumerate(self.messages):
+            start = len(rows)
+            is_cursor = normal_mode and i == cursor_msg_idx
+            if message.msg_type == "phase":
+                block = render_phase_header(message.phase_name)
+            elif message.msg_type == "waterfall" and message.op:
+                block = render_op(message.op, is_cursor=is_cursor)
+            elif message.msg_type == "plan" and message.plan:
+                block = render_plan(message.plan)
+            elif is_cursor:
+                block = f"{Color.green()}{Style.BOLD}▶{Style.RESET} {message.text}"
+            else:
+                block = message.text
+            block_rows = block.split("\n") if block != "" else [""]
+            rows.extend(block_rows)
+            ranges[i] = (start, len(rows))
+        return rows, ranges
+
     def render(self, max_lines: int = 22, cursor_msg_idx: int = -1,
                normal_mode: bool = False) -> str:
-        """渲染最近 max_lines 行的消息。"""
-        visible = self.messages[-max_lines:] if len(self.messages) > max_lines else self.messages
-        start = len(self.messages) - len(visible)
-
-        out = []
-        for i, m in enumerate(visible):
-            actual_idx = start + i
-            is_cursor = normal_mode and (actual_idx == cursor_msg_idx)
-            if m.msg_type == "phase":
-                out.append(render_phase_header(m.phase_name))
-            elif m.msg_type == "waterfall" and m.op:
-                out.append(render_op(m.op, is_cursor=is_cursor))
-            elif m.msg_type == "plan" and m.plan:
-                out.append(render_plan(m.plan))
-            else:
-                if is_cursor:
-                    # Cursor on a text line: green arrow prefix
-                    out.append(f"{Color.green()}{Style.BOLD}▶{Style.RESET} {m.text}")
-                else:
-                    out.append(m.text)
-        return "\n".join(out)
+        """Render the latest physical rows (legacy/test convenience API)."""
+        rows, ranges = self.render_rows(cursor_msg_idx, normal_mode)
+        if normal_mode and cursor_msg_idx in ranges:
+            first, last = ranges[cursor_msg_idx]
+            end = max(last, min(len(rows), first + max_lines))
+            start = max(0, end - max_lines)
+        else:
+            start = max(0, len(rows) - max_lines)
+            end = len(rows)
+        return "\n".join(rows[start:end])
 
 
 def render_plan(plan: ExecutionPlan) -> str:

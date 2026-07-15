@@ -9,6 +9,7 @@
 """
 
 from dataclasses import dataclass, field
+import re
 from typing import Optional
 
 
@@ -30,6 +31,13 @@ KEY_LEFT = "LEFT"
 KEY_RIGHT = "RIGHT"
 KEY_UP = "UP"
 KEY_DOWN = "DOWN"
+KEY_PAGE_UP = "PAGE_UP"
+KEY_PAGE_DOWN = "PAGE_DOWN"
+KEY_WHEEL_UP = "WHEEL_UP"
+KEY_WHEEL_DOWN = "WHEEL_DOWN"
+KEY_MOUSE = "MOUSE"
+
+_SGR_MOUSE_RE = re.compile(r"^\x1b\[<(\d+);(\d+);(\d+)[Mm]$")
 
 
 @dataclass
@@ -110,6 +118,16 @@ def process_key(state: EditorState, key: str, now: float = 0.0,
         return Action(kind="nav_up")
     if key in (KEY_DOWN, KEY_CTRL_N):
         return Action(kind="nav_down")
+    if key == KEY_PAGE_UP:
+        return Action(kind="scroll_up")
+    if key == KEY_PAGE_DOWN:
+        return Action(kind="scroll_down")
+    if key == KEY_WHEEL_UP:
+        return Action(kind="wheel_up")
+    if key == KEY_WHEEL_DOWN:
+        return Action(kind="wheel_down")
+    if key == KEY_MOUSE:
+        return Action(kind="none")
 
     # ---- 光标移动 ----
     if key == KEY_LEFT:
@@ -174,6 +192,23 @@ def set_text(state: EditorState, text: str):
 # ---- readchar 适配层（真实运行时用）----
 def normalize_readchar_key(key: str) -> str:
     """把 readchar.readkey() 的返回归一化为本模块的按键常量。"""
+    match = _SGR_MOUSE_RE.match(key)
+    if match:
+        button = int(match.group(1))
+        masked = button & 0x43
+        if masked == 0x40:
+            return KEY_WHEEL_UP
+        if masked == 0x41:
+            return KEY_WHEEL_DOWN
+        return KEY_MOUSE
+    if len(key) == 6 and key.startswith("\x1b[M"):
+        button = ord(key[3]) - 32
+        masked = button & 0x43
+        if masked == 0x40:
+            return KEY_WHEEL_UP
+        if masked == 0x41:
+            return KEY_WHEEL_DOWN
+        return KEY_MOUSE
     # 多种 ESC 变体检测（不同终端返回不同）
     if key == "\x1b" or (len(key) == 1 and ord(key) == 27):
         return KEY_ESC
@@ -192,6 +227,12 @@ def normalize_readchar_key(key: str) -> str:
             rk.ESC: KEY_ESC, rk.TAB: KEY_TAB,
             rk.CTRL_C: KEY_CTRL_C, rk.CTRL_D: KEY_CTRL_D,
         }
+        page_up = getattr(rk, "PAGE_UP", None)
+        page_down = getattr(rk, "PAGE_DOWN", None)
+        if page_up:
+            mapping[page_up] = KEY_PAGE_UP
+        if page_down:
+            mapping[page_down] = KEY_PAGE_DOWN
         if key in mapping:
             return mapping[key]
     except Exception:
