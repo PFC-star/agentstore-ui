@@ -43,6 +43,9 @@ class AppState:
     # 模式与运行
     edit_mode: str = "INSERT"             # INSERT / NORMAL
     plan_control: str = "none"            # none / locked / editable
+    automatic_plan_control: str = "locked" # restored after a one-shot specialized Workflow
+    run_structure: str = "automatic"      # automatic / specialized
+    selected_workflow: Optional[str] = None # one-shot fixed Workflow for specialized first turn
     approval_behavior: str = "confirm"    # auto / confirm / all
     capability_tier: str = "auto"         # basic / advanced / auto
     run_mode_source: str = "run setup"    # run setup / explicit /run flags / explicit /mode
@@ -61,8 +64,22 @@ class AppState:
     pending_knowledge_add: Optional[Dict[str, Any]] = None   # Knowledge add conflict picker block
     pending_editor: Optional[Dict[str, Any]] = None          # built-in editor block
     pending_mode: Optional[Dict[str, Any]] = None            # Run Mode picker block
+    pending_object_picker: Optional[Dict[str, Any]] = None   # Agent / Workflow / referenced Agent picker
+    pending_agent_run: Optional[Dict[str, Any]] = None       # isolated Subagent run interaction
+    pending_workflow_run: Optional[Dict[str, Any]] = None    # Workflow run/debug controls
     current_page: str = "Project"
     current_scope: str = "project"          # project / page / run
+
+    # Agent / Workflow developer pages
+    current_agent: Optional[str] = None
+    current_workflow: Optional[str] = None
+    resource_owner: Optional[Dict[str, Any]] = None
+    page_stack: List[Dict[str, Any]] = field(default_factory=list)
+
+    # Run origin and invocation identity
+    run_kind: str = ""                       # main / agent / workflow
+    run_origin: Optional[Dict[str, Any]] = None
+    current_invocation: Optional[str] = None
 
     # IDE
     ide_name: Optional[str] = None

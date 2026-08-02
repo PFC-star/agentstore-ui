@@ -7,6 +7,42 @@
 from .models import OP, Node
 
 
+def build_workflow_event(
+    op_type: str,
+    *,
+    label: str,
+    summary: str = "",
+    depth: int = 0,
+    symbol: str = "✓",
+    timestamp: str = "",
+    duration: str = "",
+    sections: dict | None = None,
+) -> OP:
+    """Build a nested Workflow/Agent event without exposing model reasoning."""
+    op = OP(
+        op_type=op_type,
+        symbol=symbol,
+        label=label,
+        summary=summary,
+        duration=duration,
+        timestamp=timestamp,
+        depth=depth,
+        op_id=f"{op_type.replace('.', '_')}_{timestamp.replace(':', '').replace('.', '')}",
+    )
+    for key, value in (sections or {}).items():
+        if isinstance(value, dict):
+            section = op.add_section(str(key))
+            for child_key, child_value in value.items():
+                section.leaf(str(child_key), str(child_value))
+        elif isinstance(value, (list, tuple)):
+            section = op.add_section(str(key))
+            for index, item in enumerate(value, 1):
+                section.leaf(str(index), str(item))
+        else:
+            op.add_section(str(key), str(value))
+    return op
+
+
 def _add_audit(op: OP, *, actor: str, action: str, resource: str, result: str,
                capability: str = "", control_strategy: str = "") -> OP:
     """Attach the structured audit tuple required by Run governance checks."""

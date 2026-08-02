@@ -70,6 +70,10 @@ def render_topbar(state, width: int = None) -> str:
     parts2.append(f"{_dim('$')}{cost:.2f}")
 
     # plan_control
+    structure = getattr(state, "run_structure", "automatic") or "automatic"
+    structure_color = Color.cyan() if structure == "automatic" else Color.magenta()
+    parts2.append(f"{structure_color}mode:{'auto' if structure == 'automatic' else 'specialized'}{Style.RESET}")
+
     plan_colors = {
         "none":     Color.gray(),
         "locked":   Color.blue(),

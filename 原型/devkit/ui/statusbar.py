@@ -110,7 +110,7 @@ def render_statusbar(state, width: int = None, flash: str = "", flash_kind: str 
     elif getattr(state, "pending_knowledge_add", None):
         hint = f"{Color.cyan()}Knowledge add picker: ↑↓/j/k select · Enter confirm · Esc cancel{Style.RESET}"
     elif getattr(state, "pending_mode", None):
-        hint = f"{Color.cyan()}Mode picker: set plan=editable · set approval=all · set capability=advanced · Enter apply · Esc cancel{Style.RESET}"
+        hint = f"{Color.cyan()}Mode picker: set structure=automatic|specialized · set workflow=<id> · set plan=editable · Enter apply · Esc cancel{Style.RESET}"
     elif getattr(state, "pending_workspace", None):
         stage = state.pending_workspace.get("stage", "wizard")
         if stage in ("init_mode", "mode", "switch", "revert"):

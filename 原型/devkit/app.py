@@ -103,6 +103,7 @@ class DevKitApp:
             "init", "validate", "edit", "config", "sync", "build",
             "knowledge", "skill", "tool", "prompt", "policy", "workspace",
             "session", "sessions", "test", "run", "submit", "review",
+            "agent", "workflow",
         }
         page_cmds = project_cmds
         run_cmds = self.RUN_COMMANDS
@@ -138,6 +139,29 @@ class DevKitApp:
         return self.state.run_state in self.RUN_STATES
 
     def _prompt_label(self) -> str:
+        if self.state.pending_object_picker:
+            picker = self.state.pending_object_picker
+            if picker.get("label"):
+                return picker["label"]
+            return {
+                "agent": "Agent",
+                "workflow": "Workflow",
+                "workflow_agent": "Workflow Agent",
+            }.get(picker.get("kind", ""), "Select")
+        if self.state.pending_agent_run:
+            invocation = self.state.current_invocation or self.state.current_agent or "tmp"
+            return f"agent-run:{invocation}"
+        if self.state.pending_workflow_run:
+            pending = self.state.pending_workflow_run
+            if pending.get("label"):
+                return pending["label"]
+            if pending.get("stage") == "execution_mode":
+                return "Execution control"
+            if pending.get("stage") == "waiting_prompt" and self.state.current_session:
+                return f"run:{self.state.current_session}"
+            if pending.get("stage") == "debug":
+                return "Step debug"
+            return "Workflow Debug"
         if self.state.pending_new:
             return "New project"
         if self.state.pending_init:
@@ -182,6 +206,14 @@ class DevKitApp:
         if self._in_run_scope() and self.state.current_session:
             return f"run:{self.state.current_session}"
         if self.state.current_scope == "page" and self.state.current_page and self.state.current_page != "Project":
+            owner = self.state.resource_owner or {}
+            owner_agent = owner.get("agent")
+            if owner_agent and self.state.current_page in ("Skill", "Tool", "Knowledge"):
+                return f"Agent {self.state.current_page}({owner_agent})"
+            if self.state.current_page == "Agent" and self.state.current_agent:
+                return f"Agent({self.state.current_agent})"
+            if self.state.current_page == "Workflow" and self.state.current_workflow:
+                return f"Workflow({self.state.current_workflow})"
             if self.state.current_page == "Workspace":
                 ws_id = self.state.current_workspace
                 info = self.state.workspaces.get(ws_id, {}) if ws_id else {}
@@ -192,6 +224,30 @@ class DevKitApp:
                         return f"Workspace({current})"
             return self.state.current_page
         return self.state.current_project or "devkit"
+
+    def _resolve_pending_developer_input(self, raw: str) -> bool:
+        """Route developer-page pickers and isolated/debug run controls."""
+        pending_routes = (
+            (self.state.pending_object_picker, "resolve_pending_object_picker"),
+            (self.state.pending_agent_run, "resolve_pending_agent_run"),
+            (self.state.pending_workflow_run, "resolve_pending_workflow_run"),
+        )
+        for pending, resolver_name in pending_routes:
+            if not pending:
+                continue
+            label = self._prompt_label()
+            self.stream.add(
+                f"{Color.green()}{Style.BOLD}{label} ▸{Style.RESET} {raw}",
+                msg_type="command",
+                navigable=False,
+            )
+            self.stream.add("", navigable=False)
+            resolver = getattr(self.handler, resolver_name)
+            resolver(raw)
+            nav = self.stream.navigable_ops()
+            self.cursor_msg_idx = nav[-1] if nav else -1
+            return True
+        return False
 
     def _prompt_echo(self) -> str:
         return f"{Color.green()}{Style.BOLD}{self._prompt_label()} ▸{Style.RESET}"
@@ -205,6 +261,14 @@ class DevKitApp:
         if self._in_run_scope():
             self.state.run_state = "idle"
             self.state.current_session = None
+            self.state.pending_agent_run = None
+            self.state.pending_workflow_run = None
+            self.state.pending_mode = None
+            self.state.run_kind = ""
+            self.state.run_origin = None
+            self.state.current_invocation = None
+            self.state.run_structure = "automatic"
+            self.state.selected_workflow = None
             self.state.save()
         if not self.state.current_project and os.path.exists(os.path.join(os.getcwd(), "agent.yaml")):
             name = os.path.basename(os.getcwd()) or "agent"
@@ -321,6 +385,8 @@ class DevKitApp:
             nav = self.stream.navigable_ops()
             self.cursor_msg_idx = nav[-1] if nav else -1
             return
+        if not raw.strip() and self._resolve_pending_developer_input(""):
+            return
         if not raw.strip():
             return
 
@@ -339,6 +405,13 @@ class DevKitApp:
             return
 
         # 等待块待答：进入专用页面后由 picker/input 文本回答（§13.4 / §23.13）
+        # Isolated Agent questions are stricter than a normal Run: the developer
+        # may answer the Agent or explicitly cancel, but cannot escape to another
+        # developer command while the invocation is still waiting.
+        if self.state.pending_agent_run:
+            self._resolve_pending_developer_input(raw)
+            return
+
         if self.pending_wait_block and not raw.startswith("/"):
             label = self._prompt_label()
             self.stream.add(f"{Color.green()}{Style.BOLD}{label} ▸{Style.RESET} {raw}",
@@ -436,6 +509,9 @@ class DevKitApp:
             self.handler.resolve_pending_mode(raw)
             nav = self.stream.navigable_ops()
             self.cursor_msg_idx = nav[-1] if nav else -1
+            return
+
+        if not raw.startswith("/") and self._resolve_pending_developer_input(raw):
             return
 
         prefix = px.detect_prefix(raw)
@@ -581,7 +657,7 @@ class DevKitApp:
             page = self.state.current_page
             sub = raw.strip()
             if sub in ("back", "exit"):
-                self.handler.cmd_exit("")
+                self.handler.navigate_back()
                 return
             if sub in ("?", "help"):
                 sub = "help"
@@ -592,6 +668,8 @@ class DevKitApp:
                 "Skill": self.handler.cmd_skill,
                 "Tool": self.handler.cmd_tool,
                 "MCP": self.handler._tool_mcp,
+                "Agent": self.handler.cmd_agent,
+                "Workflow": self.handler.cmd_workflow,
             }
             route = page_routes.get(page)
             if route:
@@ -987,6 +1065,8 @@ class DevKitApp:
             "mcp": {"transport"},
             "tool_import": {"conflict"},
             "knowledge_add": {"conflict"},
+            "object": {"picker"},
+            "workflow_run": {"execution_mode"},
         }
         pending_kind = ""
         pending_stage = ""
@@ -1011,6 +1091,12 @@ class DevKitApp:
         elif self.state.pending_knowledge_add:
             pending_kind = "knowledge_add"
             pending_stage = self.state.pending_knowledge_add.get("stage", "")
+        elif self.state.pending_object_picker:
+            pending_kind = "object"
+            pending_stage = "picker"
+        elif self.state.pending_workflow_run:
+            pending_kind = "workflow_run"
+            pending_stage = self.state.pending_workflow_run.get("stage", "")
         if not pending_kind or pending_stage not in picker_stages.get(pending_kind, set()):
             return False
 
@@ -1047,6 +1133,18 @@ class DevKitApp:
                             msg_type="command", navigable=False)
             self.stream.add("", navigable=False)
             self.handler.resolve_pending_workspace(picker_input)
+        elif pending_kind == "object":
+            label = self._prompt_label()
+            self.stream.add(f"{Color.green()}{Style.BOLD}{label} ▸{Style.RESET} {picker_input or 'Enter'}",
+                            msg_type="command", navigable=False)
+            self.stream.add("", navigable=False)
+            self.handler.resolve_pending_object_picker(picker_input)
+        elif pending_kind == "workflow_run":
+            label = self._prompt_label()
+            self.stream.add(f"{Color.green()}{Style.BOLD}{label} ▸{Style.RESET} {picker_input or 'Enter'}",
+                            msg_type="command", navigable=False)
+            self.stream.add("", navigable=False)
+            self.handler.resolve_pending_workflow_run(picker_input)
         else:
             if pending_kind == "mcp":
                 self.stream.add(f"{Color.green()}{Style.BOLD}MCP add ▸{Style.RESET} {picker_input or 'Enter'}",

@@ -114,7 +114,8 @@ ALL_COMMANDS: List[Tuple[str, str]] = [
     ("/fork", "Fork new session"),
     ("/artifacts", "List workspace artifacts"),
     ("/error", "Jump to errors"),
-    ("/agent", "Agent metadata actions"),
+    ("/agent", "Develop and run Subagents"),
+    ("/workflow", "Develop and run Workflows"),
     ("/exit", "Exit DevKit"),
 ]
 

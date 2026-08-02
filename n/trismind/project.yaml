@@ -1,6 +1,0 @@
-version: 1
-name: market-research-agent-demo
-author: internal
-organization: demo-team
-variables:
-  author_name: internal

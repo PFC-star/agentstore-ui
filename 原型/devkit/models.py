@@ -16,7 +16,10 @@ OP_TYPES = [
     "session_start", "prompt_rendered", "knowledge_retrieval",
     "skill_call", "tool_call", "auth_event", "approval.required",
     "approval.resolved", "user.ask", "tdc_decision", "file_write",
-    "workspace_snapshot", "plan_context_compacted", "turn.completed", "run_end",
+    "workspace_snapshot", "plan_context_compacted", "turn.started", "turn.completed", "run_end",
+    "workflow.invocation", "workflow.step", "workflow.attempt",
+    "agent.invocation", "agent.final_response", "hook", "user.answer",
+    "workflow.completed", "workflow.failed", "workflow.cancelled",
 ]
 
 
