@@ -1,0 +1,10 @@
+# 私有 Tool 元数据（doc §9.6）
+id: parse_documents
+name: Parse Documents
+description: 解析 PDF/Excel/PPTX 材料并抽取结构化要点
+timeout: 90s
+retryable: false
+hooks:
+  PreToolUse: []
+  PostToolUse: []
+  PostToolUseFailure: []

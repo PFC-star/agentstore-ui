@@ -1,0 +1,43 @@
+# Progress
+
+- Reviewed current `agent.yaml`, reference docs, and repository status.
+- Created cleanup plan.
+- Rewrote `agent.yaml` as a compact developer-editable manifest.
+- Added CLI-managed registries under `.trismind/generated/`.
+- Split run and workspace settings into `.trismind/run.yaml` and `.trismind/workspace.yaml`.
+- Added `.trismind/tests.yaml` and removed tests from the main manifest.
+- Removed review/submission/demo scenario/example content from the Agent manifest, and deleted the unused review prompt.
+- Updated README and field reference for the new boundaries.
+- Removed the historical `.trismind/runs/.../plan.yaml` runtime artifact from the demo source set.
+- Validated YAML/TOML syntax and scanned for removed fields.
+- Confirmed no Python bytecode artifacts remain.
+- New correction: previous split was too granular. Reworking to keep developer-editable content in `agent.yaml`, and group CLI-managed skills/tools/run/workspace/tests into `.trismind/devkit.yaml`.
+- Added field-level comments to `agent.yaml` for the market-research demo source.
+- Replaced granular generated/run/workspace/test files with `.trismind/devkit.yaml`.
+- Updated `config.toml`, README, and config reference to match the grouped model.
+- Revalidated active YAML and TOML files.
+- Applied review comments: removed Agent `version`, category/maturity fields, rigid input/output contracts, prompt/knowledge/governance components from root `agent.yaml`.
+- Renamed grouped Agent assembly from `.trismind/devkit.yaml` to `.trismind/agent.yaml` because it is Agent content managed by CLI/UI.
+- Simplified skill references to names only and migrated demo skills to mature `skills/<name>/SKILL.md` structure.
+- Simplified tool references to names only; removed duplicate HTTP tool entrypoints from `web_search` and `url_fetcher`.
+- Removed unstable run/workspace fields from Agent assembly while keeping stable run defaults.
+- Applied latest diff comments: removed `inputs` and `outputs` from `trismind/agent.yaml`.
+- Inlined policy into `trismind/agent.yaml` with separate tool controls, capability controls, network gateway, workspace gateway, system gateway, and approval metadata.
+- Removed standalone `trismind/policy.yaml` and `trismind/tdc.yaml`, and updated `config.toml`, README, and field reference.
+- Applied latest policy review: restored standalone `trismind/policy.yaml` because policy is large and developer-editable.
+- Removed tool-level controls from policy; policy now controls only capabilities plus network strategy.
+- Replaced `auto_allow` with the requested control vocabulary: `auto_permissions`, `allow`, `user_confirm`, and `deny`.
+- Removed workspace path controls and approval UI field controls from policy.
+- Added more detailed network allowlist/denylist/method/per-capability examples and comments.
+- Renamed root `agent.yaml` to `metadata.yaml` and updated config/docs references.
+- Added knowledge retrieval controls to `trismind/agent.yaml`.
+- Reworked `trismind/mcp.yaml` to `servers.<id>.tools.<tool>` with `capability`, `control`, and `enabled`.
+- Updated skills to match Agent Skills naming rules from https://agentskills.io/specification: directory names and frontmatter names now use hyphenated lowercase names.
+- Moved MCP config from `trismind/mcp.yaml` to `tools/mcp/mcp.yaml` and updated all references.
+- Added `skills/full-market-research-workflow/` as a comprehensive skill example covering SKILL.md, agents metadata, references, scripts, templates, and assets.
+- Reworked custom tool definitions so `capabilities` are pure declarations and permission control stays in `trismind/policy.yaml`.
+- Added `tools/market_research_exporter/` as a complete Custom Tool example with interpreter metadata, `@tool` code-as-schema, path validation, example input, tests, and developer notes.
+- Validated YAML/TOML syntax again after the custom tool changes.
+- Ran Python syntax checks and the standard-library unit tests for `tools/market_research_exporter/`.
+- Applied custom tool review: restored `market_research_exporter/tool.yaml` as a complete developer-readable contract view, while marking metadata/schema/capability/runtime fields as source-parsed/CLI-generated.
+- Added `Annotated` input/output type hints and a unit test proving the custom tool source exposes parseable schema information.

@@ -1,0 +1,570 @@
+#!/usr/bin/env python3
+"""
+DevKit Interactive Prototype - J1 Journey
+A production-grade Textual TUI demonstrating the complete first-time user experience.
+
+Design Philosophy:
+- Terminal-native aesthetic: monospace precision, single-color highlights
+- Three-mode system: INSERT (green) / NORMAL (blue) / PLAN (yellow)
+- Vim-inspired navigation with modern REPL flow
+- Every interaction teaches the next step
+
+Run: python devkit_prototype.py
+"""
+
+from textual.app import App, ComposeResult
+from textual.containers import Container, Vertical, Horizontal
+from textual.widgets import Static, Input, Label
+from textual.reactive import reactive
+from textual.binding import Binding
+from rich.text import Text
+from rich.console import RenderableType
+import time
+
+
+# ============================================================================
+# DESIGN SYSTEM
+# ============================================================================
+
+COLORS = {
+    "bg": "#0a1020",
+    "panel": "#0f172a",
+    "line": "#1e293b",
+    "text": "#e5eefc",
+    "muted": "#94a3b8",
+    "green": "#34d399",    # Success / INSERT
+    "blue": "#60a5fa",     # Info / NORMAL
+    "yellow": "#fbbf24",   # Warning / PLAN
+    "red": "#f87171",      # Error
+    "cyan": "#22d3ee",     # Accent
+}
+
+
+# ============================================================================
+# JOURNEY STATE MACHINE
+# ============================================================================
+
+class JourneyStep:
+    """Represents a single step in the J1 journey"""
+    def __init__(self, id, trigger, response, next_hint, mode="INSERT"):
+        self.id = id
+        self.trigger = trigger  # Command that triggers this step
+        self.response = response  # What gets added to stream
+        self.next_hint = next_hint  # Suggested next action
+        self.mode = mode  # Which mode to be in
+
+
+# J1 Journey: First-time user experience
+J1_JOURNEY = [
+    JourneyStep(
+        id="onboarding",
+        trigger="__start__",
+        response=[
+            ("", "TrisMind DevKit v0.5.1"),
+            ("", ""),
+            ("muted", "DevKit 是 TrisMind Agent Store 的本地开发台。三个核心概念："),
+            ("", ""),
+            ("cyan", "  Agent     ") + ("muted", "一个可被调用的智能体，定义于 agent.yaml"),
+            ("cyan", "  Session   ") + ("muted", "一次连续对话的上下文（可恢复）"),
+            ("cyan", "  Workspace ") + ("muted", "一次运行的产物目录（可追加或重写）"),
+            ("", ""),
+            ("muted", "下一步："),
+            ("green", "  /login    ") + ("muted", "连接到开发者中心"),
+            ("green", "  /new      ") + ("muted", "新建 Agent 项目"),
+            ("", ""),
+        ],
+        next_hint="Try: /login"
+    ),
+
+    JourneyStep(
+        id="login",
+        trigger="/login",
+        response=[
+            ("blue", "▸ ") + ("", "Opening Developer Center login page in browser..."),
+            ("muted", "  http://localhost:53127/login?state=..."),
+            ("", ""),
+            ("blue", "▸ ") + ("", "Waiting for browser authentication... (Ctrl+C to cancel)"),
+            ("", ""),
+            ("green", "✓ ") + ("", "Login successful"),
+            ("muted", "  Account: alice@example.com"),
+            ("muted", "  Mode: Online"),
+            ("", ""),
+        ],
+        next_hint="Try: /new"
+    ),
+
+    JourneyStep(
+        id="new_project",
+        trigger="/new",
+        response=[
+            ("cyan", "Project name ▸ ") + ("", "market-research-agent"),
+            ("cyan", "Project path ▸ ") + ("muted", "/Users/alice/agents/market-research-agent"),
+            ("", ""),
+            ("green", "✓ ") + ("", "Directory does not exist, will create."),
+            ("", ""),
+            ("", "Initialize with:"),
+            ("green", "> ● ") + ("", "Full template (+ skills/ + tools/ + prompts/ + knowledge/)"),
+            ("muted", "  ○ Minimal structure (agent.yaml + test/ + workspace/)"),
+            ("muted", "  ○ From example (list available templates)"),
+            ("", ""),
+            ("muted", "  ↑↓/jk move    Enter confirm"),
+            ("", ""),
+            ("green", "✓ ") + ("", "Created project: market-research-agent"),
+            ("", ""),
+            ("muted", "  /Users/alice/agents/market-research-agent/"),
+            ("muted", "    agent.yaml"),
+            ("muted", "    .trismind/config.toml"),
+            ("muted", "    skills/"),
+            ("muted", "    tools/"),
+            ("muted", "    prompts/"),
+            ("muted", "    knowledge/"),
+            ("muted", "    test/cases/"),
+            ("muted", "    workspace/"),
+            ("", ""),
+        ],
+        next_hint="Try: /ai \"帮我设计一个竞品研究 Agent\""
+    ),
+
+    JourneyStep(
+        id="ai_design",
+        trigger="/ai",
+        response=[
+            ("blue", "▸ ") + ("", "Analyzing project structure..."),
+            ("blue", "▸ ") + ("", "Drafting agent.yaml..."),
+            ("", ""),
+            ("cyan", "✎ ") + ("", "AI proposes changes:"),
+            ("", ""),
+            ("green", "  M  ") + ("", "agent.yaml") + ("muted", "                +42 -3    show diff"),
+            ("", ""),
+            ("green", "> ● ") + ("", "Apply"),
+            ("muted", "  ○ Show full diff in IDE"),
+            ("muted", "  ○ Edit manually"),
+            ("muted", "  ○ Reject"),
+            ("", ""),
+            ("green", "✓ ") + ("", "Applied changes to agent.yaml"),
+            ("", ""),
+            ("muted", "Summary:"),
+            ("muted", "  - name: market-research-agent"),
+            ("muted", "  - description: 竞品研究分析 Agent"),
+            ("muted", "  - input: competitor_name, research_dimensions"),
+            ("muted", "  - output: structured report (md)"),
+            ("muted", "  - skills: research_report (to be created)"),
+            ("muted", "  - tools: builtin.web_search, builtin.web_read"),
+            ("", ""),
+        ],
+        next_hint="Try: /ai \"生成 research_report skill\""
+    ),
+
+    JourneyStep(
+        id="ai_skill",
+        trigger="/ai",
+        response=[
+            ("blue", "▸ ") + ("", "Creating skills/research_report.py..."),
+            ("blue", "▸ ") + ("", "Creating skills/research_report/prompt.md..."),
+            ("", ""),
+            ("green", "✓ ") + ("", "Created skill: research_report"),
+            ("", ""),
+            ("muted", "  skills/research_report.py"),
+            ("muted", "  skills/research_report/prompt.md"),
+            ("", ""),
+        ],
+        next_hint="Try: /run"
+    ),
+
+    JourneyStep(
+        id="run",
+        trigger="/run",
+        response=[
+            ("blue", "▸ ") + ("", "Starting run..."),
+            ("muted", "  session: sess_001"),
+            ("muted", "  workspace: ws_001 (append)"),
+            ("", ""),
+            ("muted", "[09:42:00.112] ") + ("green", "✓ ") + ("", "session_start") + ("muted", "                          7ms"),
+            ("muted", "[09:42:00.158] ") + ("green", "✓ ") + ("", "prompt_rendered") + ("muted", "    scope=agent layers=7  46ms"),
+            ("muted", "[09:42:00.347] ") + ("yellow", "⏸ ") + ("", "user_interaction") + ("muted", "   Input competitor name?"),
+            ("", ""),
+            ("cyan", "devkit ▸ ") + ("", "Cursor AI IDE"),
+            ("", ""),
+            ("muted", "[09:42:10.500] ") + ("green", "✓ ") + ("", "user_interaction") + ("muted", "   received: Cursor AI IDE"),
+            ("muted", "[09:42:10.520] ") + ("green", "✓ ") + ("", "knowledge_retrieval") + ("muted", " top_k=8 hits=0      20ms"),
+            ("muted", "               └─ ") + ("yellow", "⚠ ") + ("muted", "No indexed knowledge, using web search"),
+            ("muted", "[09:42:11.200] ") + ("green", "✓ ") + ("", "tool_call") + ("muted", "          builtin.web_search   680ms"),
+            ("muted", "[09:42:12.100] ") + ("green", "✓ ") + ("", "tool_call") + ("muted", "          builtin.web_read     900ms"),
+            ("muted", "[09:42:13.500] ") + ("green", "✓ ") + ("", "skill_call") + ("muted", "         research_report      1400ms"),
+            ("muted", "[09:42:13.650] ") + ("green", "✓ ") + ("", "file_write") + ("muted", "         workspace/output/report.md  150ms"),
+            ("muted", "[09:42:13.680] ") + ("green", "✓ ") + ("", "run_end") + ("muted", "            total 13.5s"),
+            ("", ""),
+            ("green", "✓ ") + ("", "Run completed"),
+            ("", ""),
+            ("muted", "  Artifacts: 1"),
+            ("muted", "    workspace/output/report.md   (18.4 KB)"),
+            ("", ""),
+        ],
+        next_hint="Try: /artifacts"
+    ),
+
+    JourneyStep(
+        id="artifacts",
+        trigger="/artifacts",
+        response=[
+            ("cyan", "Workspace: ") + ("", "ws_001"),
+            ("", ""),
+            ("green", "  ● ") + ("", "output/report.md") + ("muted", "             18.4 KB   13s ago"),
+            ("", ""),
+            ("muted", "  Enter open    Space preview    /edit <file>"),
+            ("", ""),
+            ("green", "✓ ") + ("", "J1 Journey Complete!"),
+            ("", ""),
+            ("muted", "You've successfully:"),
+            ("muted", "  ✓ Logged in to DevKit"),
+            ("muted", "  ✓ Created a new Agent project"),
+            ("muted", "  ✓ Used AI to design and generate code"),
+            ("muted", "  ✓ Ran your first Agent"),
+            ("muted", "  ✓ Generated an artifact"),
+            ("", ""),
+            ("cyan", "Next steps:"),
+            ("green", "  /test     ") + ("muted", "Run tests"),
+            ("green", "  /submit   ") + ("muted", "Submit for review"),
+            ("green", "  ?         ") + ("muted", "Show all commands"),
+            ("", ""),
+        ],
+        next_hint="Journey complete! Press Esc to explore NORMAL mode"
+    ),
+]
+
+
+# ============================================================================
+# CUSTOM WIDGETS
+# ============================================================================
+
+class Topbar(Static):
+    """Permanent status bar at the top"""
+
+    project = reactive("", recompute=True)
+    session = reactive("", recompute=True)
+    workspace = reactive("", recompute=True)
+    mode_status = reactive("Online", recompute=True)
+    account = reactive("", recompute=True)
+
+    def render(self) -> RenderableType:
+        parts = ["TrisMind DevKit"]
+
+        if self.project:
+            parts.append(f"· {self.project}")
+        if self.session:
+            parts.append(f"· {self.session}")
+        if self.workspace:
+            parts.append(f"· {self.workspace}")
+
+        line1 = " ".join(parts)
+
+        status_parts = [self.mode_status]
+        if self.account:
+            status_parts.append(f"· {self.account}")
+        status_parts.append("· IDE: not connected")
+
+        line2 = " ".join(status_parts)
+
+        text = Text()
+        text.append(line1 + "\n", style=f"color({COLORS['text']})")
+        text.append(line2, style=f"color({COLORS['muted']})")
+        return text
+
+
+class StreamMessage(Static):
+    """A single message in the stream"""
+
+    def __init__(self, content: list, **kwargs):
+        super().__init__(**kwargs)
+        self.content = content
+
+    def render(self) -> RenderableType:
+        text = Text()
+        for item in self.content:
+            if isinstance(item, tuple):
+                style_name, content = item
+                if style_name == "":
+                    text.append(content + "\n", style=f"color({COLORS['text']})")
+                elif style_name in COLORS:
+                    text.append(content, style=f"bold color({COLORS[style_name]})")
+                else:
+                    text.append(content + "\n", style=f"color({COLORS['text']})")
+            else:
+                text.append(item + "\n", style=f"color({COLORS['text']})")
+        return text
+
+
+class Stream(Vertical):
+    """Scrolling message stream"""
+
+    def add_message(self, content: list):
+        """Add a new message to the stream"""
+        msg = StreamMessage(content)
+        self.mount(msg)
+        # Auto-scroll to bottom
+        self.scroll_end(animate=False)
+
+
+class Statusbar(Static):
+    """Bottom status bar showing current mode and hints"""
+
+    mode = reactive("INSERT", recompute=True)
+    hint = reactive("", recompute=True)
+
+    def render(self) -> RenderableType:
+        mode_colors = {
+            "INSERT": COLORS["green"],
+            "NORMAL": COLORS["blue"],
+            "PLAN": COLORS["yellow"],
+        }
+
+        mode_hints = {
+            "INSERT": "Type prompt, /cmd, @file, !bash, #memo · Esc for NORMAL",
+            "NORMAL": "j/k move · Enter expand · / search · E error · T trace · i for INSERT",
+            "PLAN": "AI read-only mode · Shift+Tab to exit",
+        }
+
+        text = Text()
+        text.append(f"-- {self.mode} --", style=f"bold color({mode_colors[self.mode]})")
+        text.append("   ", style="")
+        text.append(mode_hints[self.mode], style=f"color({COLORS['muted']})")
+
+        if self.hint:
+            text.append("\n", style="")
+            text.append(self.hint, style=f"color({COLORS['cyan']})")
+
+        return text
+
+
+class CommandInput(Input):
+    """Custom input with command highlighting"""
+
+    def __init__(self, **kwargs):
+        super().__init__(placeholder="", **kwargs)
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        """Highlight valid commands"""
+        value = event.value
+        if value.startswith("/"):
+            # Valid command - will be handled by app
+            self.styles.border = ("solid", COLORS["green"])
+        elif value.startswith("@") or value.startswith("!") or value.startswith("#"):
+            # Special prefix
+            self.styles.border = ("solid", COLORS["cyan"])
+        else:
+            # Normal prompt
+            self.styles.border = ("solid", COLORS["line"])
+
+
+# ============================================================================
+# MAIN APP
+# ============================================================================
+
+class DevKitPrototype(App):
+    """DevKit Interactive Prototype - J1 Journey"""
+
+    CSS = f"""
+    Screen {{
+        background: {COLORS['bg']};
+    }}
+
+    Topbar {{
+        dock: top;
+        height: 3;
+        background: {COLORS['panel']};
+        border-bottom: solid {COLORS['line']};
+        padding: 0 1;
+    }}
+
+    Stream {{
+        height: 1fr;
+        background: {COLORS['bg']};
+        padding: 1 2;
+        overflow-y: auto;
+    }}
+
+    StreamMessage {{
+        margin-bottom: 1;
+    }}
+
+    Statusbar {{
+        dock: bottom;
+        height: 3;
+        background: {COLORS['panel']};
+        border-top: solid {COLORS['line']};
+        padding: 0 1;
+    }}
+
+    #inputbar {{
+        dock: bottom;
+        height: 3;
+        background: {COLORS['panel']};
+        border-top: solid {COLORS['line']};
+        padding: 0 1;
+    }}
+
+    CommandInput {{
+        width: 1fr;
+        background: {COLORS['bg']};
+        border: solid {COLORS['line']};
+        color: {COLORS['text']};
+    }}
+
+    CommandInput:focus {{
+        border: solid {COLORS['blue']};
+    }}
+
+    #prompt {{
+        color: {COLORS['green']};
+        width: auto;
+        margin-right: 1;
+    }}
+    """
+
+    BINDINGS = [
+        Binding("escape", "toggle_mode", "Toggle Mode", show=False),
+        Binding("shift+tab", "toggle_plan", "Toggle Plan Mode", show=False),
+        Binding("ctrl+c", "quit", "Quit", show=False),
+    ]
+
+    def __init__(self):
+        super().__init__()
+        self.current_mode = "INSERT"
+        self.journey_step = 0
+        self.command_history = []
+
+    def compose(self) -> ComposeResult:
+        """Create the UI layout"""
+        yield Topbar(id="topbar")
+        yield Stream(id="stream")
+        yield Statusbar(id="statusbar")
+
+        with Horizontal(id="inputbar"):
+            yield Label("devkit ▸", id="prompt")
+            yield CommandInput(id="input")
+
+    def on_mount(self) -> None:
+        """Initialize the app"""
+        self.topbar = self.query_one("#topbar", Topbar)
+        self.stream = self.query_one("#stream", Stream)
+        self.statusbar = self.query_one("#statusbar", Statusbar)
+        self.input_widget = self.query_one("#input", CommandInput)
+
+        # Show onboarding
+        self.execute_journey_step(0)
+
+        # Focus input
+        self.input_widget.focus()
+
+    def execute_journey_step(self, step_index: int):
+        """Execute a journey step"""
+        if step_index >= len(J1_JOURNEY):
+            return
+
+        step = J1_JOURNEY[step_index]
+
+        # Add response to stream
+        self.stream.add_message(step.response)
+
+        # Update statusbar hint
+        self.statusbar.hint = step.next_hint
+
+        # Update topbar based on step
+        if step.id == "login":
+            self.topbar.mode_status = "Online"
+            self.topbar.account = "alice@example.com"
+        elif step.id == "new_project":
+            self.topbar.project = "market-research-agent"
+        elif step.id == "run":
+            self.topbar.session = "sess_001"
+            self.topbar.workspace = "ws_001(append)"
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        """Handle command submission"""
+        command = event.value.strip()
+
+        if not command:
+            return
+
+        # Echo command to stream
+        echo_msg = [("cyan", "devkit ▸ "), ("", command), ("", "")]
+        self.stream.add_message(echo_msg)
+
+        # Clear input
+        self.input_widget.value = ""
+
+        # Add to history
+        self.command_history.append(command)
+
+        # Match command to journey step
+        if command == "/login" and self.journey_step == 0:
+            self.journey_step = 1
+            self.execute_journey_step(1)
+        elif command == "/new" and self.journey_step == 1:
+            self.journey_step = 2
+            self.execute_journey_step(2)
+        elif command.startswith("/ai") and self.journey_step == 2:
+            self.journey_step = 3
+            self.execute_journey_step(3)
+        elif command.startswith("/ai") and self.journey_step == 3:
+            self.journey_step = 4
+            self.execute_journey_step(4)
+        elif command == "/run" and self.journey_step == 4:
+            self.journey_step = 5
+            self.execute_journey_step(5)
+        elif command == "/artifacts" and self.journey_step == 5:
+            self.journey_step = 6
+            self.execute_journey_step(6)
+        else:
+            # Unknown command
+            error_msg = [
+                ("red", "✗ "), ("", f"Unknown command: {command}"),
+                ("", ""),
+                ("muted", "Suggested:"),
+                ("green", "  ?         "), ("muted", "Show all commands"),
+                ("green", "  /help     "), ("muted", "Get help"),
+                ("", ""),
+            ]
+            self.stream.add_message(error_msg)
+
+    def action_toggle_mode(self) -> None:
+        """Toggle between INSERT and NORMAL mode"""
+        if self.current_mode == "INSERT":
+            self.current_mode = "NORMAL"
+            self.statusbar.mode = "NORMAL"
+            self.input_widget.disabled = True
+
+            # Show NORMAL mode hint
+            hint_msg = [
+                ("blue", "ℹ "), ("", "Entered NORMAL mode"),
+                ("", ""),
+                ("muted", "  j/k       Navigate"),
+                ("muted", "  Enter     Expand item"),
+                ("muted", "  /         Search"),
+                ("muted", "  i         Return to INSERT"),
+                ("", ""),
+            ]
+            self.stream.add_message(hint_msg)
+        else:
+            self.current_mode = "INSERT"
+            self.statusbar.mode = "INSERT"
+            self.input_widget.disabled = False
+            self.input_widget.focus()
+
+    def action_toggle_plan(self) -> None:
+        """Toggle PLAN mode"""
+        if self.statusbar.mode == "PLAN":
+            self.statusbar.mode = "INSERT"
+            self.statusbar.hint = "Exited PLAN mode"
+        else:
+            self.statusbar.mode = "PLAN"
+            self.statusbar.hint = "PLAN mode: AI will only read and plan, not write files"
+
+
+# ============================================================================
+# ENTRY POINT
+# ============================================================================
+
+if __name__ == "__main__":
+    app = DevKitPrototype()
+    app.run()

@@ -1,0 +1,13 @@
+version: 1
+project:
+  name: /new
+run:
+  default_plan_control: locked
+  default_capability_tier: auto
+files:
+  metadata: metadata.yaml
+  agent: trismind/generated/agent.yaml
+  policy: trismind/policy.yaml
+  mcp_dir: trismind/generated/mcp
+workspace:
+  default_mode: versioned

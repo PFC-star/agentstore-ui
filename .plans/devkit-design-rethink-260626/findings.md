@@ -1,0 +1,35 @@
+# DevKit Design Rethink Findings - 2026-06-26
+
+## Baseline Findings
+- PRD2 frames Agent Store as a lifecycle and governance platform, not merely an Agent builder. DevKit must serve the developer journey: initialize, develop, validate, test, generate submission bundle, submit review, inspect feedback, and iterate.
+- PRD2 core semantics to preserve: Agent / Agent Asset or Package / Agent Core / Session / Thread / Mode / Workspace / TDC. DevKit should not collapse Workspace into a local project folder or Mode into an internal run-policy preset.
+- Existing DevKit V2 already covers strong local engineering primitives: standard package skeleton, prompt/knowledge/tool/skill/MCP declaration, permission policy, effective policy, plan_control, trace, tests, submit/review, TUI and approval flow.
+- Existing interaction design deliberately removes AI-assisted development. DevKit is positioned as an engineering toolchain, not a co-coding agent. Any new idea must respect this unless explicitly proposed as a later optional surface outside Phase 1.
+- Current DevKit weakness: it is strongest before submission and during local debugging, but weaker after real usage begins: production observability, trace feedback, evaluation datasets, regression from incidents, maintenance prioritization, and operations dashboards are not yet first-class.
+- Prior gap analysis already identified important PRD2 alignment gaps: local vs cloud Workspace semantics, work_mode naming, developer center collaboration, IDE-lite boundary, feedback three-way split, MCP/login safety, budget/automation stop rules, trusted display/community material, and synthetic content labeling.
+- Permission governance is mature conceptually: platform bottom line plus developer-declared policy plus runtime effective_policy; user confirmation cannot expand permission. This should be reused as the spine for any new operational or evaluation feature.
+- TDC currently appears as a final simulated check and trace event. It can be expanded into a more visible quality contract, evaluation dimension, and review gate without changing its four-dimensional semantics.
+
+## Reference Findings
+- Huawei AgentArts PDF table of contents shows a complete operational loop: observability, trace/metric reporting, application metrics, call chains, session analytics, high-code agent runtime data, sandbox/gateway data, third-party trace/metric ingestion, manual trace annotation, data backflow, evaluation datasets, AI-synthesized eval datasets, evaluators, offline/online evaluation tasks, result comparison, annotation, and evaluation result backflow.
+- AgentArts reference is especially relevant to DevKit because it treats trace not only as debugging output, but as the raw material for annotation, evaluation set creation, evaluator improvement, and operations feedback.
+- The local `devikit设计思路参考/` directory contains images only; no markdown text. Need visual inspection before extracting design implications.
+- Local reference image `image.png`: IDE-like surface with file navigator, left-side plan/instructions and approval prompt, right-side generated artifact preview. Transferable idea: DevKit should support side-by-side mental model of plan, approval, trace, and artifact, even if Phase 1 remains TUI.
+- Local reference image `image 1.png`: evaluation/sample structure broken into Instructions, Prompt, ToolCall, ToolOutput, Response. Transferable idea: enrich DevKit test/eval cases from simple input/expect into trajectory-aware samples.
+- Local reference image `image 2.png`: Brainstorming / Planning / Reviewing profiles use different model location, temperature/reasoning, and tool count. Transferable idea: stage-specific runtime profile, but must map to Agent Store's unified capability tiers rather than hard model selection.
+- Local reference image `img_v3...jpg`: "Dynamic Profiles" maps task phases to prompt, tools, model, and reasoning. Transferable idea: express planning/execution/summarization as controlled `stage_profile` metadata for run and evaluation, not as arbitrary developer-side provider binding.
+- Apple Evaluations and CUGA links were not directly retrievable as plain text in the current environment; use them only cautiously and distinguish exact-source extraction from inferred platform pattern.
+
+## Synthesis Notes
+- Main thesis: DevKit should evolve from "local package engineering and submission tool" into "developer quality console across build, evaluation, reproduction, and maintenance", while still preserving Phase 1's pure TUI and non-AI-authoring boundary.
+- P0 opportunity: make trajectory-aware evaluation first-class. Extend `test/cases/*.test.yaml` with optional `trajectory_expect`, covering plan shape, tool choice, tool parameter correctness, permission decisions, TDC decisions, artifact assertions, and failure behavior.
+- P0 opportunity: formalize trace-to-test conversion. Existing `/test new` should be extended into `/test new --from-run <run_id>` and later `/test new --from-trace <trace_id>`, with redaction and fixture extraction.
+- P0 opportunity: turn TDC into a visible quality contract. Keep `.trismind/tdc.yaml`, but expose TDC dimensions in test reports, submit summary, review feedback, and eventually developer center quality dashboard.
+- P0 opportunity: add mandatory run budget simulation. Existing budget fields should become `run_limits` checked in `/submit`, with local simulation for soft warning, hard stop, partial artifact handoff, and trace evidence.
+- P1 opportunity: add production feedback reproduction pack. Developer Center remains the inbox; DevKit pulls only a sanitized minimal bundle: session summary, workspace fixture subset, trace spans, artifact diff, error observations, and user-expected outcome.
+- P1 opportunity: add evaluation datasets as a higher layer over tests. Local tests remain deterministic; eval sets allow single-turn, multi-turn, trajectory, tool-use, artifact, and TDC benchmark cases.
+- P1 opportunity: define evaluator registry. Evaluators map to existing concepts: exact/regex/JSON assertions, artifact rules, tool choice/parameter checks, citation checks, TDC checks, model-judge checks if platform allows.
+- P1 opportunity: introduce `stage_profile` for planning/execution/review/summarization. It should map to capability tier, tool allowlist, trace level, and evaluator expectations, not fixed model/provider selection.
+- P1 opportunity: define DevKit observability export/import schema. Trace should be compatible with a span model conceptually, while preserving Agent Store-specific fields: Agent Package version, Session, Thread, Workspace, Mode, permission decision, TDC decision, artifact refs.
+- P2 opportunity: lightweight IDE/plugin surface can mirror the local reference image: file tree + plan/review + trace/artifact preview. It must remain a secondary surface and reuse DevKit/Agent Core, per PRD2.
+- Rejected for Phase 1: full AI authoring/copilot inside DevKit, arbitrary model selection by developer for production, CLI becoming main feedback inbox, and direct local publish/sign/package.

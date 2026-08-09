@@ -1,0 +1,6 @@
+schema_version: 1
+metadata:
+  name: 7.6
+  display_name: 7.6
+  description: Agent created with DevKit
+assembly: trismind/generated/agent.yaml

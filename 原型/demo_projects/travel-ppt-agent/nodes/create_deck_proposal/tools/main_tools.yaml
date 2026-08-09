@@ -1,0 +1,4 @@
+# 从主 Agent（项目级 tools/）按白名单继承工具，仅引用不复制文件夹
+mode: whitelist
+tools:
+  - web_search        # 复用项目级共享 web_search

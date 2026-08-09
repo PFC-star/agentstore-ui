@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>开发者侧原型导航</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="side">
+      <div class="brand">Dev Side Prototype</div>
+      <nav class="nav">
+        <a href="index.html">原型首页</a>
+        <a href="saas_dashboard.html">SaaS 工作台</a>
+        <a href="saas_submission_detail.html">审核详情</a>
+        <a href="saas_feedback_inbox.html">审核备注</a>
+        <a href="devkit_terminal.html">DevKit 终端</a>
+        <a href="p05_run_trace_waterfall.html">P05 Trace 瀑布流</a>
+        <a href="devkit_check_report.html">Test 报告</a>
+        <a href="devkit_submit_result.html">Submit 结果</a>
+        <a href="state_empty.html">空态</a>
+        <a href="state_error.html">错误态</a>
+        <a href="state_permission_blocked.html">权限拦截</a>
+      </nav>
+    </aside>
+    <main class="main">
+      <div class="top">
+        <div>
+          <div class="title">开发者侧高保真原型</div>
+          <div class="sub">覆盖：启动/在线离线/项目入口/运行瀑布流/Test/Submit/Review Status/异常态</div>
+        </div>
+        <a class="btn primary" href="p05_run_trace_waterfall.html">进入 P05 演示</a>
+      </div>
+
+      <div class="card">
+        <h3>关键流程串联</h3>
+        <div class="flow">
+          <div class="node">trismind 启动</div>
+          <div class="node">欢迎页 / 项目入口</div>
+          <div class="node">项目主页</div>
+          <div class="node">P05 Trace 瀑布流</div>
+          <div class="node">Test</div>
+          <div class="node">Submit</div>
+          <div class="node">Review Status</div>
+        </div>
+      </div>
+
+      <div class="row" style="margin-top:12px">
+        <div class="card w6">
+          <h3>主路径（终端优先）</h3>
+          <ol>
+            <li>进入 <a href="devkit_terminal.html" class="tag">DevKit 终端</a>，展示在线/离线、IDE、命令高亮。</li>
+            <li>运行 <a href="p05_run_trace_waterfall.html" class="tag">P05 Trace 瀑布流</a>，按 Step / OP / Detail 展开。</li>
+            <li>跳转 <a href="devkit_check_report.html" class="tag">Test 报告</a>，允许失败后继续提交。</li>
+            <li>提交 <a href="devkit_submit_result.html" class="tag">Submit 结果</a>，展示版本、note、submission id。</li>
+            <li>回到 <a href="saas_submission_detail.html" class="tag">审核详情</a> 查看 review status。</li>
+          </ol>
+        </div>
+        <div class="card w6">
+          <h3>异常路径</h3>
+          <ul>
+            <li><a class="tag" href="state_empty.html">空态</a>：无本地项目、无提交、无本地 trace。</li>
+            <li><a class="tag" href="state_error.html">错误态</a>：命令不存在、test 失败、在线命令离线不可用。</li>
+            <li><a class="tag" href="state_permission_blocked.html">权限拦截态</a>：MCP 或高风险工具权限不足。</li>
+          </ul>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{"event_id":"00","event_type":"session_started","status":"success","event_ts":"2026-05-29T09:42:00Z","payload":{"run_id":"run_20260529_001","workspace":"ws_dev_042","plan_control":"none"}}
+{"event_id":"01","event_type":"prompt_rendered","status":"success","event_ts":"2026-05-29T09:42:00Z","payload":{"prompt":"prompts/current.md","version":"prompt@v18","vars":6,"redacted":2}}
+{"event_id":"02","event_type":"knowledge_retrieval","status":"success","event_ts":"2026-05-29T09:42:00Z","payload":{"sources":3,"chunks":8}}
+{"event_id":"03","event_type":"tool_call","status":"running","event_ts":"2026-05-29T09:42:01Z","payload":{"callable":"builtin.web_search","inputs":{"query":"AI IDE agent store devkit","limit":5}}}
+{"event_id":"04","event_type":"tool_result","status":"success","event_ts":"2026-05-29T09:42:01Z","payload":{"callable":"builtin.web_search","results":5}}
+{"event_id":"05","event_type":"tool_call","status":"running","event_ts":"2026-05-29T09:42:01Z","payload":{"callable":"mcp.github.create_issue","inputs":{"repo":"org/research","title":"sync competitor report"}}}
+{"event_id":"06","event_type":"error_observation","status":"error","event_ts":"2026-05-29T09:42:01Z","payload":{"error_code":"CONNECTION_REQUIRED","message":"github.default is not bound","fix_hint":"adk connection bind github.default"}}
+{"event_id":"07","event_type":"self_correction_summary","status":"success","event_ts":"2026-05-29T09:42:01Z","payload":{"decision":"fallback_local_draft"}}
+{"event_id":"08","event_type":"workspace_operation","status":"success","event_ts":"2026-05-29T09:42:01Z","payload":{"op":"write","path":"workspace/output/report.md"}}
+{"event_id":"09","event_type":"artifact_generated","status":"success","event_ts":"2026-05-29T09:42:01Z","payload":{"artifacts":["workspace/output/report.md","workspace/output/evidence.csv"]}}
+{"event_id":"10","event_type":"summary","status":"success","event_ts":"2026-05-29T09:42:02Z","payload":{"elapsed":"1.8s","token":2460,"cost":"$0.18"}}

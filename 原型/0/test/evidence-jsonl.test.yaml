@@ -1,0 +1,5 @@
+id: evidence-jsonl
+assertions:
+  - type: jsonl_each_has_fields
+    path: workspace/output/evidence/sources.jsonl
+    fields: [url, title, accessed_at]

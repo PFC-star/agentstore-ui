@@ -1,0 +1,7 @@
+name: basic-ai-coding-assistants
+prompt: "Research {{variables.default_market}} and produce a concise market report."
+variables:
+  default_market: "AI coding assistants"
+  default_region: "US"
+  default_competitors: [Cursor, GitHub Copilot, Claude Code, Windsurf]
+  output_format: markdown_table_csv_evidence

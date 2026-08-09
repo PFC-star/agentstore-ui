@@ -1,0 +1,34 @@
+# Developer-editable Agent metadata.
+#
+# 这个文件只保留开发者最常编辑的 Agent 产品描述。
+# 组件挂载、Prompt、知识源、Skill、Tool、运行默认值、治理入口和测试索引
+# 都放在 `trismind/generated/agent.yaml`，并只能由 DevKit CLI/UI 生成或同步。
+
+# 配置 schema 版本。DevKit 用它识别这是 Agent metadata 文件。
+schema_version: agent.trismind.dev/v0.4
+
+# metadata 是面向开发者和展示层的最小产品身份信息。
+# 不放 version：版本在提交/发布时通过版本选项生成或 bump。
+# 不放 repository：源码来源由工作区/Git 或平台识别。
+# 不放 tags/categories：分类和标签在开发者 SaaS 上架页面维护。
+metadata:
+  # 稳定项目 ID，用于 `/open market-research-agent-demo`、本地索引和运行记录。
+  name: market-research-agent-demo
+  # 面向人的展示名称。
+  display_name: Market Research Agent Demo
+  # 一句话说明这个 demo 的用途。
+  description: 输入行业与竞品，产出带来源约束的 Markdown 竞品对照表。
+  # 更完整的产品说明，不承担运行配置职责。
+  long_description: >
+    A DevKit demo Agent that turns an industry and competitor list into a cited
+    Markdown comparison table, evidence log, metadata summary, and short brief.
+  # 维护者或团队标识。
+  owner: demo-team
+  # 代码/模板许可。
+  license: MIT
+  # 可选主页。不是源码仓库地址。
+  homepage: https://agent-store.local/agents/market-research-agent-demo
+
+# Agent 组件和运行装配入口。
+# 它本质上属于 Agent 内容，但由 CLI/UI 管理，不在主清单里展开。
+assembly: trismind/generated/agent.yaml

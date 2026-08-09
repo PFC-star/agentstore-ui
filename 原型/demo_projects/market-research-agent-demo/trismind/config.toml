@@ -1,0 +1,19 @@
+[project]
+# DevKit local project identity. Keep `name` aligned with metadata.yaml.
+name = "market-research-agent-demo"
+profile = "demo"
+
+[files]
+# Config file index. Generated YAML is read-only for developers and refreshed
+# by DevKit through /sync or /build.
+metadata = "metadata.yaml"
+agent = "trismind/generated/agent.yaml"
+policy = "trismind/policy.yaml"
+mcp_dir = "trismind/generated/mcp"
+
+[files.mcp]
+github = "trismind/generated/mcp/github.yaml"
+
+[ui]
+default_view = "waterfall"
+show_effective_run_config = true

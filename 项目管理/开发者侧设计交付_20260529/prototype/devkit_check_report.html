@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DevKit Test 报告</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="side">
+      <div class="brand">Test Report</div>
+      <nav class="nav">
+        <a href="index.html">原型首页</a>
+        <a href="devkit_terminal.html">DevKit 终端</a>
+        <a href="p05_run_trace_waterfall.html">P05 Trace</a>
+        <a href="devkit_check_report.html">Test 报告</a>
+        <a href="devkit_submit_result.html">Submit 结果</a>
+        <a href="state_error.html">错误态</a>
+      </nav>
+    </aside>
+    <main class="main">
+      <div class="top">
+        <div>
+          <div class="title">Test 结果</div>
+          <div class="sub">规则来自 test/；submit 不强制通过，但失败会强提示并记录状态。</div>
+        </div>
+        <a class="btn" href="state_error.html">查看失败示例</a>
+      </div>
+
+      <div class="card">
+        <h3>测试结果（当前：可继续提交）</h3>
+        <table class="list">
+          <thead><tr><th>Case</th><th>状态</th><th>来源</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr><td>research_report_basic</td><td class="ok">PASS</td><td>test/cases/</td><td>典型竞品报告任务跑通</td></tr>
+            <tr><td>artifact_path_exists</td><td class="ok">PASS</td><td>test/artifact_rules/</td><td>workspace/output/report.md 存在</td></tr>
+            <tr><td>citation_coverage</td><td class="bad">FAIL</td><td>test/artifact_rules/</td><td>2 条结论缺少引用来源</td></tr>
+            <tr><td>permission_user_confirm</td><td class="ok">PASS</td><td>test/permission_cases/</td><td>R3 外部写操作需用户确认</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card" style="margin-top:12px">
+        <h3>失败定位与下一步</h3>
+        <div class="block">失败规则：test/artifact_rules/research_report.toml#citation_coverage<br/>建议命令：/test --failed 或 /ai "帮我修复 citation coverage 失败"</div>
+        <div class="flow">
+          <a class="btn" href="devkit_terminal.html">回到终端</a>
+          <a class="btn primary" href="devkit_submit_result.html">仍然继续提交</a>
+        </div>
+      </div>
+
+      <div class="footer-nav">
+        <a class="btn" href="p05_run_trace_waterfall.html">上一步：Trace</a>
+        <a class="btn primary" href="devkit_submit_result.html">下一步：Submit</a>
+      </div>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

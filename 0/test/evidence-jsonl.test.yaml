@@ -1,0 +1,5 @@
+name: evidence-jsonl
+prompt: Collect evidence for AI coding assistants market claims.
+variables:
+  citation_required: true
+  output_format: evidence

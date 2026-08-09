@@ -1,0 +1,10 @@
+name: test-tool
+description: A test tool
+version: 1.0.0
+parameters:
+  query:
+    type: string
+    description: Query parameter
+implementation: |
+  def execute(query):
+      return f"Result: {query}"

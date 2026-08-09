@@ -1,0 +1,6 @@
+name: empty-competitors-should-error
+prompt: "Research {{variables.default_market}} with an empty competitor list and stop with an input validation error."
+variables:
+  default_market: "AI coding assistants"
+  default_region: "US"
+  default_competitors: []

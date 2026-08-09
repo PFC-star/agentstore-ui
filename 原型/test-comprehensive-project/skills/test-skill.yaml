@@ -1,0 +1,10 @@
+name: test-skill
+description: A test skill
+version: 1.0.0
+parameters:
+  input:
+    type: string
+    description: Input parameter
+implementation: |
+  def execute(input):
+      return f"Processed: {input}"

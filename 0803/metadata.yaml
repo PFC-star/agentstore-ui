@@ -1,0 +1,6 @@
+schema_version: 1
+metadata:
+  name: 0803
+  display_name: 0803
+  description: Agent created with DevKit
+assembly: trismind/generated/agent.yaml

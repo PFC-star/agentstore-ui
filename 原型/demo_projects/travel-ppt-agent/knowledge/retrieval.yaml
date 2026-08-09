@@ -1,0 +1,16 @@
+version: 1
+# Knowledge 来源支持三类：本地文件 / 本地目录 / 结构化数据（doc12 §9.6B）
+sources:
+  - type: file
+    path: travel_proposal_method.md
+  - type: file
+    path: brand_usage_rules.md
+  - type: directory
+    path: destinations/            # 目的地资料目录（可选，递归纳入）
+  - type: structured
+    path: budget_reference.csv     # 结构化数据：预算参考
+    format: csv
+retrieval:
+  top_k: 6                         # 返回段数
+  chunk_size: 800                  # 切块字符数
+  chunk_overlap: 120               # 相邻块重叠字符数

@@ -1,0 +1,18 @@
+# agents/create_deck_proposal/agent.yaml —— 执行 Agent 源定义（doc12 §9.2）
+id: create_deck_proposal
+name: Deck Proposal Creator
+description: 先生成并确认 12 页大纲，再产出完整页面内容、引用绑定与视觉规格。
+version: 1.0.0
+prompt: prompts/system.md          # 相对 Agent 目录
+requirements: prompts/requirements.md
+dod: prompts/dod.md
+policy: policy.yaml
+skills:
+  - ref: source_aware_writing
+  - ref: ppt_information_design
+  - source: skills/travel_storytelling/SKILL.md
+tools:
+  - source: tools/confirm_outline/tool.py
+knowledge:
+  - ref: travel_proposal_method
+  - ref: brand_usage_rules

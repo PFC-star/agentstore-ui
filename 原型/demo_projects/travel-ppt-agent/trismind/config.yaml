@@ -1,0 +1,26 @@
+# 项目运行默认值（doc12 §9.1）
+version: 1
+variables:
+  project.name: travel-ppt-agent
+  project.display_name: Travel Proposal PPT Agent
+  report_language: zh
+model_tiers:
+  # Node model.capability 档位 → 具体模型（/sync 时解析）
+  fast:     {provider: anthropic, id: claude-haiku-4-5,  max_output_tokens: 4000}
+  normal:   {provider: anthropic, id: claude-sonnet-4-6, max_output_tokens: 8000}
+  advanced: {provider: anthropic, id: claude-opus-4-8,   max_output_tokens: 16000}
+main_agent:
+  model:
+    provider: anthropic
+    id: claude-opus-4-8
+    parameters:
+      temperature: 0.3
+automatic:
+  budget:
+    max_tokens: 240000
+    max_cost: 18.0
+  max_requirement_rounds: 2
+run:
+  default_plan_control: none
+  default_capability_tier: auto
+  default_workspace_mode: versioned

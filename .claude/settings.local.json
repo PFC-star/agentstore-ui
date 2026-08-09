@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3 -c \"import readchar\")",
+      "Bash(python3 -m devkit.tests.test_workflow_cli)",
+      "Bash(uv python *)"
+    ]
+  }
+}

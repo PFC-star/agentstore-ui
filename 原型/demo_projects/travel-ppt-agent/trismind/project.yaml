@@ -1,0 +1,12 @@
+# Developer-editable project source config.
+#
+# DevKit reads this file during /sync and /build, then writes platform-managed
+# YAML under trismind/generated/. Generated files are read-only for developers.
+
+version: 1
+name: market-research-agent-demo
+author: demo-team
+organization: trismind-demo
+variables:
+  author_name: demo-team
+  default_market: AI coding assistants

@@ -1,0 +1,6 @@
+name: empty-keywords-should-error
+prompt: "Create a market research comparison table for {{variables.industry}}."
+variables:
+  industry: ""
+  competitors: ""
+  dimensions: positioning, pricing

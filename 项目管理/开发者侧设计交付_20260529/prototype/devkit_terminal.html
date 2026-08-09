@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DevKit 终端</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="side">
+      <div class="brand">DevKit CLI</div>
+      <nav class="nav">
+        <a href="index.html">原型首页</a>
+        <a href="saas_dashboard.html">SaaS 工作台</a>
+        <a href="devkit_terminal.html">DevKit 终端</a>
+        <a href="p05_run_trace_waterfall.html">P05 Trace</a>
+        <a href="devkit_check_report.html">Test 报告</a>
+        <a href="devkit_submit_result.html">Submit 结果</a>
+        <a href="saas_submission_detail.html">审核详情</a>
+      </nav>
+    </aside>
+    <main class="main">
+      <div class="top">
+        <div>
+          <div class="title">DevKit 执行面</div>
+          <div class="sub">命令链：trismind → login/offline → open/new → configure → run → test → submit</div>
+        </div>
+        <a class="btn warn" href="state_permission_blocked.html">查看权限拦截态</a>
+      </div>
+
+      <div class="card">
+        <h3>命令执行日志（示例）</h3>
+        <div class="code">$ trismind
+✓ mode: online
+✓ devkit v0.5.1 · agent core v0.8.2
+✓ IDE: VS Code connected
+
+> /open market-research-agent
+✓ project opened: /Users/dev/projects/market-research-agent
+
+> /configure
+✓ agent.yaml ready
+✓ test/ directory detected
+✓ mcp.github disabled · auth not bound
+
+> /run --session new --workspace ws_008 --workspace-mode append
+✓ session started
+trace: .trismind/runs/run_20260531_001/trace.jsonl
+
+> /test --all
+⚠ tests: 12 passed, 2 failed
+
+> /ai submit
+✓ suggested version: 0.1.1
+✓ suggested note prepared</div>
+      </div>
+
+      <div class="row" style="margin-top:12px">
+        <div class="card w6">
+          <h3>运行摘要</h3>
+          <ul>
+            <li>Mode：Online；离线时 submit/review status 不高亮。</li>
+            <li>Workspace：`ws_008` · append。</li>
+            <li>Session：new · context 0%。</li>
+            <li>命令输入：有效命令高亮；不存在或当前不可用的命令不高亮。</li>
+          </ul>
+        </div>
+        <div class="card w6">
+          <h3>下一步动作</h3>
+          <div class="flow">
+            <a class="btn" href="p05_run_trace_waterfall.html">查看 Trace 瀑布流</a>
+            <a class="btn" href="devkit_check_report.html">查看 Test 报告</a>
+            <a class="btn primary" href="devkit_submit_result.html">继续 Submit</a>
+            <a class="btn" href="state_error.html">模拟错误态</a>
+          </div>
+        </div>
+      </div>
+
+      <div class="footer-nav">
+        <a class="btn" href="saas_dashboard.html">返回工作台</a>
+        <a class="btn primary" href="p05_run_trace_waterfall.html">继续：Trace</a>
+      </div>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

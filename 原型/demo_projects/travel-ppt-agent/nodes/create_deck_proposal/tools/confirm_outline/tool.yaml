@@ -1,0 +1,10 @@
+# 私有 Tool 元数据（doc §9.6）
+id: confirm_outline
+name: Confirm Outline
+description: 以版本绑定方式让用户确认大纲
+timeout: 90s
+retryable: false
+hooks:
+  PreToolUse: []
+  PostToolUse: []
+  PostToolUseFailure: []

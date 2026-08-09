@@ -1,0 +1,16 @@
+# agents/prepare_trip_context/agent.yaml —— 执行 Agent 源定义（doc12 §9.2）
+id: prepare_trip_context
+name: Trip Context Preparer
+description: 解析客户材料并补充可核验的当前交通与安全信息，产出带来源登记的材料包。
+version: 1.0.0
+prompt: prompts/system.md          # 相对 Agent 目录
+requirements: prompts/requirements.md
+dod: prompts/dod.md
+policy: policy.yaml
+skills:
+  - ref: source_aware_writing
+tools:
+  - ref: web_search
+  - source: tools/parse_documents/tool.py
+knowledge:
+  - ref: travel_proposal_method

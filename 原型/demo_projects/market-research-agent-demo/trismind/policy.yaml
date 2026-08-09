@@ -1,0 +1,53 @@
+# Agent permission policy.
+# Values: auto_permissions / user_confirm / Allow
+default: auto_permissions
+
+capability_permissions:
+  agent.plan: auto_permissions
+  user.ask: allow
+  knowledge.read: allow
+  workspace.read: auto_permissions # 缺省
+  workspace.write: user_confirm
+  workspace.delete: deny
+  web.read: auto_permissions
+  ticket.create: user_confirm
+  external.delete: deny
+  sandbox.execute: deny
+
+network:
+  default: auto_permissions
+  deny_hosts:
+    - 169.254.169.254
+    - localhost
+    - 127.0.0.1
+    - 0.0.0.0
+  allow_hosts:
+    - api.github.com
+    - docs.github.com
+    - cursor.com
+    - github.com
+    - anthropic.com
+    - windsurf.com
+  methods:
+    default:
+      GET: allow
+      HEAD: allow
+      POST: deny
+      PUT: deny
+      PATCH: deny
+      DELETE: deny
+    hosts:
+      api.github.com:
+        GET: allow
+        HEAD: allow
+        POST: deny
+      github.com:
+        GET: allow
+        HEAD: allow
+        POST: user_confirm
+      cursor.com:
+        GET: allow
+        HEAD: allow
+        POST: deny
+ 
+

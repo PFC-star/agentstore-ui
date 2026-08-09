@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>审核备注</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="side">
+      <div class="brand">Review Notes</div>
+      <nav class="nav">
+        <a href="index.html">原型首页</a>
+        <a href="saas_dashboard.html">SaaS 工作台</a>
+        <a href="saas_feedback_inbox.html">审核备注</a>
+        <a href="devkit_terminal.html">DevKit 终端</a>
+        <a href="state_permission_blocked.html">权限拦截态</a>
+      </nav>
+    </aside>
+    <main class="main">
+      <div class="top">
+        <div>
+          <div class="title">审核备注 / 历史反馈</div>
+          <div class="sub">仅展示审核侧备注和历史问题，不提供 feedback replay 功能。</div>
+        </div>
+        <a class="btn primary" href="devkit_terminal.html">返回 DevKit 更新</a>
+      </div>
+
+      <div class="card">
+        <table class="list">
+          <thead><tr><th>Note</th><th>Agent版本</th><th>状态</th><th>摘要</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr><td>note_1092</td><td>0.1.1</td><td class="mid">needs_changes</td><td>MCP scope 描述不充分</td><td><a class="btn" href="saas_submission_detail.html">看详情</a></td></tr>
+            <tr><td>note_1091</td><td>0.1.0</td><td class="ok">resolved</td><td>权限声明文案歧义已修正</td><td><a class="btn" href="saas_submission_detail.html">看版本</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card" style="margin-top:12px">
+        <h3>备注详情（脱敏）</h3>
+        <div class="block">submission_id: sub_20260531_001 / 模块: mcp.github / 问题: issues:write scope 使用场景说明不足。</div>
+        <div class="flow"><span class="tag">queued</span><span class="tag">in_review</span><span class="tag">needs_changes</span><span class="tag">resolved</span></div>
+      </div>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

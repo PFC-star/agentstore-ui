@@ -1,0 +1,14 @@
+{
+  "records": [
+    {
+      "competitor": "Cursor",
+      "dimension": "positioning",
+      "claim": "AI-first code editor focused on developer productivity.",
+      "source_url": "https://cursor.com",
+      "confidence": "high"
+    }
+  ],
+  "output_dir": "workspace/output",
+  "basename": "market-research-export",
+  "format": "markdown_and_json"
+}

@@ -1,0 +1,25 @@
+steps:
+  - id: 1
+    type: retrieve
+    target: "knowledge:industry-overview"
+    note: "(top_k=6)"
+  - id: 2
+    type: tool
+    target: "market_research_exporter.prepare"
+    note: "region/vendor setup"
+  - id: 3
+    type: tool
+    target: "network.http.get"
+    note: "official pricing pages"
+  - id: 4
+    type: tool
+    target: "market_research_exporter.export_report"
+    note: "markdown/csv/evidence"
+  - id: 5
+    type: write
+    target: "reports/ai-coding-assistants.md + data/pricing.csv + evidence/sources.jsonl"
+    note: ""
+  - id: 6
+    type: validate
+    target: "tdc.fact_consistency"
+    note: "citations + no secret leak"

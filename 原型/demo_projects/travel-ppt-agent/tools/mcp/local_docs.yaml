@@ -1,0 +1,21 @@
+# 统一 MCP 配置示例：本地 server（type: local）
+# 本地通过 command/args 启动（也可用 docker_id 以容器方式启动）。
+name: local_docs
+type: local
+version: 1.0.0
+command: node
+args: ["./mcp/local-docs-server.js"]
+docker_id: ""
+cwd: .
+auth:
+  token_env: LOCAL_DOCS_MCP_TOKEN
+  env:
+    DOCS_ROOT: knowledge
+permissions:
+  local_docs.search: auto_permissions
+tools:
+  local_docs.search:
+    enabled: true
+    capabilities: [web.read]
+    control: auto_permissions
+    methods: [GET]

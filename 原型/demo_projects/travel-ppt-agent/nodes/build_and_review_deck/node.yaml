@@ -1,0 +1,16 @@
+# nodes/build_and_review_deck/node.yaml —— 执行 Node 源定义（doc12 §9.2）
+id: build_and_review_deck
+name: Deck Builder & Reviewer      # Picker/诊断显示名
+description: 按页面规格批量渲染 12 页 PPTX，并完成确定性与语义审核。
+version: 1.0.0                     # Node 源定义版本
+prompt: prompts/system.md          # 相对 Node 目录
+requirements: prompts/requirements.md
+dod: prompts/dod.md
+policy: policy.yaml
+skills:
+  - ref: ppt_information_design
+tools:
+  - source: tools/render_deck/tool.py
+  - source: tools/review_deck/tool.py
+knowledge:
+  - ref: brand_usage_rules

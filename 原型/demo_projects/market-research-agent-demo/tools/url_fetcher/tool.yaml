@@ -1,0 +1,29 @@
+# url_fetcher 是“证据抓取入口”：只抓取白名单中的官网/官方页面。
+name: url_fetcher
+kind: http
+version: 0.1.0
+description: Fetch allowlisted official product pages for evidence extraction.
+# capabilities 只声明能力，不声明权限控制。
+# 与 web_search 一样属于 web.read，但这里的域名白名单更窄。
+capabilities:
+  - web.read
+schema:
+  input:
+    # url 必须落在 network.allowed_hosts 允许的域名内。
+    url: string
+    # timeout_seconds 防止单个页面抓取卡住整个运行。
+    timeout_seconds: integer
+  output:
+    # status/content_type/text 是后续事实抽取和 evidence_log 的基础材料。
+    status: integer
+    content_type: string
+    text: string
+network:
+  # 只列出演示竞品所需的官方域名。
+  allowed_hosts:
+    - cursor.com
+    - github.com
+    - anthropic.com
+  methods: [GET]
+  rate_limit:
+    requests_per_minute: 20

@@ -1,0 +1,6 @@
+name: basic-ai-coding-assistants-4
+prompt: "Research {{variables.default_market}} and produce Basic Ai Coding Assistants 4."
+variables:
+  default_market: "AI coding assistants"
+  default_region: "US"
+  default_competitors: [Cursor, GitHub Copilot, Claude Code]

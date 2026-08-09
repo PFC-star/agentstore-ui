@@ -1,0 +1,769 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>P05 · Run Trace Waterfall (No Plan)</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #0f172a;
+      --panel-2: #111827;
+      --line: rgba(148, 163, 184, 0.2);
+      --text: #e5eefc;
+      --muted: #94a3b8;
+      --green: #34d399;
+      --yellow: #fbbf24;
+      --red: #f87171;
+      --blue: #60a5fa;
+      --cyan: #22d3ee;
+      --focus: rgba(96, 165, 250, 0.12);
+      --font: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(circle at left top, rgba(96, 165, 250, 0.08), transparent 24%),
+        linear-gradient(180deg, #09111f 0%, #0a1020 100%);
+      color: var(--text);
+      font-family: var(--font);
+      padding: 16px;
+    }
+
+    .terminal {
+      max-width: 1320px;
+      margin: 0 auto;
+      border: 1px solid var(--line);
+      background: rgba(15, 23, 42, 0.93);
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 18px 56px rgba(2, 6, 23, 0.45);
+    }
+
+    .topbar {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.02);
+      font-size: 12px;
+      color: var(--muted);
+      display: grid;
+      gap: 7px;
+    }
+
+    .line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+    .dots { display: inline-flex; gap: 7px; margin-right: 8px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; }
+    .dot.red { background: #fb7185; }
+    .dot.yellow { background: #facc15; }
+    .dot.green { background: #4ade80; }
+
+    .badge {
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-size: 11px;
+      color: var(--muted);
+      background: rgba(148, 163, 184, 0.06);
+    }
+
+    .badge.ok { color: #bbf7d0; border-color: rgba(52,211,153,.35); background: rgba(52,211,153,.12); }
+    .badge.warn { color: #fde68a; border-color: rgba(251,191,36,.35); background: rgba(251,191,36,.12); }
+
+    .filterbar {
+      border-bottom: 1px solid var(--line);
+      background: rgba(34, 211, 238, 0.05);
+      padding: 9px 12px;
+      font-size: 12px;
+      color: #bae6fd;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .main {
+      max-height: 74vh;
+      overflow: auto;
+      padding: 10px;
+      display: grid;
+      gap: 9px;
+      align-content: start;
+      outline: none;
+    }
+
+    .step {
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 12px;
+      overflow: hidden;
+      background: rgba(15, 23, 42, 0.62);
+    }
+
+    .step-header {
+      padding: 10px 12px;
+      display: grid;
+      gap: 5px;
+      background: rgba(255,255,255,0.02);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+    }
+
+    .step-title {
+      color: #dbeafe;
+      font-size: 12px;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .step-sub {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .op-item {
+      border-top: 1px dashed rgba(148, 163, 184, 0.18);
+      background: rgba(2, 6, 23, 0.25);
+    }
+
+    .op-summary {
+      display: grid;
+      grid-template-columns: 20px minmax(0, 1fr) auto;
+      gap: 8px;
+      align-items: center;
+      font-size: 12px;
+      padding: 9px 10px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .op-summary:hover { background: rgba(255, 255, 255, 0.03); }
+
+    .op-item.active > .op-summary {
+      background: linear-gradient(180deg, rgba(96,165,250,.12), rgba(96,165,250,.04));
+    }
+
+    .icon { text-align: center; color: var(--blue); }
+
+    .meta {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 3px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .status {
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-size: 11px;
+    }
+    .status.ok { color: #bbf7d0; border-color: rgba(52,211,153,.35); background: rgba(52,211,153,.12); }
+    .status.run { color: #bfdbfe; border-color: rgba(96,165,250,.35); background: rgba(96,165,250,.12); }
+    .status.err { color: #fecaca; border-color: rgba(248,113,113,.35); background: rgba(248,113,113,.12); }
+
+    .op-item.error {
+      border-left: 2px solid rgba(248,113,113,.7);
+    }
+
+    .op-detail {
+      display: none;
+      border-top: 1px solid rgba(148,163,184,.14);
+      padding: 10px;
+      gap: 8px;
+      background: rgba(2,6,23,.26);
+    }
+
+    .op-item.open .op-detail { display: grid; }
+
+    .detail-row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .detail-row b { color: var(--text); }
+
+    .section {
+      border: 1px dashed rgba(148,163,184,.26);
+      border-radius: 8px;
+      padding: 8px;
+      background: rgba(15,23,42,.52);
+    }
+
+    .section-title {
+      font-size: 11px;
+      color: var(--cyan);
+      margin-bottom: 6px;
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .section-content {
+      white-space: pre-wrap;
+      line-height: 1.55;
+      font-size: 12px;
+    }
+
+    .section.closed .section-content { display: none; }
+
+    .inputbar {
+      border-top: 1px solid var(--line);
+      background: rgba(7,12,24,.92);
+      padding: 10px;
+      display: grid;
+      gap: 7px;
+    }
+
+    .prompt-row { display: flex; align-items: center; gap: 10px; }
+    .prompt { color: var(--green); font-weight: 700; font-size: 12px; }
+
+    input {
+      width: 100%;
+      border: 1px solid var(--line);
+      background: rgba(2,6,23,.85);
+      color: var(--text);
+      border-radius: 8px;
+      font-family: var(--font);
+      font-size: 12px;
+      padding: 8px 10px;
+      outline: none;
+    }
+
+    input:focus {
+      border-color: rgba(96,165,250,.56);
+      box-shadow: 0 0 0 2px rgba(96,165,250,.16);
+    }
+
+    input.valid-command {
+      border-color: rgba(52,211,153,.55);
+      box-shadow: 0 0 0 2px rgba(52,211,153,.12);
+    }
+
+    input.invalid-command {
+      border-color: rgba(248,113,113,.55);
+      box-shadow: 0 0 0 2px rgba(248,113,113,.12);
+    }
+
+    .hint {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    a.link {
+      color: #93c5fd;
+      text-decoration: none;
+      border-bottom: 1px dotted rgba(147,197,253,.6);
+    }
+  </style>
+</head>
+<body>
+  <div class="terminal" role="application" aria-label="P05 no-plan trace waterfall terminal">
+    <header class="topbar">
+      <div class="line">
+        <span class="dots"><span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span></span>
+        <span>Agent DevKit · project: market-research-agent</span>
+      </div>
+      <div class="line">
+        <span class="badge ok">capability_mode: advanced</span>
+        <span class="badge ok">permission_profile: web_research</span>
+        <span class="badge warn">plan_mode: none</span>
+        <span class="badge ok">run_policy: balanced</span>
+        <span class="badge ok">workspace: ws_dev_042</span>
+        <span class="badge">run_id: run_20260529_001</span>
+      </div>
+      <div class="line">
+        <a class="link" href="index.html">返回导航</a>
+        <a class="link" href="devkit_check_report.html">下一步：Test</a>
+        <a class="link" id="tracePathLink" href=".trismind/runs/run_20260529_001/trace.jsonl" target="_blank">trace: .trismind/runs/run_20260529_001/trace.jsonl</a>
+      </div>
+    </header>
+
+    <div class="filterbar">
+      <span>🧭 Trace · No Plan · 固定 OP: session_start / prompt_rendered / knowledge_retrieval / skill_call / 工具名事件 / auth_event / user_interaction / permission_decision / tdc_decision</span>
+      <span>⌨️ ↑/↓ 选中 · Enter 打开OP · Esc 收起 · ←/→ section切换 · / 搜索 · n 下一项 · E 错误 · T 打开trace</span>
+    </div>
+
+    <main id="main" class="main" tabindex="0"></main>
+
+    <footer class="inputbar">
+      <div class="prompt-row">
+        <span class="prompt">devkit&gt;</span>
+        <input id="cmd" value="/search status=all" aria-label="command input" />
+      </div>
+      <div class="hint">
+        <span id="msg">ready · no-plan waterfall loaded</span>
+        <span>命令: `/search 关键词` `/error` `:open-trace` `:next-error` `:answer y|n|1|2|3`</span>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    const tracePath = '.trismind/runs/run_20260529_001/trace.jsonl';
+
+    const steps = [
+      {
+        title: '初始化会话',
+        ai: '建立运行上下文并加载策略',
+        ops: [
+          {
+            op: 'session_start', icon: '🚀', status: 'ok', time: '09:42:00.112', dur: '7ms',
+            summary: 'project=market-research-agent workspace=ws_dev_042',
+            sections: [
+              { title: 'CONTEXT', open: true, content: 'project: market-research-agent\ncapability_mode: advanced\npermission_profile: web_research\nplan_mode: none\nrun_policy: balanced\nworkspace: ws_dev_042\nquota_hint: 82%' },
+              { title: 'TRACE REF', open: false, content: `${tracePath}#event_00` }
+            ]
+          }
+        ]
+      },
+      {
+        title: '渲染 Agent 级 Prompt',
+        ai: '融合平台/企业/开发者/用户层约束',
+        ops: [
+          {
+            op: 'prompt_rendered', icon: '🧠', status: 'ok', time: '09:42:00.158', dur: '46ms',
+            summary: 'scope=agent layers=7 vars=5',
+            sections: [
+              { title: 'LAYERS APPLIED (V2)', open: true, content:
+`1) 平台根系统提示词
+你是平台托管的开发辅助 Agent。必须遵守安全红线、审计要求与合规边界。
+
+2) 企业治理提示词
+输出需可追溯证据来源；外部写操作需授权；不得输出企业敏感信息。
+
+3) 开发者Agent定义提示词
+你是竞品研究分析 Agent，输出结构化报告：Executive Summary / Competitors / Risks / Sources。
+
+4) Tool/Skill局部任务提示词
+(当前 agent 级未命中 skill 局部提示词)
+
+5) 用户全局偏好提示词
+中文输出、先结论后细节、风险单列。
+
+6) 用户Agent级定制提示词
+必须包含“商业可行性”章节，每条结论附证据标号。
+
+7) 本次用户任务提示词
+基于 workspace/input 与知识库生成 2026 AI IDE 竞品分析报告，写入 workspace/output/report.md。` },
+              { title: 'VARIABLES INJECTED', open: false, content: 'market_segment = "AI IDE"\noutput_lang = "zh-CN"\nrequired_sections = ["Executive Summary","Competitors","Risks","Sources"]\noutput_file = "workspace/output/report.md"\ncitation_required = true' },
+              { title: 'EFFECTIVE PROMPT SNAPSHOT', open: false, content: '...完整渲染文本（开发态可展开全文）...' },
+              { title: 'TRACE REF', open: false, content: `${tracePath}#event_01` }
+            ]
+          }
+        ]
+      },
+      {
+        title: '知识检索与证据构建',
+        ai: '检索索引源并获取可引用证据',
+        ops: [
+          {
+            op: 'knowledge_retrieval', icon: '📚', status: 'ok', time: '09:42:00.347', dur: '189ms',
+            summary: 'top_k=8 hits=6 citations=4',
+            sections: [
+              { title: 'QUERY & RETRIEVAL CONFIG', open: true, content: 'query: 2026 AI IDE 竞品格局、定价、治理能力差异\ntop_k: 8\nfilter: region=[cn,intl], freshness=12m\nrerank: true' },
+              { title: 'INDEXED SOURCES', open: false, content: 'knowledge/research/market_notes.md\nknowledge/research/pricing_snapshot_2026q1.md\nknowledge/research/governance_matrix.md\nworkspace/input/customer_feedback.csv\nworkspace/input/competitor_features.xlsx\nworkspace/input/internal_positioning.md' },
+              { title: 'HITS', open: false, content: '[1] source=market_notes.md chunk=mn_021 score=0.93\ncontent="企业采购更看重治理与可观测性..."\n\n[2] source=pricing_snapshot_2026q1.md chunk=ps_004 score=0.91\ncontent="Competitor-A: Pro $29, Enterprise $79..."\n\n[3] source=governance_matrix.md chunk=gm_013 score=0.88\ncontent="高风险动作默认 deny 或 user_confirm..."\n\n[4] source=customer_feedback.csv row=24 score=0.86\ncontent="反馈：风险章节缺失，引用不稳定..."' },
+              { title: 'CITATIONS', open: false, content: 'market_notes.md#section-2\npricing_snapshot_2026q1.md#table-1\ngovernance_matrix.md#R3-R4\ncustomer_feedback.csv#line-24' },
+              { title: 'TRACE REF', open: false, content: `${tracePath}#event_02` }
+            ]
+          }
+        ]
+      },
+      {
+        title: '触发技能并执行工具链',
+        ai: '进入 research_report 路径并完成外部/本地操作',
+        ops: [
+          {
+            op: 'skill_call', icon: '🧩', status: 'ok', time: '09:42:00.355', dur: '4ms',
+            summary: 'skill=research_report',
+            sections: [
+              { title: 'SKILL CALL', open: true, content: 'skill_name: research_report\ninvoke_note: 按报告模板组织证据、风险与来源' },
+              { title: 'TRACE REF', open: false, content: `${tracePath}#event_03` }
+            ]
+          },
+          {
+            op: 'prompt_rendered', icon: '🧠', status: 'ok', time: '09:42:00.388', dur: '33ms',
+            summary: 'scope=skill:research_report layers=7',
+            sections: [
+              { title: 'SKILL PROMPT LAYERS', open: true, content: 'scope: skill:research_report\n第4层命中: research_report/prompt.md\n其余层级按 V2 同步融合' },
+              { title: 'VARIABLES INJECTED', open: false, content: 'section_template=["Executive Summary","Competitors","Risks","Sources","商业可行性"]\ncitation_format="[S{n}]"\nmax_report_tokens=3200' },
+              { title: 'EFFECTIVE PROMPT SNAPSHOT', open: false, content: '...完整 skill 级渲染文本...' },
+              { title: 'TRACE REF', open: false, content: `${tracePath}#event_04` }
+            ]
+          },
+          {
+            op: 'builtin.web_search', icon: '🔎', status: 'ok', time: '09:42:01.000', dur: '612ms',
+            summary: 'web_search success',
+            sections: [
+              { title: 'TOOL & POLICY', open: true, content: 'tool_name: builtin.web_search\ntool_type: builtin\npolicy: capability=web.read, control=auto_permissions, risk=R1' },
+              { title: 'INPUT', open: false, content: '{\n  "query": "DevKit terminal trace governance best practices 2026",\n  "limit": 5,\n  "domains": ["official", "trusted_docs"],\n  "lang": "zh-CN"\n}' },
+              { title: 'OUTPUT', open: false, content: '[\n  {"title":"DevKit Terminal TUI Guidelines","url":"https://.../tui","score":0.92},\n  {"title":"Permission Profile Design","url":"https://.../policy","score":0.89},\n  {"title":"Trace Event Conventions","url":"https://.../trace","score":0.87}\n]' },
+              { title: 'SIDE EFFECTS', open: false, content: 'none' },
+              { title: 'TRACE REF', open: false, content: `${tracePath}#event_05` }
+            ]
+          },
+          {
+            op: 'mcp.github.create_issue', icon: '🌐', status: 'err', time: '09:42:01.058', dur: '58ms',
+            summary: 'create_issue failed: CONNECTION_REQUIRED',
+            sections: [
+              { title: 'TOOL & POLICY', open: true, content: 'tool_name: mcp.github.create_issue\ntool_type: mcp\npolicy: capability=ticket.create, control=user_confirm, risk=R3\nauth_ref: github.default (missing)' },
+              { title: 'INPUT', open: false, content: '{\n  "repo":"org/research",\n  "title":"Sync competitor analysis findings",\n  "labels":["agent","analysis","sync"]\n}' },
+              { title: 'ERROR', open: false, content: 'error_code: CONNECTION_REQUIRED\nmessage: github.default is not bound\nretryable: true\nfix_hint: /mcp auth github' },
+              { title: 'TRACE REF', open: false, content: `${tracePath}#event_06` }
+            ]
+          },
+          {
+            op: 'auth_event', icon: '🔐', status: 'ok', time: '09:42:01.073', dur: '15ms',
+            summary: 'github.default requires binding',
+            sections: [
+              { title: 'AUTH STATE', open: true, content: 'provider: GitHub\nauth_ref: github.default\nstate: required\nrequired_scopes=[issues:read, issues:write]\ncurrent_scopes=[]\nauth_url=https://auth.example.com/connect/github.default' },
+              { title: 'TRACE REF', open: false, content: `${tracePath}#event_07` }
+            ]
+          },
+          {
+            op: 'user_interaction', icon: '🙋', status: 'ok', time: '09:42:01.099', dur: '26ms',
+            summary: 'Q/A confirm_action => y (Allow once)',
+            sections: [
+              { title: 'DIALOG', open: true, content: 'Q: 是否打开浏览器完成 GitHub 授权？\noptions=[1) Allow once, 2) Deny]\ninput_hint: y/n 或 1/2\nA: y (Allow once)\ndecision_scope=current session' },
+              { title: 'TRACE REF', open: false, content: `${tracePath}#event_08` }
+            ]
+          },
+          {
+            op: 'permission_decision', icon: '🛡️', status: 'ok', time: '09:42:01.105', dur: '6ms',
+            summary: 'ticket.create => allow_once',
+            sections: [
+              { title: 'DECISION', open: true, content: 'target_tool=mcp.github.create_issue\ncapability=ticket.create\ncontrol=user_confirm\ndecision=allow_once\nreason=user confirmed authorization flow' },
+              { title: 'TRACE REF', open: false, content: `${tracePath}#event_09` }
+            ]
+          },
+          {
+            op: 'auth_event', icon: '🔐', status: 'ok', time: '09:42:01.439', dur: '334ms',
+            summary: 'github.default bound',
+            sections: [
+              { title: 'AUTH STATE', open: true, content: 'provider: GitHub\nauth_ref: github.default\nstate: bound\nrequired_scopes=[issues:read, issues:write]\ncurrent_scopes=[issues:read, issues:write]' },
+              { title: 'TRACE REF', open: false, content: `${tracePath}#event_10` }
+            ]
+          },
+          {
+            op: 'mcp.github.create_issue', icon: '🌐', status: 'ok', time: '09:42:01.730', dur: '291ms',
+            summary: 'create_issue success',
+            sections: [
+              { title: 'INPUT', open: true, content: '{\n  "repo":"org/research",\n  "title":"Sync competitor analysis findings",\n  "labels":["agent","analysis","sync"]\n}' },
+              { title: 'OUTPUT', open: false, content: '{\n  "issue_id": 1423,\n  "url": "https://github.com/org/research/issues/1423",\n  "state": "open"\n}' },
+              { title: 'SIDE EFFECTS', open: false, content: 'external_write: github.issue.create#1423' },
+              { title: 'TRACE REF', open: false, content: `${tracePath}#event_11` }
+            ]
+          },
+          {
+            op: 'builtin.workspace_file.write', icon: '✍️', status: 'ok', time: '09:42:01.878', dur: '148ms',
+            summary: 'workspace_file.write success',
+            sections: [
+              { title: 'TOOL & POLICY', open: true, content: 'tool_name: builtin.workspace_file.write\ntool_type: builtin\npolicy: capability=workspace.write, control=auto_permissions, risk=R2' },
+              { title: 'INPUT', open: false, content: '{\n  "path":"workspace/output/report.md",\n  "content":"# 2026 AI IDE 竞品分析报告\\n\\n## Executive Summary\\n...",\n  "overwrite": false\n}' },
+              { title: 'OUTPUT', open: false, content: '{\n  "written": true,\n  "path": "workspace/output/report.md",\n  "bytes": 18642,\n  "encoding": "utf-8",\n  "overwrite": false\n}' },
+              { title: 'SIDE EFFECTS', open: false, content: 'file_write: workspace/output/report.md' },
+              { title: 'TRACE REF', open: false, content: `${tracePath}#event_12` }
+            ]
+          }
+        ]
+      },
+      {
+        title: '可选治理决策',
+        ai: '交付前约束检查',
+        ops: [
+          {
+            op: 'tdc_decision', icon: '📏', status: 'ok', time: '09:42:01.896', dur: '18ms',
+            summary: 'factual_consistency => pass',
+            sections: [
+              { title: 'DECISION', open: true, content: 'constraint: factual_consistency\ndecision: pass\nreason: all major claims linked to citations\naction: none' },
+              { title: 'TRACE REF', open: false, content: `${tracePath}#event_13` }
+            ]
+          }
+        ]
+      }
+    ];
+
+    const main = document.getElementById('main');
+    const cmd = document.getElementById('cmd');
+    const msg = document.getElementById('msg');
+
+    let flat = [];
+    let active = 0;
+    let searchList = [];
+    let searchPos = 0;
+    let sectionCursor = 0;
+
+    function statusClass(s) {
+      if (s === 'ok') return 'ok';
+      if (s === 'err') return 'err';
+      return 'run';
+    }
+
+    function statusText(s) {
+      if (s === 'ok') return 'OK';
+      if (s === 'err') return 'ERROR';
+      if (s === 'run') return 'RUN';
+      return s.toUpperCase();
+    }
+
+    function buildFlat() {
+      flat = [];
+      steps.forEach((step, si) => {
+        step.ops.forEach((op, oi) => flat.push({ si, oi, step, op }));
+      });
+    }
+
+    function render() {
+      buildFlat();
+      main.innerHTML = '';
+
+      steps.forEach((step, si) => {
+        const stepEl = document.createElement('section');
+        stepEl.className = 'step';
+
+        stepEl.innerHTML = `
+          <div class="step-header">
+            <div class="step-title">🧱 [STEP] ${step.title}</div>
+            <div class="step-sub">AI_step_title: ${step.ai}</div>
+          </div>
+        `;
+
+        step.ops.forEach((op, oi) => {
+          const idx = flat.findIndex(x => x.si === si && x.oi === oi);
+          const opEl = document.createElement('article');
+          opEl.className = `op-item ${idx === active ? 'active ' : ''}${op.status === 'err' ? 'error ' : ''}`;
+          opEl.dataset.idx = idx;
+
+          const sections = op.sections.map((section, secIdx) => {
+            const isClosed = secIdx !== sectionCursor && !section.open;
+            return `
+              <div class="section ${isClosed ? 'closed' : ''}" data-sec="${secIdx}">
+                <div class="section-title" data-toggle-sec="${secIdx}">${isClosed ? '▸' : '▾'} ${section.title}</div>
+                <div class="section-content">${section.content}</div>
+              </div>
+            `;
+          }).join('');
+
+          opEl.innerHTML = `
+            <div class="op-summary" data-open-op="${idx}">
+              <div class="icon">${op.icon}</div>
+              <div>
+                <div>${op.op}</div>
+                <div class="meta">
+                  <span>🕒 ${op.time}</span>
+                  <span>⏱ ${op.dur}</span>
+                  <span>${op.summary}</span>
+                </div>
+              </div>
+              <span class="status ${statusClass(op.status)}">${statusText(op.status)}</span>
+            </div>
+            <div class="op-detail">
+              <div class="detail-row">
+                <span>trace_ref: <b>${tracePath}#event_${String(idx).padStart(2, '0')}</b></span>
+                <span>快捷键: <b>Enter</b> 展开/收起 · <b>←/→</b> section · <b>T</b> 打开trace · <b>E</b> 定位错误</span>
+              </div>
+              ${sections}
+            </div>
+          `;
+
+          const summaryEl = opEl.querySelector('.op-summary');
+          const detailEl = opEl.querySelector('.op-detail');
+
+          summaryEl.addEventListener('click', () => {
+            active = idx;
+            sectionCursor = 0;
+            opEl.classList.toggle('open');
+            render();
+            ensureVisible();
+            msg.textContent = `selected ${op.op} (${op.time})`;
+          });
+
+          opEl.querySelectorAll('[data-toggle-sec]').forEach(sec => {
+            sec.addEventListener('click', (e) => {
+              e.stopPropagation();
+              const secIdx = Number(sec.dataset.toggleSec);
+              sectionCursor = secIdx;
+              const secEl = sec.closest('.section');
+              secEl.classList.toggle('closed');
+              const closed = secEl.classList.contains('closed');
+              sec.textContent = `${closed ? '▸' : '▾'} ${op.sections[secIdx].title}`;
+            });
+          });
+
+          if (idx === active) opEl.classList.add('open');
+          stepEl.appendChild(opEl);
+        });
+
+        main.appendChild(stepEl);
+      });
+    }
+
+    function ensureVisible() {
+      const el = main.querySelector(`.op-item[data-idx="${active}"]`);
+      if (!el) return;
+      el.scrollIntoView({ block: 'nearest' });
+    }
+
+    function setActive(next) {
+      active = Math.max(0, Math.min(flat.length - 1, next));
+      sectionCursor = 0;
+      render();
+      ensureVisible();
+      const item = flat[active];
+      msg.textContent = `selected ${item.op.op} · ${item.op.time}`;
+    }
+
+    function toggleOpenCurrent() {
+      const el = main.querySelector(`.op-item[data-idx="${active}"]`);
+      if (!el) return;
+      el.classList.toggle('open');
+      msg.textContent = el.classList.contains('open') ? 'opened detail' : 'collapsed detail';
+    }
+
+    function closeCurrent() {
+      const el = main.querySelector(`.op-item[data-idx="${active}"]`);
+      if (!el) return;
+      el.classList.remove('open');
+      msg.textContent = 'collapsed detail';
+    }
+
+    function nextError() {
+      const errIndexes = flat.map((x, i) => x.op.status === 'err' ? i : -1).filter(i => i >= 0);
+      if (!errIndexes.length) return;
+      const next = errIndexes.find(i => i > active);
+      setActive(next == null ? errIndexes[0] : next);
+    }
+
+    function toggleSection(delta) {
+      const current = flat[active];
+      if (!current) return;
+      const max = current.op.sections.length - 1;
+      sectionCursor = Math.max(0, Math.min(max, sectionCursor + delta));
+      render();
+      ensureVisible();
+      msg.textContent = `section ${sectionCursor + 1}/${max + 1}: ${current.op.sections[sectionCursor].title}`;
+    }
+
+    function openTraceSource() {
+      msg.textContent = `open trace source: ${tracePath}`;
+      window.open(tracePath, '_blank');
+    }
+
+    function answerInteraction(choice) {
+      const normalized = String(choice || '').trim().toLowerCase();
+      const allowed = ['y', 'n', '1', '2', '3'];
+      if (!allowed.includes(normalized)) {
+        msg.textContent = `invalid answer: ${choice} (use y/n/1/2/3)`;
+        return;
+      }
+      msg.textContent = `user_interaction answer received: ${normalized}`;
+    }
+
+    function search(term) {
+      const q = term.trim().toLowerCase();
+      if (!q) return;
+      searchList = flat
+        .map((x, i) => ({ i, t: `${x.step.title} ${x.step.ai} ${x.op.op} ${x.op.summary} ${x.op.sections.map(s => s.content).join(' ')}`.toLowerCase() }))
+        .filter(x => x.t.includes(q))
+        .map(x => x.i);
+
+      if (!searchList.length) {
+        msg.textContent = `no match for: ${q}`;
+        return;
+      }
+
+      searchPos = 0;
+      setActive(searchList[0]);
+      msg.textContent = `search 1/${searchList.length}: ${q}`;
+    }
+
+    main.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); setActive(active + 1); return; }
+      if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); setActive(active - 1); return; }
+      if (e.key === 'Enter') { e.preventDefault(); toggleOpenCurrent(); return; }
+      if (e.key === 'Escape') { e.preventDefault(); closeCurrent(); return; }
+      if (e.key === 'ArrowRight') { e.preventDefault(); toggleSection(+1); return; }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); toggleSection(-1); return; }
+      if (e.key === 'T' || e.key === 't') { e.preventDefault(); openTraceSource(); return; }
+      if (e.key === 'E' || e.key === 'e') { e.preventDefault(); nextError(); return; }
+      if (e.key === '/') {
+        e.preventDefault();
+        cmd.focus();
+        cmd.setSelectionRange(0, cmd.value.length);
+        msg.textContent = 'search mode';
+        return;
+      }
+      if (e.key === 'n') {
+        e.preventDefault();
+        if (!searchList.length) return;
+        searchPos = (searchPos + 1) % searchList.length;
+        setActive(searchList[searchPos]);
+        msg.textContent = `search ${searchPos + 1}/${searchList.length}`;
+      }
+    });
+
+    const knownCommands = ['/search', '/error', ':open-trace', ':next-error', ':answer'];
+
+    function updateCommandHint() {
+      const value = cmd.value.trim();
+      cmd.classList.remove('valid-command', 'invalid-command');
+      if (!value) return;
+      const head = value.split(/\s+/)[0];
+      const isKnown = knownCommands.includes(head);
+      if (isKnown) {
+        cmd.classList.add('valid-command');
+        msg.textContent = `command available: ${head}`;
+      } else if (head.startsWith('/') || head.startsWith(':')) {
+        cmd.classList.add('invalid-command');
+        msg.textContent = `not a command in this context: ${head}`;
+      } else {
+        msg.textContent = 'plain text input; press Enter to run or use /search';
+      }
+    }
+
+    cmd.addEventListener('input', updateCommandHint);
+
+    cmd.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const value = cmd.value.trim();
+      if (!value) return;
+
+      if (value.startsWith('/search ')) {
+        search(value.slice(8));
+      } else if (value === '/error') {
+        nextError();
+      } else if (value === ':open-trace') {
+        openTraceSource();
+      } else if (value === ':next-error') {
+        nextError();
+      } else if (value.startsWith(':answer ')) {
+        answerInteraction(value.slice(8));
+      } else if (value.startsWith('/') || value.startsWith(':')) {
+        msg.textContent = `Command not found or unavailable here: ${value}`;
+      } else {
+        msg.textContent = `plain text ignored in NAV mode: ${value}`;
+      }
+      main.focus();
+    });
+
+    render();
+    main.focus();
+  </script>
+</body>
+</html>

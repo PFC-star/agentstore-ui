@@ -1,0 +1,137 @@
+# Complete Custom Tool example.
+#
+# 这是一个给开发者看的完整自定义工具模板，参考：
+# - 项目管理/devkit产品设计文档总纲V2.md §6.3.5 Custom Tool
+# - 项目管理/devkit产品交互设计.md §11.4 @tool 修饰器与 code-as-schema
+#
+# 设计原则：
+# - tool.yaml 是开发者查看工具契约的总览，不需要最小化。
+# - 分清“可编辑入口区”和“源码解析/CLI 生成区”。
+# - 生成区可以给开发者看，但不建议手改；要改 schema/能力/运行参数，先改 tool.py 再用 CLI 同步。
+# - 输入/输出 schema 从 @tool、函数签名、TypedDict、Literal 和 docstring 生成。
+# - workspace 挂载和权限控制不写在这里，分别由运行时和 trismind/policy.yaml 处理。
+
+# ==================== 开发者/CLI 编辑区 ====================
+
+id: market_research_exporter
+kind: custom
+
+# interpreter 声明运行解释器。
+# DevKit 可据此选择托管解释器、校验依赖和隔离运行环境。
+interpreter:
+  language: python
+  version: ">=3.11"
+  package_manager: pip
+
+# entry 是相对项目根的源码入口。
+entry: tools/market_research_exporter/tool.py
+
+# export 是被 DevKit 暴露为 callable 的函数。
+# 函数 schema 由 @tool + 类型注解 + docstring 生成。
+export:
+  - market_research_exporter.export_report
+
+# ==================== 源码解析 / CLI 生成区 ====================
+# 以下内容来自 tools/market_research_exporter/tool.py。
+# 开发者阅读它来理解工具契约；不要直接手改，否则会被 `/tool sync` 覆盖。
+
+# name/description 从 @tool(...) 解析。
+name: Market Research Exporter
+description: Export normalized market research records into Markdown and JSON artifacts.
+
+# version/author/license 由 CLI 初始化或发布流程维护。
+version: 0.1.0
+author: demo-team
+license: MIT
+
+# capabilities 从 @tool(..., capabilities=[...]) 解析。
+# 这里只声明能力，不写 allow/user_confirm/deny/auto_permissions。
+capabilities:
+  - workspace.write
+  - data.export
+
+# schema 从 export_report 函数签名、Annotated、TypedDict、Literal、默认值和 docstring 解析。
+schema:
+  input:
+    records:
+      type: array
+      required: true
+      description: Normalized market research records to export.
+      items:
+        type: object
+        required:
+          - competitor
+          - dimension
+          - claim
+          - source_url
+          - confidence
+        properties:
+          competitor:
+            type: string
+            description: Competitor or product name.
+          dimension:
+            type: string
+            description: Research dimension, such as positioning or pricing.
+          claim:
+            type: string
+            description: Normalized fact or claim extracted from evidence.
+          source_url:
+            type: string
+            description: Evidence URL used to support the claim.
+          confidence:
+            type: string
+            enum: [high, medium, low]
+            description: Confidence level assigned by the Agent.
+    output_dir:
+      type: string
+      required: false
+      default: workspace/output
+      description: Workspace-relative output directory under workspace/output.
+    basename:
+      type: string
+      required: false
+      default: market-research-export
+      description: Output filename prefix without extension.
+    format:
+      type: string
+      required: false
+      default: markdown_and_json
+      enum: [markdown_and_json]
+      description: Export format supported by this demo tool.
+  output:
+    type: object
+    required:
+      - ok
+      - markdown_path
+      - json_path
+      - record_count
+    properties:
+      ok:
+        type: boolean
+        description: Whether the export completed successfully.
+      markdown_path:
+        type: string
+        description: Workspace-relative Markdown artifact path.
+      json_path:
+        type: string
+        description: Workspace-relative JSON artifact path.
+      record_count:
+        type: integer
+        description: Number of records exported.
+
+# runtime 从 @tool(...) 解析。
+timeout: 30s
+audit_level: detailed
+retryable: false
+
+# errors 从 @tool(...) 的错误目录和 docstring Raises 解析。
+errors:
+  - code: INVALID_RECORDS
+    retryable: false
+    message: "Input records are empty or missing required fields."
+  - code: INVALID_OUTPUT_PATH
+    retryable: false
+    message: "Output path must stay under workspace/output."
+  - code: OUTPUT_EXISTS
+    retryable: false
+    message: "Output file already exists and overwrite is disabled."

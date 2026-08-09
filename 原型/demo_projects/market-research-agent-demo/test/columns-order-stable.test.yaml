@@ -1,0 +1,6 @@
+name: columns-order-stable
+description: Keep market report columns stable after review feedback.
+prompt: "Verify that {{variables.source}} keeps the default market research table column order."
+variables:
+  source: workspace/output/comparison-table.md
+  expected_columns: [Product, Positioning, Core features, Pricing, Differentiation, Official URL]

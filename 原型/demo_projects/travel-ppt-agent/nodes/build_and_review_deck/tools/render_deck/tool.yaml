@@ -1,0 +1,10 @@
+# 私有 Tool 元数据（doc §9.6）
+id: render_deck
+name: Render Deck
+description: 按页面规格批量渲染 PPTX
+timeout: 90s
+retryable: false
+hooks:
+  PreToolUse: []
+  PostToolUse: []
+  PostToolUseFailure: []

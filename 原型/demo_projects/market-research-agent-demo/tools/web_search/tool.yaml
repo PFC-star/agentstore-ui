@@ -1,0 +1,29 @@
+# web_search 是“发现资料入口”：用搜索 API 找到竞品官网、价格页、文档页等候选来源。
+name: web_search
+kind: http
+version: 0.1.0
+description: Search web pages for official competitor information.
+# capabilities 只声明能力，不声明权限控制。
+# web.read 的 allow/user_confirm/deny 由 trismind/policy.yaml 和 effective_policy 决定。
+capabilities:
+  - web.read
+schema:
+  input:
+    # q 是搜索关键词，例如“Cursor AI editor pricing”。
+    q: string
+    # count 控制返回多少条候选结果，避免把过多网页塞进后续检索。
+    count: integer
+    # market 用于指定搜索区域/语言，如 en-US 或 zh-CN。
+    market: string
+  output:
+    # hits 是搜索结果数组，通常包含标题、摘要、URL 等字段。
+    hits: array
+network:
+  # 只允许访问搜索 API 域名，不能用搜索工具绕过 url_fetcher 的官网白名单。
+  allowed_hosts:
+    - api.bing.microsoft.com
+    - www.googleapis.com
+  methods: [GET]
+  rate_limit:
+    # 限流用于审核外部 HTTP 工具是否受控。
+    requests_per_minute: 30

@@ -1,0 +1,50 @@
+# Progress
+
+## 2026-07-03
+
+- Confirmed target gap document exists and appears stable.
+- Confirmed working tree initially clean.
+- Created isolated branch `codex-devkit-gap-implementation-260703` after resolving sandbox permission issue.
+- Created planning directory and files.
+- Updated tests and implementation for first P0 batch.
+- Verified `./venv/bin/python -m devkit.tests.test_developer_journey` passes.
+- Implemented §23 workspace command set and strict run setup parsing/blocking.
+- Verified journey test passes after workspace/run batch.
+- User reported the gap document was updated; re-read `原型/DevKit_开发者旅程实现差异文档_20260703.md`.
+- Adjusted current batch back to expanded P0 items from the updated document.
+- Implemented full demo scaffold, strict `/new`/`/open`, and page prompt labels.
+- Verified `./venv/bin/python -m devkit.tests.test_developer_journey` passes after this batch.
+- Implemented stricter Knowledge add/reindex and Tool `@tool`/test input artifact behavior.
+- Verified py_compile and `./venv/bin/python -m devkit.tests.test_developer_journey` pass.
+- Implemented MCP config generation and Submit/Review id/network failure tests.
+- Verified `./venv/bin/python -m devkit.tests.test_developer_journey` passes.
+- Migrated remaining P3 expectations to §23-compatible project open, Tool/MCP, Prompt, Workspace, and config behavior.
+- Fixed page/run scope state:
+  - `/open <dir>` now derives the project identity from `metadata.yaml`.
+  - `/exit` in page scope returns to project scope instead of closing the project.
+  - `/tool mcp` opens the `MCP ▸` page scope.
+  - run setup and run completion keep `run:<session>` prompt label until the session is explicitly closed.
+- Tightened slash completion and `/help` to use scope allowlists:
+  - devkit scope hides project/run commands.
+  - run scope hides project/page commands such as `/sync`, `/submit`, `/test`, `/workspace`, `/tool`, `/prompt`, `/knowledge`, `/resume`.
+  - unavailable commands are omitted from dropdowns and from typo correction suggestions.
+  - legacy `/update` remains executable as a migration hint but is not listed in completion.
+- Implemented stricter `/run` argument validation:
+  - `/run --plan guided` emits `run.arg.invalid` with `none | locked | editable`.
+  - `/run --approval maybe` emits `run.arg.invalid` with `auto | confirm | all`.
+  - unknown flags emit `run.arg.invalid` instead of being ignored.
+- Updated R4 approval behavior:
+  - GitHub issue creation approval only offers `y/n/d`.
+  - session-scope answers `a/s/t` are rejected with `approval.rejected`.
+- Implemented Policy P1 batch:
+  - `/policy test <capability> --host <host> --method <HTTP_METHOD> --risk <R1-R4>` now parses host/method/risk.
+  - `ticket.create --host github.com --method POST` resolves to `decision user_confirm`.
+  - `mcp.github.create_issue --risk R4` emits `policy.test.blocked` and preserves per-action approval semantics.
+  - `policy validate` now checks method/control vocabularies and missing `mcp_policy_refs` in the prototype policy file.
+- Verified:
+  - `./venv/bin/python -m py_compile devkit/state.py devkit/app.py devkit/commands/handlers.py devkit/ui/completion.py devkit/tests/test_developer_journey.py devkit/tests/test_p1.py devkit/tests/test_p3.py`
+  - `./venv/bin/python -m devkit.tests.test_input`
+  - `./venv/bin/python -m devkit.tests.test_developer_journey`
+  - `./venv/bin/python -m devkit.tests.test_p1`
+  - `./venv/bin/python -m devkit.tests.test_p3`
+- Next: continue remaining expanded P1 items, especially Policy `test --host/--method/--risk`, built-in Editor scope, richer `/test new` templates, and docs cleanup, while avoiding unrelated document changes from other sessions.
