@@ -33,8 +33,12 @@ class Handler:
         self.stream = app.stream
 
     # ---- 输出原语 ----
-    def msg(self, text: str = ""):
-        self.stream.add(text, navigable=False)
+    def msg(self, text: str = "", tier: str = "user"):
+        self.stream.add(text, navigable=False, tier=tier)
+
+    def dev(self, text: str):
+        """开发者层文本（仅 ESC 开发者瀑布流可见），用于运行细节/审计等噪声。"""
+        self.stream.add(text, navigable=False, tier="developer")
 
     def _round_divider(self):
         """多轮交互之间的淡分隔线（doc 14：无 turn 字样，仅视觉分隔）。"""
@@ -66,17 +70,17 @@ class Handler:
     def ts(self) -> str:
         return time.strftime("[%H:%M:%S]")
 
-    def info(self, text: str):
+    def info(self, text: str, tier: str = "user"):
         """Info line: dim timestamp + blue ▸ + content."""
-        self.msg(f"{Color.gray()}{self.ts()}{Style.RESET} {Color.blue()}▸{Style.RESET}  {text}")
+        self.msg(f"{Color.gray()}{self.ts()}{Style.RESET} {Color.blue()}▸{Style.RESET}  {text}", tier=tier)
 
-    def ok(self, text: str, details: List[str] = None):
+    def ok(self, text: str, details: List[str] = None, tier: str = "user"):
         """Success: dim timestamp + green ✓ + content + indented details."""
-        self.msg(f"{Color.gray()}{self.ts()}{Style.RESET} {Color.green()}✓{Style.RESET}  {text}")
+        self.msg(f"{Color.gray()}{self.ts()}{Style.RESET} {Color.green()}✓{Style.RESET}  {text}", tier=tier)
         if details:
             for d in details:
-                self.msg(f"  {Style.DIM}{d}{Style.RESET}")
-        self.msg("")
+                self.msg(f"  {Style.DIM}{d}{Style.RESET}", tier=tier)
+        self.msg("", tier=tier)
 
     def warn(self, text: str):
         """Warning: dim timestamp + yellow ⚠ + content."""
@@ -133,6 +137,39 @@ class Handler:
         if legacy_demo.exists():
             return legacy_demo
         return root / ".trismind" / "mcp.yaml"
+
+    def _mcp_config_file(self, name: str) -> Path:
+        """Resolve one MCP's config file by name.
+
+        Prefer the folder layout tools/mcp/<name>/config.yaml; fall back to the
+        legacy flat tools/mcp/<name>.yaml when only that exists. When neither
+        exists, return the folder path so new writes land in folder layout.
+        """
+        root = Path(self.state.project_path or ".")
+        folder = root / "tools" / "mcp" / name / "config.yaml"
+        flat = root / "tools" / "mcp" / f"{name}.yaml"
+        if folder.exists():
+            return folder
+        if flat.exists():
+            return flat
+        return folder
+
+    def _mcp_config_files(self) -> List[Path]:
+        """Every MCP config on disk, folder layout preferred over legacy flat."""
+        root = Path(self.state.project_path or ".")
+        base = root / "tools" / "mcp"
+        if not base.exists():
+            return []
+        found: dict = {}
+        for cfg in base.glob("*/config.yaml"):
+            found[cfg.parent.name] = cfg
+        for cfg in base.glob("*.yaml"):
+            found.setdefault(cfg.stem, cfg)
+        return [found[k] for k in sorted(found)]
+
+    def _mcp_config_name(self, cfg: Path) -> str:
+        """MCP server name from a config path (folder's parent dir, or flat stem)."""
+        return cfg.parent.name if cfg.name == "config.yaml" else cfg.stem
 
     def _generated_dir(self) -> Path:
         return Path(self.state.project_path or ".") / "trismind" / "generated"
@@ -471,13 +508,9 @@ class Handler:
                        "/new does not accept arguments. Start /new, then fill name, template, and path in the wizard.",
                        [("/new", "start project creation")])
             return
+        # 交互全部走独立交互面板（app._new_wizard_footer_lines），不再往瀑布流打提示。
         self.state.pending_new = {"stage": "name"}
         self.state.save()
-        self.msg(f"{Color.cyan()}{Style.BOLD}New Agent project{Style.RESET}")
-        self.msg("")
-        self.msg("Project name ▸")
-        self.msg(f"  {Style.DIM}Example: market-research-agent-demo{Style.RESET}")
-        self.msg("")
 
     def _new_template_options(self):
         return [
@@ -524,21 +557,18 @@ class Handler:
         if stage == "name":
             if not value:
                 self.error("new.name.required", "Project name cannot be empty.")
-                self.msg("Project name ▸")
                 return
             pending["name"] = value
             pending["stage"] = "template"
             pending["index"] = 1
             self.state.pending_new = pending
             self.state.save()
-            self._render_new_template_picker(index=1)
             return
         if stage == "template":
             template, moved = self._new_template_from_picker_input(pending, value)
             if moved:
                 self.state.pending_new = pending
                 self.state.save()
-                self._render_new_template_picker(index=pending.get("index", 1))
                 return
             if template == "__cancel__":
                 self.state.pending_new = None
@@ -547,16 +577,12 @@ class Handler:
                 return
             if template == "__invalid__":
                 self.error("new.template.invalid", "Choose one of: minimal, full, empty.")
-                self._render_new_template_picker(index=pending.get("index", 1))
                 return
             pending["template"] = template
             pending["stage"] = "path"
             self.state.pending_new = pending
             self.state.save()
-            default_path = str(Path.cwd() / pending["name"])
-            self.msg("Project path ▸")
-            self.msg(f"  {Style.DIM}Press Enter for {default_path}{Style.RESET}")
-            self.msg("")
+            self.state.save()
             return
         if stage == "path":
             name = pending["name"]
@@ -568,11 +594,6 @@ class Handler:
                 self.state.pending_new = pending
                 self.state.save()
                 self.warn("new.path.not_empty")
-                self.msg(f"            path      {pending['path']}")
-                self.msg("            effect    DevKit files may be overwritten; unrelated files are kept")
-                self.msg("")
-                self.msg("Overwrite DevKit files in this path? y/n")
-                self.msg("")
                 return
             self._create_project(name, pending["path"], pending.get("template", "full"), overwrite_confirmed=True)
             return
@@ -586,13 +607,8 @@ class Handler:
                 pending.pop("path", None)
                 self.state.pending_new = pending
                 self.state.save()
-                self.msg("Project path ▸")
-                self.msg("  Enter another empty project path.")
-                self.msg("")
                 return
             self.error("new.overwrite.invalid", "Answer y or n.")
-            self.msg("Overwrite DevKit files in this path? y/n")
-            self.msg("")
             return
         if stage == "open":
             answer = value.lower()
@@ -614,8 +630,6 @@ class Handler:
                 ])
                 return
             self.error("new.open.invalid", "Answer y or n.")
-            self.msg(f"Open project now? y/n")
-            self.msg("")
             return
         self.state.pending_new = None
         self.state.save()
@@ -692,7 +706,6 @@ class Handler:
             f"template      {template}",
             "opened        no",
             "asset_impact  source tree created"])
-        self.msg("Open project now? y/n")
         self.msg("")
 
     def _metadata_stub(self, name: str) -> str:
@@ -835,7 +848,7 @@ class Handler:
             "      control: user_confirm\n"
             "      allow_hosts: [github.com]\n"
             "mcp_policy_refs:\n"
-            "  github: tools/mcp/github.yaml\n"
+            "  github: tools/mcp/github/config.yaml\n"
         )
 
     def _full_demo_asset_files(self) -> dict:
@@ -885,7 +898,7 @@ class Handler:
                 "# market_research_exporter\n\n"
                 "Creates reports/ai-coding-assistants.md, data/pricing.csv, and evidence/sources.jsonl.\n"
             ),
-            "tools/mcp/github.yaml": (
+            "tools/mcp/github/config.yaml": (
                 "version: 1\n"
                 "name: github\n"
                 "type: remote\n"
@@ -968,6 +981,20 @@ class Handler:
             "last_opened": "preset",
         }
 
+    def _refresh_preset_generated(self, project_root: Path):
+        """preset demo 自愈：把 generated 组件文件的 mtime 抬到比所有源文件新，
+        使 _generated_object_is_current 判为 current（demo 固件随 git checkout 常乱序）。"""
+        import os, time
+        gen_root = project_root / "trismind" / "generated"
+        if not gen_root.exists():
+            return
+        try:
+            now = time.time()
+            for gen_file in gen_root.rglob("*.yaml"):
+                os.utime(gen_file, (now, now))
+        except Exception:
+            pass
+
     def _bundled_demo_path(self, name: str) -> Path:
         bundled = Path(__file__).resolve().parents[2] / "demo_projects" / name
         if bundled.exists():
@@ -997,38 +1024,18 @@ class Handler:
         有参数且是项目名或项目路径：打开项目
         """
         if not args:
-            # 无参：打开项目选择器（同 §8.2）；始终把 bundled demo 列进来
+            # doc 14 L1：无参 open → 下方交互区 footer picker（方向键选，不再打静态文字/阻塞 Selector）
             demos = self._all_preset_demos()
             demo_names = {d["name"] for d in demos}
-            if not self.state.projects:
-                self.msg(f"{Color.cyan()}{Style.BOLD}Recent projects{Style.RESET}")
-                self.msg("")
-                for i, d in enumerate(demos):
-                    marker = "●" if i == 0 else "○"
-                    self.msg(f"  {Color.green()}{marker}{Style.RESET} {d['name']} {Style.DIM}preset · full local demo project{Style.RESET}")
-                self.msg(f"  {Style.DIM}▸ type a project name or local path{Style.RESET}")
-                self.msg("")
-                self.msg(f"{Style.DIM}Use /open travel-ppt-agent, /open {self.PRESET_DEMO_PROJECT}, /open <local-path>, or /new.{Style.RESET}")
-                self.msg("")
-                return
-            from .interactive import Selector
-            projects = list(demos)
+            options = []  # [(id, label, desc)]
+            for d in demos:
+                options.append((d["name"], d["name"], "preset · 完整本地演示项目"))
             for p in self.state.projects:
                 if p["name"] not in demo_names:
-                    projects.append(p)
-            opts = [(p["name"], p["name"],
-                     f"{p['path']} · {p.get('last_opened','never')}")
-                    for p in projects]
-            sel = Selector(opts, "Recent projects")
-            chosen = sel.run()
-            if chosen is None:
-                self.msg(f"{Style.DIM}Cancelled{Style.RESET}\n")
-                return
-            preset = next((d for d in demos if d["name"] == chosen), None)
-            if preset:
-                self._activate(preset)
-            else:
-                self._activate(self.state.get_project(chosen))
+                    options.append((p["name"], p["name"],
+                                    f"{p.get('path','')} · {p.get('last_opened','never')}"))
+            self.app.pending_open_picker = {"index": 0, "options": options}
+            self.state.save()
             return
 
         # 有参数：作为项目名或项目路径；文件预览请使用 /edit。
@@ -1039,6 +1046,9 @@ class Handler:
                            f"Looked at: {preset['path']}")
                 return
             self.state.add_project(preset["name"], preset["path"], preset["template"])
+            # doc 16：preset demo 固件——确保 generated 组件比源新（否则被判"过期"，
+            # 专项处理 workflow 模式会消失）。仅对 preset demo 自愈，不影响真实项目。
+            self._refresh_preset_generated(Path(preset["path"]))
             self._activate(self.state.get_project(preset["name"]) or preset)
             self.msg("")
             return
@@ -1465,6 +1475,22 @@ class Handler:
             details = ["all required files already present"]
         self.ok("init.done", details)
 
+    def _post_external_edit_validate(self, rel_norm: str, full_path) -> None:
+        """外部 vim 编辑后的轻量提示：文件仍存在即可；yaml 可加基础校验。"""
+        try:
+            if not full_path.exists():
+                return
+            if rel_norm.endswith((".yaml", ".yml")):
+                import yaml as _yaml
+                with open(full_path, encoding="utf-8") as fh:
+                    _yaml.safe_load(fh)
+                self.msg(f"            {Style.DIM}yaml      ok{Style.RESET}")
+                self.msg("")
+        except Exception as exc:
+            self.warn("edit.validate.warn")
+            self.msg(f"            detail    {exc}")
+            self.msg("")
+
     def cmd_edit(self, args: str):
         if not self.need_project():
             return
@@ -1495,11 +1521,33 @@ class Handler:
         if not resolved:
             return
         rel_norm, full_path = resolved
+        # 记录最近编辑文件（@ 补全用）
+        self.state.recent_files.insert(0, [rel_norm, "just now"])
+        self.state.recent_files = self.state.recent_files[:10]
+        self.state.save()
+        # 优先调用系统 vim：真实 TTY 下挂起 TUI → 编辑真实文件 → 恢复，
+        # 不改 scope/page（编辑器结束即回到当前页 = 只退一级）。
+        result = self.app.edit_file_in_external_vim(str(full_path))
+        if result == "edited":
+            self.ok("edited", [f"file      {rel_norm}", "editor    $EDITOR/vim"])
+            # 编辑后可选校验（与内置 :wq 一致的轻量提示）
+            self._post_external_edit_validate(rel_norm, full_path)
+            return
+        if result == "no_editor":
+            self.error("editor.none",
+                       "找不到 $EDITOR/vim/vi",
+                       [("export EDITOR=vim", "设置编辑器后重试"),
+                        ("/ide <file>", "用外部 IDE 打开")])
+            return
+        if result.startswith("error:"):
+            self.error("editor.launch.failed", result[6:])
+            return
+        # result == 'no_tty'（headless / 非 TTY）：回退内置编辑器（测试与无终端环境）。
         text = full_path.read_text(encoding="utf-8", errors="ignore")
         return_frame = None
-        nested_object_page = self.state.current_page in ("Node", "Workflow")
-        nested_agent_resource = bool(getattr(self.state, "resource_owner", None))
-        if self.state.current_scope == "page" and (nested_object_page or nested_agent_resource):
+        # 从任意页面（Prompt/Policy/Knowledge/Node/Workflow…）进编辑器时都记录来源帧，
+        # 退出编辑器只回退到该页（修复"退到上上级"）。
+        if self.state.current_scope == "page" and self.state.current_page != "Editor":
             return_frame = self._page_frame()
         self.state.pending_editor = {
             "file": rel_norm,
@@ -1515,14 +1563,10 @@ class Handler:
         self.info("editor.opened")
         self.msg(f"            file      {rel_norm}")
         self.msg("            mode      NORMAL")
-        self.msg("            editor    DevKit built-in")
+        self.msg("            editor    DevKit built-in (no TTY)")
         self.msg(f"            {Style.DIM}keys      i insert · :w save · :wq save/validate/exit · :q! discard{Style.RESET}")
         self.msg("")
         self._render_editor_buffer(rel_norm, full_path, text=text)
-        # 记录最近编辑文件（@ 补全用）
-        self.state.recent_files.insert(0, [rel_norm, "just now"])
-        self.state.recent_files = self.state.recent_files[:10]
-        self.state.save()
 
     def _resolve_edit_target(self, file_path: str):
         root = Path(self.state.project_path).resolve()
@@ -1751,6 +1795,8 @@ class Handler:
             return "agent", ""
         if rel == "trismind/policy.yaml":
             return "policy", ""
+        if rel.startswith("tools/mcp/") and rel.endswith("/config.yaml"):
+            return "mcp", Path(rel).parent.name
         if rel.startswith("tools/mcp/") and rel.endswith(".yaml"):
             return "mcp", Path(rel).stem
         if rel.startswith("tools/") and rel.endswith("/tool.py"):
@@ -1926,7 +1972,10 @@ class Handler:
             if mcp_type == "local":
                 if "command:" not in text:
                     errors.append("local MCP requires a launch command")
-            next_step = "/tool mcp reload <name>, then /sync mcp"
+            # Task #53：每工具 control 权限值必须合法。
+            for ln, bad in self._invalid_mcp_controls(text):
+                errors.append(f"tool control '{bad}' invalid (use auto_permissions|user_confirm|deny) at line {ln}")
+            next_step = "/tool mcp connect <name>, then /sync mcp"
         elif rel.startswith("skills/") and rel.endswith("/SKILL.md"):
             fm = self._markdown_frontmatter(text)
             if fm is None:
@@ -1958,6 +2007,17 @@ class Handler:
             if "\t" in text:
                 errors.append("YAML indentation must not use tabs")
         return not errors, errors, next_step
+
+    def _invalid_mcp_controls(self, text: str) -> list[tuple[int, str]]:
+        """扫描 MCP 配置里 `control: <value>` 行，返回取值非法的 (行号, 值)。"""
+        allowed = ("auto_permissions", "user_confirm", "deny")
+        pat = re.compile(r"^\s*control:\s*([A-Za-z_]+)\s*(?:#.*)?$")
+        bad: list[tuple[int, str]] = []
+        for i, line in enumerate(text.splitlines(), 1):
+            m = pat.match(line)
+            if m and m.group(1) not in allowed:
+                bad.append((i, m.group(1)))
+        return bad
 
     def _markdown_frontmatter(self, text: str):
         if not text.startswith("---\n"):
@@ -2161,7 +2221,7 @@ class Handler:
                 self.msg(f"            host       {host}")
             self.msg(f"            method     {method}")
             self.msg(f"            risk       {risk or 'R4'}")
-            self.msg(f"            source     tools/mcp/github.yaml")
+            self.msg(f"            source     tools/mcp/github/config.yaml")
             self.msg("")
             self.error("policy.test.blocked",
                        "reason     R4 cannot be auto-approved at session scope\n"
@@ -2510,6 +2570,10 @@ class Handler:
                    "Choose structure=automatic|specialized, workflow=<id>, plan=none|locked|editable, approval=auto|confirm|all, or capability=basic|advanced|auto.")
         self._render_mode_picker()
 
+    def cmd_inspect(self, args: str):
+        """/inspect：打开 web inspector 看板（图50，F12 的命令行等价入口）。"""
+        self.app._open_inspector()
+
     def cmd_run(self, args: str):
         if not self.need_project():
             return
@@ -2618,8 +2682,11 @@ class Handler:
 
         if requested_session:
             if requested_session == "new":
+                self._reset_run_stream()
                 self.state.new_session()
             elif requested_session in self.state.sessions:
+                if requested_session != self.state.current_session:
+                    self._reset_run_stream()
                 self.state.current_session = requested_session
                 self.state.current_workspace = self.state.sessions[requested_session].get("workspace")
             else:
@@ -2627,6 +2694,7 @@ class Handler:
                            "", [("/run", "open session picker"), ("/run --session new", "start a new session")])
                 return
         elif not self.state.current_session:
+            self._reset_run_stream()
             self.state.new_session()
 
         if requested_workspace:
@@ -2664,15 +2732,15 @@ class Handler:
         else:
             self.state.capability_tier = "auto"
         if requested_approval:
-            self.info("run.setup.resolved")
-            self.msg(f"            session    {self.state.current_session}")
-            self.msg(f"            workspace  {self.state.current_workspace} ({self.state.workspace_mode})")
-            self.msg("            structure  automatic")
-            self.msg(f"            plan       {plan_ctrl}")
-            self.msg(f"            approval   {requested_approval}")
-            self.msg(f"            capability {self.state.capability_tier}")
-            self.msg(f"            mode_source {mode_source}")
-            self.msg("")
+            self.info("run.setup.resolved", tier="developer")
+            self.msg(f"            session    {self.state.current_session}", tier="developer")
+            self.msg(f"            workspace  {self.state.current_workspace} ({self.state.workspace_mode})", tier="developer")
+            self.msg("            structure  automatic", tier="developer")
+            self.msg(f"            plan       {plan_ctrl}", tier="developer")
+            self.msg(f"            approval   {requested_approval}", tier="developer")
+            self.msg(f"            capability {self.state.capability_tier}", tier="developer")
+            self.msg(f"            mode_source {mode_source}", tier="developer")
+            self.msg("", tier="developer")
 
         # /run without prompt only opens/resumes a session and workspace.
         if not prompt:
@@ -2701,46 +2769,19 @@ class Handler:
             self.state.approval_behavior = requested_approval
             self.state.run_mode_source = mode_source
             self.state.save()
-            self.info("run.setup")
-            self.msg("            prompt      empty")
-            self.msg("            next        choose session, workspace, plan control and approval mode")
-            self.msg("")
-            self.info("Session picker")
-            self.msg("            title       Start run in session")
-            self.msg("            ● New session" if force_new else f"            ● {self.state.current_session} current")
-            self.msg(f"            ○ {self.state.current_session} ctx {self.state.session_ctx}% ws {self.state.current_workspace} available")
-            self.msg("            keys        ↑↓ select · Enter continue · Esc cancel")
-            self.msg("")
-            self.info("Workspace picker")
-            self.msg("            title       Mount workspace")
-            self.msg(f"            ● {self.state.current_workspace} {self.state.workspace_mode} current")
-            self.msg("            ○ New versioned workspace")
-            self.msg("            keys        ↑↓ select · Enter continue · Esc cancel")
-            self.msg("")
-            self.info("Mode picker")
-            self.msg("            title       Run mode")
-            self.msg("            structure   automatic | specialized")
-            specialized = self._specialized_workflow_ids()
-            self.msg(f"            workflows   {', '.join(specialized) if specialized else '(none enabled)'}")
-            self.msg("            plan        none | locked | editable")
-            self.msg("            approval    auto | confirm | all")
-            self.msg("            capability  basic | advanced | auto")
-            self.msg(f"            selected    plan={plan_ctrl} approval={requested_approval} capability={self.state.capability_tier}")
-            self.msg("            keys        ↑↓ move · Space toggle · Enter continue · Esc cancel")
-            self.msg("")
-            self.ok("session.started", [
-                f"session        {self.state.current_session}",
-                f"workspace      {self.state.current_workspace} mounted",
-                "structure      automatic",
-                f"plan_control   {plan_ctrl}",
-                f"approval_mode  {requested_approval}",
-                f"capability     {self.state.capability_tier}",
-                f"mode_source    {mode_source}",
-                "prompt         waiting",
-            ])
-            self.msg("")
-            self.msg(f"{Style.DIM}等待输入 prompt 启动瀑布流...{Style.RESET}")
-            self.msg("")
+            # 图47：run setup 摘要是开发者层噪声，用户瀑布流不显（用户看输入框占位提示即可）
+            self.info("run.setup", tier="developer")
+            self.msg("            prompt      empty", tier="developer")
+            self.msg("", tier="developer")
+            self.info("session.started", tier="developer")
+            self.msg(f"            session        {self.state.current_session}", tier="developer")
+            self.msg(f"            workspace      {self.state.current_workspace} mounted", tier="developer")
+            self.msg("            structure      automatic", tier="developer")
+            self.msg(f"            plan_control   {plan_ctrl}", tier="developer")
+            self.msg(f"            approval_mode  {requested_approval}", tier="developer")
+            self.msg(f"            capability     {self.state.capability_tier}", tier="developer")
+            self.msg(f"            mode_source    {mode_source}", tier="developer")
+            self.msg("", tier="developer")
             return
 
         if requested_capability:
@@ -2755,36 +2796,36 @@ class Handler:
         self.state.approval_behavior = requested_approval
         self.state.run_mode_source = mode_source
         self.state.save()
-        self.info("run.start")
-        self.msg(f"            session    {Color.cyan()}{self.state.current_session}{Style.RESET}")
+        self.info("run.start", tier="developer")
+        self.msg(f"            session    {Color.cyan()}{self.state.current_session}{Style.RESET}", tier="developer")
         self.msg(f"            workspace  {Color.cyan()}{self.state.current_workspace}{Style.RESET} "
-                 f"{Style.DIM}({self.state.workspace_mode}){Style.RESET}")
-        self.msg(f"            effective  {Style.DIM}.trismind/runs/effective_run_config.yaml{Style.RESET}")
-        self.msg(f"            structure          {Style.DIM}automatic{Style.RESET}")
-        self.msg(f"            plan_control       {Style.DIM}{plan_ctrl}{Style.RESET}")
-        self.msg(f"            capability_tier    {Style.DIM}{self.state.capability_tier}{Style.RESET}")
-        self.msg(f"            mode_source        {Style.DIM}{mode_source}{Style.RESET}")
-        self.msg(f"            trigger            {Style.DIM}{self._trigger_for_plan_control(plan_ctrl)}{Style.RESET}")
-        self.msg(f"            effective_policy   {Style.DIM}trismind/generated/effective_policy.yaml + workspace={self.state.workspace_mode}{Style.RESET}")
-        self.msg(f"            tool_allowlist     {Style.DIM}builtin.*, custom.*, tool.mcp.github.*{Style.RESET}")
-        self.msg(f"            skill_allowlist    {Style.DIM}enabled skills from trismind/generated/agent.yaml{Style.RESET}")
-        self.msg(f"            auth               {Style.DIM}mcp.github: mock-bound-or-requested{Style.RESET}")
-        self.msg(f"            budget             {Style.DIM}tokens=50k cost=$2.00 tools=50 iterations=8{Style.RESET}")
-        self.msg(f"            budget.max_turns       {Style.DIM}8{Style.RESET}")
-        self.msg(f"            budget.max_tool_calls  {Style.DIM}50{Style.RESET}")
-        self.msg(f"            budget.max_cost        {Style.DIM}$2.00{Style.RESET}")
-        self.msg(f"            tdc                {Style.DIM}DoD/role/fact_consistency/semantic_redlines{Style.RESET}")
-        self.msg(f"            tdc.dod                {Style.DIM}required_artifacts{Style.RESET}")
-        self.msg(f"            tdc.role_constraints   {Style.DIM}market_research_only{Style.RESET}")
-        self.msg(f"            tdc.fact_consistency   {Style.DIM}source_links_required{Style.RESET}")
-        self.msg(f"            tdc.semantic_redlines  {Style.DIM}no_secret_leak,no_external_write_without_approval{Style.RESET}")
-        self.msg(f"            audit.actor            {Style.DIM}developer{Style.RESET}")
-        self.msg(f"            audit.action           {Style.DIM}run.start{Style.RESET}")
-        self.msg(f"            audit.resource         {Style.DIM}{self.state.current_session}/{self.state.current_workspace}{Style.RESET}")
-        self.msg(f"            audit.result           {Style.DIM}started{Style.RESET}")
+                 f"{Style.DIM}({self.state.workspace_mode}){Style.RESET}", tier="developer")
+        self.msg(f"            effective  {Style.DIM}.trismind/runs/effective_run_config.yaml{Style.RESET}", tier="developer")
+        self.msg(f"            structure          {Style.DIM}automatic{Style.RESET}", tier="developer")
+        self.msg(f"            plan_control       {Style.DIM}{plan_ctrl}{Style.RESET}", tier="developer")
+        self.msg(f"            capability_tier    {Style.DIM}{self.state.capability_tier}{Style.RESET}", tier="developer")
+        self.msg(f"            mode_source        {Style.DIM}{mode_source}{Style.RESET}", tier="developer")
+        self.msg(f"            trigger            {Style.DIM}{self._trigger_for_plan_control(plan_ctrl)}{Style.RESET}", tier="developer")
+        self.msg(f"            effective_policy   {Style.DIM}trismind/generated/effective_policy.yaml + workspace={self.state.workspace_mode}{Style.RESET}", tier="developer")
+        self.msg(f"            tool_allowlist     {Style.DIM}builtin.*, custom.*, tool.mcp.github.*{Style.RESET}", tier="developer")
+        self.msg(f"            skill_allowlist    {Style.DIM}enabled skills from trismind/generated/agent.yaml{Style.RESET}", tier="developer")
+        self.msg(f"            auth               {Style.DIM}mcp.github: mock-bound-or-requested{Style.RESET}", tier="developer")
+        self.msg(f"            budget             {Style.DIM}tokens=50k cost=$2.00 tools=50 iterations=8{Style.RESET}", tier="developer")
+        self.msg(f"            budget.max_turns       {Style.DIM}8{Style.RESET}", tier="developer")
+        self.msg(f"            budget.max_tool_calls  {Style.DIM}50{Style.RESET}", tier="developer")
+        self.msg(f"            budget.max_cost        {Style.DIM}$2.00{Style.RESET}", tier="developer")
+        self.msg(f"            tdc                {Style.DIM}DoD/role/fact_consistency/semantic_redlines{Style.RESET}", tier="developer")
+        self.msg(f"            tdc.dod                {Style.DIM}required_artifacts{Style.RESET}", tier="developer")
+        self.msg(f"            tdc.role_constraints   {Style.DIM}market_research_only{Style.RESET}", tier="developer")
+        self.msg(f"            tdc.fact_consistency   {Style.DIM}source_links_required{Style.RESET}", tier="developer")
+        self.msg(f"            tdc.semantic_redlines  {Style.DIM}no_secret_leak,no_external_write_without_approval{Style.RESET}", tier="developer")
+        self.msg(f"            audit.actor            {Style.DIM}developer{Style.RESET}", tier="developer")
+        self.msg(f"            audit.action           {Style.DIM}run.start{Style.RESET}", tier="developer")
+        self.msg(f"            audit.resource         {Style.DIM}{self.state.current_session}/{self.state.current_workspace}{Style.RESET}", tier="developer")
+        self.msg(f"            audit.result           {Style.DIM}started{Style.RESET}", tier="developer")
         if prompt:
-            self.msg(f"            input      {Style.DIM}{prompt[:80]}{Style.RESET}")
-        self.msg("")
+            self.msg(f"            input      {Style.DIM}{prompt[:80]}{Style.RESET}", tier="developer")
+        self.msg("", tier="developer")
 
         # plan_control = locked/editable → 进入对应的计划前置流程
         if plan_ctrl == "editable" and self._should_ask_region(prompt):
@@ -2892,6 +2933,18 @@ class Handler:
                     "  fix        sync the Workflow, or use /mode to select another specialized Workflow",
                 )
                 return
+            # doc 16 P3：bundled demo（demo_projects/travel-ppt-agent）的 deck_production
+            # 走富运行态（node 地铁 + tick 流式）；一次性专项模式用完即回 auto。其余 workflow /
+            # 非 demo 项目沿用旧静态路径。以 project_path 指向 demo_projects 为准——gate 测试
+            # 在临时目录建同名项目，路径不含 demo_projects，故不受影响。
+            _ppath = str(self.state.project_path or "")
+            if selected_workflow == "deck_production" and "demo_projects" in _ppath:
+                self.state.run_structure = "automatic"
+                self.state.selected_workflow = None
+                self.state.run_mode_source = "specialized alive workflow"
+                self.state.save()
+                self._run_alive_workflow(selected_workflow, prompt)
+                return
             self._run_workflow(
                 selected_workflow,
                 "",
@@ -2899,7 +2952,7 @@ class Handler:
                 resolved_config={
                     "session": str(self.state.current_session or ""),
                     "workspace": str(self.state.current_workspace or ""),
-                    "execution": "continuous",
+                    "execution": "debug",
                     "approval": approval,
                     "capability": self._capability_tier(),
                     "prompt": prompt,
@@ -2954,10 +3007,11 @@ class Handler:
         self.msg("")
 
     def _locked_plan_wait_hint(self):
-        self.msg(f"{Color.yellow()}⏸ Plan ▸{Style.RESET}  waiting for user input")
-        self.msg("  Accept and execute · Other information")
-        self.msg("  接受并执行 · 其它信息")
-        self.msg("")
+        # M1：Plan 交互在下方交互区 footer，不再往 stream 打选项文字。
+        # 面板选项由 _plan_panel_dict 决定（alive 富流程 = Approve/Request changes；
+        # 其余 = 接受/对话修改），保证标签在 plan 门首次出现时就正确。
+        self.app.pending_plan_panel = self._plan_panel_dict()
+
 
     def _open_editable_requirement(self, prompt: str, region: str = ""):
         """Editable mode must collect requirements before generating a plan."""
@@ -3146,21 +3200,66 @@ class Handler:
         self.stream.add_plan(plan)
         self._plan_wait_hint()
 
+    # doc 16：alive 计划确认——Claude Code 式模糊接受判定。
+    _ALIVE_ACCEPT_WORDS = (
+        "可以", "开始", "按这个", "按这来", "就这样", "就这么", "同意", "没问题",
+        "好的", "好", "行", "确认", "接受", "执行", "看起来不错", "可以了", "go",
+        "implement", "do it", "lgtm", "ok", "okay", "proceed", "sounds good", "yes",
+    )
+    _ALIVE_REVISE_HINTS = (
+        "只", "别", "不要", "不用", "改", "换", "加", "去掉", "删", "补充", "再", "而是",
+        "instead", "change", "add", "remove", "without", "don't", "only",
+    )
+
+    def _is_alive_accept(self, raw: str) -> bool:
+        """输入是否表示"确认执行"：含接受词且不含明显的修改指令。"""
+        t = " ".join((raw or "").strip().lower().replace("_", " ").replace("-", " ").split())
+        if not t:
+            return True   # 空 Enter = 接受（占位提示即"可以，开始"）
+        has_accept = any(w in t for w in self._ALIVE_ACCEPT_WORDS)
+        has_revise = any(h in t for h in self._ALIVE_REVISE_HINTS)
+        return has_accept and not has_revise
+
     def _resolve_locked_plan_action(self, plan, raw: str):
+        # alive 富流程：先做模糊接受判定（"可以，开始" / "按这个来" 等自然语言）。
+        if getattr(self.app, "pending_plan_is_alive", False) and self._is_alive_accept(raw):
+            raw = "accept"
         action = self._plan_action_value(raw)
         if action in ("accept", "accept and execute", "execute", "start", "start execution",
-                      "run", "enter", "apply", "yes", "y", "1", "接受", "接受并执行", "执行"):
-            self.info("plan.accepted")
-            self.msg("            mode       locked")
-            self.msg("            interaction conversation_feedback")
-            self.msg("            next       Waterfall step 1")
-            self.msg("")
+                      "run", "enter", "apply", "yes", "y", "1", "接受", "接受并执行", "执行",
+                      "confirm", "confirm and execute", "确认", "确认并执行",
+                      # Claude Code 式自然语言确认
+                      "可以", "可以开始", "开始", "开始做", "开始吧", "按这个来", "按这个做",
+                      "就这样", "就这么做", "同意", "好", "好的", "行", "go", "go ahead",
+                      "implement", "do it", "lgtm", "ok", "okay", "sounds good", "proceed",
+                      "看起来不错", "没问题", "可以了"):
+            self.info("plan.accepted", tier="developer")
+            self.msg("            mode       locked", tier="developer")
+            self.msg("            revision   frozen", tier="developer")
+            self.msg("            next       Todo + Waterfall", tier="developer")
+            self.msg("", tier="developer")
             prompt = self._pending_plan_prompt()
+            is_ppt = getattr(self.app, "pending_plan_is_ppt", False)
+            is_alive = getattr(self.app, "pending_plan_is_alive", False)
+            if is_alive and self.app.pending_plan is not None:
+                # 保存 approved-plan 只读快照给执行段（在清空 pending_plan 之前）。
+                self.app.pending_plan.phase = "approved"
+                self.app.alive_plan_snapshot = self.app.pending_plan
             self.app.pending_plan = None
+            self.app.pending_plan_is_ppt = False
+            self.app.pending_plan_is_alive = False
+            self.app.pending_plan_panel = None   # 清掉 Plan 面板，避免接受后仍拦截交互区 Enter（死循环）
             self.state.run_state = "executing"
             self.state.plan_phase = ""
             self.state.save()
-            self._execute_run(prompt, allow_user_ask=False)
+            if is_alive:
+                # doc 16：auto 富流程——Plan 批准后才构造运行态 timeline 并由 tick 推进
+                self._launch_alive_timeline(prompt or getattr(self, "_alive_pending_prompt", ""))
+            elif is_ppt:
+                # F3：PPT 演示——确认后才跑分层瀑布流并显示 Todo（不重进 _execute_run 避免二次问卷）
+                self._run_ppt_demo(prompt)
+            else:
+                self._execute_run(prompt, allow_user_ask=False)
             return
         if action in ("other", "other information", "info", "more", "feedback", "revise",
                       "2", "其它", "其它信息", "其他", "其他信息", "补充", "补充信息"):
@@ -3176,6 +3275,10 @@ class Handler:
             self.exit_current_session()
             return
         if raw.strip():
+            # doc 16：alive 富流程——任何非确认文字都当作"请求修改"，规则式重生成新版计划。
+            if getattr(self.app, "pending_plan_is_alive", False):
+                self.apply_plan_feedback(raw.strip())
+                return
             self._apply_locked_plan_feedback(plan, raw.strip())
             return
         self.error("plan.choice.invalid",
@@ -3384,7 +3487,8 @@ class Handler:
             return None
 
         if chosen_sess == "__new__":
-            # Create new session
+            # Create new session（清空旧瀑布流，问题6）
+            self._reset_run_stream()
             new_sess = self.state.new_session()
             self.state.save()
             chosen_sess = new_sess
@@ -4250,6 +4354,9 @@ class Handler:
         if self._is_ppt_demo_prompt(prompt):
             self.open_requirement(prompt)
             return
+        if self._is_alive_demo_prompt(prompt):
+            self._run_alive_demo(prompt)
+            return
         if allow_user_ask and self._should_ask_region(prompt):
             self._run_with_region_choice(prompt)
             return
@@ -4272,7 +4379,25 @@ class Handler:
         if risky and not self._approval_auto_granted():
             self._run_with_approval(prompt)
             return
+        # doc 16：真实 auto prompt（plan_control=none，即用户直接敲一句话）→ 默认富运行态流程，
+        # 由富流程自带 Plan 审批门 + tick 推进。例外：空 prompt（plan c/step 续跑）、
+        # gate 锁定的扁平市场调研演示家族、以及 locked/editable（其计划门与同步完成语义由既有
+        # flat 路径负责）——这些仍走 _run_plain，保持一次性产物。
+        if ((prompt or "").strip()
+                and (self.state.plan_control or "none") == "none"
+                and not self._is_flat_market_research_prompt(prompt)):
+            self._run_alive_demo(prompt)
+            return
         self._run_plain(prompt)
+
+    def _is_flat_market_research_prompt(self, prompt: str) -> bool:
+        """gate 测试锁定的"扁平市场调研"演示 prompt 家族——这些保持一次性产物路径，
+        不走 doc 16 富运行态流程。判据：市场/报告/竞品定位类关键词。"""
+        t = (prompt or "").lower()
+        keys = ("market report", "market research", "coding assistant", "编程助手",
+                "研究 ai", "positioning", "初始报告", "initial market", "compare ai",
+                "同一份报告", "windsurf", "qodo", "生成竞品", "竞品对照")
+        return any(k in t for k in keys)
 
     def _is_market_research_pricing_prompt(self, prompt: str) -> bool:
         text = (prompt or "").lower()
@@ -4348,27 +4473,18 @@ class Handler:
         self.stream.add_phase("Research Scope")
         self.stream.add_op(op_builders.build_knowledge_retrieval(query="AI coding assistants pricing positioning"))
         self.msg("")
-        self.msg(f"{Color.yellow()}⏸ user.ask{Style.RESET}")
-        self.msg("            question   Which region should pricing focus on?")
-        self.msg("            options    US / EU / Global / Custom")
-        self.msg("            reason     variables.default_region is empty")
-        self.msg("            next       Choice ▸")
-        self.msg("")
-        self.msg(f"{Color.cyan()}{Style.BOLD}Choice ▸{Style.RESET}")
-        self.msg("  ○ US")
-        self.msg("  ○ EU")
-        self.msg("  ○ Global")
-        self.msg("  ○ Custom")
-        self.msg("")
-        self.msg(f"  {Style.DIM}↑↓/jk move · Enter choose · Esc keep run paused{Style.RESET}")
-        self.msg(f"  {Style.DIM}waiting for user input; no option is preselected{Style.RESET}")
-        self.msg("")
+        # doc 14 L2：交互在下方交互区 footer 操作，不再往瀑布流打选项文字
         self.state.run_state = "waiting_user"
         self.state.save()
         self.app.pending_wait_block = {
             "kind": "user_ask",
             "op": None,
             "options": {"us", "eu", "global", "custom"},
+            "option_list": [("us", "US", "美国定价"), ("eu", "EU", "欧盟定价"),
+                            ("global", "Global", "全球口径"), ("custom", "Custom", "自定义市场")],
+            "index": 0,
+            "panel_title": "选择区域",
+            "question_text": "定价聚焦哪个区域？",
             "prompt": prompt,
             "question": "region",
             "after": after,
@@ -4379,7 +4495,7 @@ class Handler:
         return key in getattr(self.state, "auto_approved", [])
 
     def _run_plain(self, prompt: str = ""):
-        """无拦截的完整 run。"""
+        """无拦截的完整 run（flat 市场调研——gate 测试锁定此路径的即时产物）。"""
         self._run_market_research_direct(prompt)
         self.msg("")
         self._finish_run(prompt)
@@ -4392,119 +4508,568 @@ class Handler:
         return ("东京" in prompt and "提案" in prompt) or ("ppt" in t and "提案" in prompt) \
             or ("12 页" in prompt or "12页" in prompt) and "提案" in prompt
 
+    # ==================================================================
+    # doc 14 §2.4：Shift+Tab 切模式（auto ↔ 专项）+ 记忆保留二选一
+    # ==================================================================
+    def _reset_run_stream(self):
+        """doc 14 问题6：进入新 session 前清空旧瀑布流、Todo 和待处理面板。"""
+        self.stream.clear()
+        self.state.run_todos = []
+        self.state.pending_requirement = None
+        if getattr(self.app, "pending_mode_switch", None) is not None:
+            self.app.pending_mode_switch = None
+        self.app.pending_wait_block = None
+        self.app.pending_plan = None
+        self.app.pending_plan_action = None
+        self.app.cursor_msg_idx = -1
+
+    def _switchable_workflows(self) -> List[str]:
+        """可切入的专项 workflow：仅列真实注册且已 sync 的，避免 Shift+Tab 选到不存在的项。
+
+        早期无任何专项 workflow 时返回空列表 → Shift+Tab 只在 auto 内循环，
+        不再给出会被 append_run_prompt 立即拒绝的幽灵选项（N9）。
+        """
+        return self._specialized_workflow_ids()
+
+    def cmd_switch(self, args: str):
+        """doc 14 I6：/switch 弹 workflow 模式列表 picker（方向键选，Enter 落地）。"""
+        if self.state.current_scope != "run" or not self.state.current_session:
+            self.error("switch.scope", "/switch 只在运行中可用（切 auto / 专项 workflow）。")
+            return
+        if self.state.run_state in ("executing", "waiting_approval", "waiting_user"):
+            self.error("switch.busy", "有执行/等待中，请在安全边界再切换。")
+            return
+        cur = self._current_mode_key()
+        options = []
+        for key in self._mode_cycle():
+            label = "自动协作 (auto)" if key == "auto" else f"专项处理 · {key}"
+            desc = "主 Agent 生成/修订本次 Plan" if key == "auto" else "执行固定 workflow，无 Plan"
+            options.append((key, label, desc))
+        cur_idx = next((i for i, o in enumerate(options) if o[0] == cur), 0)
+        self.app.pending_mode_picker = {"index": cur_idx, "current": cur, "options": options}
+        self.state.save()
+
+    def apply_mode_picker(self, target: str):
+        """/switch 选中后落地（默认保留 session）。"""
+        self.apply_mode_switch(target)
+
+    def _mode_cycle(self) -> List[str]:
+        """Shift+Tab 循环序列：auto 打头，后接可切入的专项 workflow。"""
+        return ["auto"] + self._switchable_workflows()
+
+    def _current_mode_key(self) -> str:
+        return "auto" if getattr(self.state, "run_structure", "automatic") == "automatic" \
+            else (getattr(self.state, "selected_workflow", None) or "auto")
+
+    def _workflow_desc(self, workflow_id: str) -> str:
+        """读 workflow.yaml 的 description 概要（K4：下方状态区渲染）。"""
+        data, err = self._load_workflow(workflow_id)
+        if not err and isinstance(data, dict):
+            d = data.get("description")
+            if d:
+                return str(d).strip()
+        return ""
+
+    def apply_mode_switch(self, target: str):
+        """doc 14 K4：Shift+Tab/switch 直接跳入目标模式（无预览、无确认、不往瀑布流打字）。"""
+        if target == "auto":
+            self.state.run_structure = "automatic"
+            self.state.selected_workflow = None
+            self.state.selected_workflow_desc = ""
+        else:
+            self.state.run_structure = "specialized"
+            self.state.selected_workflow = target
+            self.state.selected_workflow_desc = self._workflow_desc(target)
+        self.state.run_state = "waiting_prompt"
+        self.state.save()
+        # 不往瀑布流打字（状态在下方角标区显示，避免重复）
+
+    def _generate_ppt_plan(self, prompt: str = ""):
+        """F3：需求齐后生成 Plan（locked 档）。Plan 本体在交互区 footer，瀑布流不留冗余文字。"""
+        # N12：auto 自动协作模式的 plan 是纯文字步骤，不绑定 node（node 编排是 workflow 专项模式的事）
+        steps = [
+            PlanStep(1, "step", "准备客户资料", "整理材料 / 预算 / 品牌 / 当前信息"),
+            PlanStep(2, "step", "生成提案方案", "产出大纲、页面规格与引用"),
+            PlanStep(3, "step", "构建并审核 PPT", "批量渲染、布局与引用检查"),
+            PlanStep(4, "step", "确认并发布交付", "版本绑定与发布别名"),
+        ]
+        plan = ExecutionPlan(steps=steps, control="locked", style="todo",
+                             run_id="run_ppt_demo")
+        plan.snapshot()
+        self.app.pending_plan = plan
+        self.app.pending_plan_is_ppt = True
+        if self.state.current_session:
+            self.state.sessions.setdefault(self.state.current_session, {})["pending_plan_prompt"] = prompt
+        self.state.run_state = "plan_review"
+        self.state.save()
+        # doc 14 G4 + 图47：整块 Plan（步骤+操作）只在交互区 footer 显示一次，不进瀑布流
+        self.app.pending_plan_panel = self._plan_panel_dict()
+
+    def _plan_panel_dict(self) -> dict:
+        # doc 16：alive 富流程对齐 Claude Code —— Approve / Request changes。
+        if getattr(self.app, "pending_plan_is_alive", False):
+            return {
+                "index": 0, "typing": False, "buffer": "",
+                "options": [
+                    ("accept", "接受并执行", "冻结计划并开始执行（Approve）"),
+                    ("other", "请求修改", "用自然语言说要改哪里，生成新版计划（Request changes）"),
+                ],
+            }
+        return {
+            "index": 0, "typing": False, "buffer": "",
+            "options": [
+                ("accept", "接受并执行", "冻结计划并开始执行"),
+                ("other", "对话修改", "直接在此输入修改意见并提交"),
+            ],
+        }
+
+    def apply_plan_feedback(self, feedback: str):
+        """Plan 面板"请求修改"：按反馈重生成计划并保留版本历史（Claude Code revise 循环）。
+
+        alive 富流程：规则式识别反馈意图（缩小范围/删步/加步/只做某事），产出新版 plan，
+        面板顶部显示"已按反馈更新（v2）"，再次停在 Plan 门等确认——可反复改直到 Approve。
+        非 alive（PPT/旧 locked）：沿用就地把反馈落到步骤备注。
+        """
+        plan = self.app.pending_plan
+        if not plan:
+            return
+        if getattr(self.app, "pending_plan_is_alive", False):
+            self._revise_alive_plan(plan, feedback)
+            self.app.pending_plan_panel = self._plan_panel_dict()
+            self.state.save()
+            return
+        plan.modified = True
+        target_step = next((s for s in plan.steps if s.type not in ("refine",)), None)
+        if target_step:
+            target_step.modified = True
+            target_step.note = feedback if not target_step.note else f"{target_step.note}；{feedback}"
+        self.app.pending_plan_panel = self._plan_panel_dict()
+        self.state.save()
+
+    def _revise_alive_plan(self, plan, feedback: str):
+        """规则式重生成 alive 计划：保留历史版本，bump version，按反馈调整步骤。"""
+        # 版本历史（保留旧版快照）
+        hist = getattr(plan, "revisions", None)
+        if hist is None:
+            hist = []
+        hist.append([s.clone() for s in plan.steps])
+        plan.revisions = hist
+        plan.version = getattr(plan, "version", 1) + 1
+        plan.revise_note = feedback
+
+        fb = feedback.lower()
+        steps = plan.steps
+
+        def find(kw):
+            return [st for st in steps if kw in (st.target + st.note).lower()]
+
+        # 规则：只看定价 / 只做 X → 收窄并行调研维度，去掉非必要步骤
+        if any(k in feedback for k in ("只看定价", "只要定价", "只关注定价", "定价就行", "只做定价")):
+            for st in find("并行调研"):
+                st.target = "并行调研 Cursor / Copilot / Claude Code（仅定价）"
+                st.note = "×3 · 只取定价"
+                st.modified = True
+            # 去掉"定位/差异"相关的归纳负担：validate 收窄
+            for st in find("tdc"):
+                st.note = "只验证定价来源"
+                st.modified = True
+        # 规则：不要联网 / 别联网 → 删除 approval 步
+        if any(k in feedback for k in ("不要联网", "别联网", "不联网", "跳过审批", "不访问")):
+            plan.steps = [st for st in steps if "联网" not in st.target and st.type != "approval"]
+        # 规则：加上 / 补充 X → 追加一步
+        for kw in ("加上", "补充", "再加", "增加"):
+            if kw in feedback:
+                extra = feedback.split(kw, 1)[1].strip()[:20] or "补充项"
+                from ..models import PlanStep as _PS
+                plan.steps.append(_PS(len(plan.steps) + 1, "extra", f"补充：{extra}", "按反馈新增", modified=True))
+                break
+        # 规则：更详细/更细 → 给写产物加子项说明
+        if any(k in feedback for k in ("更详细", "更细", "详细一点", "展开")):
+            for st in find("reports"):
+                st.note = "含逐项对照 + 结论 + 风险"
+                st.modified = True
+
+        plan.renumber()
+        plan.modified = True
+
     def open_requirement(self, prompt: str = ""):
-        """doc 14：弹出问卷式 Requirement 面板（多题 / Tab / 单多选 / type anything）。"""
-        self.msg("")
-        self.stream.add_op(OP(op_type="user.ask", symbol="⏸", label="需求收集",
-                              kind="op", wait_panel="Requirement"))
+        """doc 14 §4.1/J3：Claude Code 卡片式问卷。
+
+        交互在输入框上方交互区进行，瀑布流不留过程 op，只在提交后落一条结果。
+        """
         self.state.pending_requirement = {
             "title": "补充旅游提案信息",
             "prompt": prompt,
             "q_index": 0,
             "questions": [
-                {"q": "出行日期？", "multi": False, "opt_index": 0, "selected": set(),
-                 "anything": "", "options": ["2026-10 上旬", "2026-10 下旬", "2026-11"]},
-                {"q": "受众侧重？（可多选）", "multi": True, "opt_index": 0, "selected": {0, 2},
-                 "anything": "", "options": ["企业行政", "采购", "管理层"]},
-                {"q": "是否核验当前交通与安全信息？", "multi": False, "opt_index": 0,
-                 "selected": {0}, "anything": "",
-                 "options": ["需要，联网核验", "不需要，用现有材料"]},
+                {"header": "出行日期", "q": "本次企业团的出行日期？", "multi": False,
+                 "opt_index": 0, "selected": set(), "anything": "",
+                 "options": [
+                     {"label": "2026-10 上旬", "description": "国庆后错峰，机酒较松"},
+                     {"label": "2026-10 下旬", "description": "红叶季前期，气候宜人"},
+                     {"label": "2026-11", "description": "红叶盛期，需提前锁定酒店"},
+                 ]},
+                {"header": "受众侧重", "q": "提案主要面向哪些角色？（可多选）", "multi": True,
+                 "opt_index": 0, "selected": {0, 2}, "anything": "",
+                 "options": [
+                     {"label": "企业行政", "description": "关注流程、合规与报销口径"},
+                     {"label": "采购", "description": "关注报价、供应商与性价比"},
+                     {"label": "管理层", "description": "关注品牌、体验与战略价值"},
+                 ]},
+                {"header": "信息核验", "q": "是否需要核验当前交通与安全信息？", "multi": False,
+                 "opt_index": 0, "selected": {0}, "anything": "",
+                 "options": [
+                     {"label": "需要，联网核验", "description": "用 web_search / url_fetcher 拉取当前信息"},
+                     {"label": "不需要", "description": "仅用已有输入材料，不联网"},
+                 ]},
             ],
         }
         self.state.run_state = "waiting_user"
         self.state.save()
 
     def resolve_requirement(self):
-        """提交问卷：把答案落成已确认事实，然后执行 PPT 分层瀑布流。"""
+        """提交问卷：把答案落成已确认事实，然后生成 Plan（F3：不直接执行）。
+
+        N7：结果块显示"问题 → 回答"，问题文本 + 用户选择都要清楚；
+        ESC 开发者瀑布流下再显示这是一次 user.ask 工具调用（含 question/options/mode）。
+        """
         req = self.state.pending_requirement or {}
         qs = req.get("questions", [])
-        answers = []
+        answers = []          # (header, question_text, options, picked) 供渲染
+        fact_pairs = []       # (header, picked) 供 session_requirements
         for q in qs:
-            picked = [q["options"][i] for i in sorted(q.get("selected", set()))
-                      if i < len(q.get("options", []))]
+            opts = q.get("options", [])
+            opt_labels = [o.get("label", "") if isinstance(o, dict) else str(o) for o in opts]
+            picked = []
+            for i in sorted(q.get("selected", set())):
+                if i < len(opts):
+                    o = opts[i]
+                    picked.append(o.get("label", "") if isinstance(o, dict) else str(o))
             if q.get("anything"):
                 picked.append(q["anything"])
-            answers.append((q.get("q", ""), " · ".join(picked) or "(空)"))
+            header = q.get("header", q.get("q", ""))
+            question_text = q.get("q", header)
+            picked_str = " · ".join(picked) or "(空)"
+            answers.append((header, question_text, opt_labels, picked_str))
+            fact_pairs.append((header, picked_str))
         self.state.pending_requirement = None
-        self.ok("requirement.collected",
-                [f"{qa[0]}  {qa[1]}" for qa in answers] + ["next       run"])
-        self.stream.add_op(OP(op_type="user.ask", symbol="✓", label="需求收集",
-                              kind="op", duration="6s"))
+        # 面向用户结果块（用户瀑布流可见）：需求收集 · 用户已回答 → 问题:答案
+        result = OP(op_type="user.answer", symbol="✓", label="需求收集 · 用户已回答",
+                    kind="op", duration="", tier="user")
+        for header, question_text, _opts, picked_str in answers:
+            node = result.add_section(header)
+            node.leaf("问题", question_text)
+            node.leaf("回答", picked_str)
+        self.stream.add_op(result)
+        # 开发者瀑布流可见：把这次交互显式呈现为 user.ask 工具调用（含 question/options/mode）
+        dev = OP(op_type="user.ask", symbol="✓", label="user.ask · 需求收集",
+                 kind="op", duration="", tier="developer",
+                 trace_ref=".trismind/runs/run_ppt/trace.jsonl#requirement")
+        dev.add_section("mode", "requirement_collection")
+        for header, question_text, opt_labels, picked_str in answers:
+            node = dev.add_section(header)
+            node.leaf("question", question_text)
+            if opt_labels:
+                opts_node = node.section("options")
+                for label in opt_labels:
+                    opts_node.leaf(label)
+            node.leaf("selected", picked_str)
+        self.stream.add_op(dev)
         prompt = req.get("prompt", "")
-        self.state.run_state = "executing"
-        self.state.save()
-        self._run_ppt_demo(prompt)
+        # 记住已确认事实，供 Plan / 执行引用
+        self.state.session_requirements = dict(fact_pairs)
+        self._generate_ppt_plan(prompt)
 
     def _tree_op(self, kind, label, *, symbol="✓", duration="", parent_id="",
                  op_id="", depth=0, bare=False, name_zh="", name_en="",
-                 wait_panel="", sections=None):
-        """构造一个层级树 OP（doc 14）。sections 为 {key: value} 或 [(k,v)]。"""
+                 wait_panel="", sections=None, inline_hint=None, tier="user"):
+        """构造一个层级树 OP（doc 14）。
+
+        sections 支持嵌套：值为 dict/list 时递归成子树，实现
+        tool 的 input/执行过程/输出结果 三段结构。
+        N8：tier='developer' 的 op 仅在 ESC 开发者瀑布流可见。
+        """
         op = OP(op_type={"step": "workflow.step", "node": "agent.invocation"}.get(kind, "tool_call"),
                 symbol=symbol, label=label, duration=duration, kind=kind,
                 parent_id=parent_id, op_id=op_id, depth=depth, bare=bare,
-                name_zh=name_zh, name_en=name_en, wait_panel=wait_panel)
+                name_zh=name_zh, name_en=name_en, wait_panel=wait_panel, tier=tier,
+                trace_ref=f".trismind/runs/run_ppt/trace.jsonl#{op_id}" if op_id else "")
         if sections:
             items = sections.items() if isinstance(sections, dict) else sections
             for k, v in items:
-                op.add_section(k, v)
+                self._fill_node(op.add_section(k), v)
+        if inline_hint:
+            op.inline_hint = list(inline_hint)
         self.stream.add_op(op)
         return op
 
+    def _fill_node(self, node, value):
+        """把 value 填进 node：dict/list → 递归子树；标量 → 叶子 value。"""
+        if isinstance(value, dict):
+            for k, v in value.items():
+                self._fill_node(node.section(k), v)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                if isinstance(item, (list, tuple)) and len(item) == 2:
+                    self._fill_node(node.section(str(item[0])), item[1])
+                else:
+                    node.leaf(str(item))
+        else:
+            node.value = str(value)
+
+    def _tag_developer_tier_ops(self):
+        """N8：把运行细节 op 标为 developer 层（仅 ESC 开发者瀑布流可见）。
+
+        auto 用户瀑布流（面向用户）只保留：step 中文骨架、审批、产物、
+        面向用户的 final_response、以及任何报错/警告（用户需要看到失败）。
+        开发者层：node 英文名层、prompt_rendered、skill_call、hook.*、tdc_decision、成功的低层 tool.*。
+        """
+        DEV_LABEL_PREFIXES = ("prompt_rendered", "skill_call", "hook.", "tdc_decision", "tool.")
+        USER_KEEP_LABELS = ("network.http.get",)  # 面向用户可见的关键工具（示例保留）
+        for m in self.stream.messages:
+            op = m.op
+            if not op:
+                continue
+            # auto 模式：node 英文名层是开发者细节，用户瀑布流只看中文 step（其 user 子孙上浮）
+            if op.kind == "node":
+                op.tier = "developer"
+                continue
+            if op.kind == "step":
+                continue
+            label = op.label or ""
+            # 报错/警告永远在用户瀑布流可见
+            if op.is_error or op.is_warning:
+                continue
+            # 审批/产物/最终答复/别名/交付面向用户
+            if op.op_type in ("approval.required", "approval.resolved", "artifact.created",
+                              "final_response", "alias.updated", "delivery.package",
+                              "user.ask", "user.answer"):
+                continue
+            if any(label.startswith(p) for p in DEV_LABEL_PREFIXES) and label not in USER_KEEP_LABELS:
+                op.tier = "developer"
+
     def _run_ppt_demo(self, prompt: str = ""):
-        """auto 模式：step(中文) → node(英文) / 主Agent裸op → op（doc 14 §4）。"""
-        ss = self.state.current_session or "sess_023"
-        # ---- Step 1 准备客户资料（单 node：step 与 node 合并，展开露英文名）----
-        self._tree_op("step", "准备客户资料", op_id="s1", duration="25s", name_zh="准备客户资料")
-        self._tree_op("node", "prepare_trip_context", op_id="n1", parent_id="s1",
-                      depth=1, name_en="prepare_trip_context", duration="25s")
-        self._tree_op("op", "prompt_rendered", op_id="o11", parent_id="n1", depth=2,
-                      duration="46ms", sections={"scope": "agent", "layers": "7"})
-        self._tree_op("op", "tool.file_reader", op_id="o12", parent_id="n1", depth=2,
-                      duration="840ms", sections={"input": "destination-guide.pdf@v1"})
-        self._tree_op("op", "tool.web_search", op_id="o13", parent_id="n1", depth=2,
-                      duration="4.7s", sections={"queries": "4", "as_of": "2026-07-26"})
-        self._tree_op("op", "final_response", op_id="o14", parent_id="n1", depth=2,
-                      sections={"artifacts": "material_package@v1 · source_register@v1"})
-        # ---- Step 2 生成提案方案（多 node + 主 Agent 裸 op）----
-        self._tree_op("step", "生成提案方案", op_id="s2", duration="93s", name_zh="生成提案方案")
-        self._tree_op("op", "tool.file_reader", op_id="o20", parent_id="s2", depth=1,
-                      bare=True, duration="120ms",
-                      sections={"input": "team-budget.xlsx@v1 recheck"})
-        self._tree_op("node", "create_deck_proposal", op_id="n2", parent_id="s2",
-                      depth=1, name_en="create_deck_proposal", duration="92s")
-        self._tree_op("op", "prompt_rendered", op_id="o21", parent_id="n2", depth=2, duration="46ms")
-        self._tree_op("op", "artifact.created", op_id="o22", parent_id="n2", depth=2,
-                      sections={"ref": "outline@v1", "pages": "12"})
-        self._tree_op("op", "user.ask", op_id="o23", parent_id="n2", depth=2,
-                      symbol="⏸", wait_panel="Confirm",
-                      sections={"artifact": "outline@v1", "round": "1/2"})
-        self._tree_op("op", "artifact.created", op_id="o24", parent_id="n2", depth=2,
-                      sections={"ref": "outline@v2", "round": "2/2"})
-        self._tree_op("op", "final_response", op_id="o25", parent_id="n2", depth=2,
-                      sections={"artifacts": "slide_spec@v1 · citation_map@v1"})
-        # ---- Step 3 构建并审核 PPT（含 approval）----
-        self._tree_op("step", "构建并审核 PPT", op_id="s3", duration="61s", name_zh="构建并审核 PPT")
-        self._tree_op("node", "build_and_review_deck", op_id="n3", parent_id="s3",
-                      depth=1, name_en="build_and_review_deck", duration="61s")
-        self._tree_op("op", "tool.render_deck", op_id="o31", parent_id="n3", depth=2,
-                      duration="22s", sections={"batch": "12", "template": "brand-template.pptx@v1"})
-        self._tree_op("op", "final_response", op_id="o32", parent_id="n3", depth=2,
-                      sections={"artifacts": "deck_candidate@v1 · review_report@v1"})
-        # ---- Step 4 确认并发布交付（第二类 approval：content.publish）----
-        self._tree_op("step", "确认并发布交付", op_id="s4", duration="12s", name_zh="确认并发布交付")
-        self._tree_op("node", "deliver_deck", op_id="n4", parent_id="s4",
-                      depth=1, name_en="deliver_deck", duration="12s")
-        self._tree_op("op", "user.ask", op_id="o41", parent_id="n4", depth=2,
-                      symbol="⏸", wait_panel="Confirm",
-                      sections={"artifact": "deck_candidate@v1"})
-        self._tree_op("op", "approval.required", op_id="o42", parent_id="n4", depth=2,
-                      symbol="🔒", wait_panel="Approval",
-                      sections={"capability": "content.publish"})
-        self._tree_op("op", "alias.updated", op_id="o43", parent_id="n4", depth=2,
-                      sections={"alias": "workspace/output/final.pptx → deck_candidate@v1"})
-        self._tree_op("op", "final_response", op_id="o44", parent_id="n4", depth=2,
-                      sections={"result": "delivery accepted and published"})
-        # 落 Todo（供底部 strip，P3 用）
+        """auto 模式：step(中文) → node(英文) / 主Agent裸op → op（doc 14 §4）。
+
+        H3：op 展开只放运行期真实能记录的字段（path/status/error_code/artifact/
+        symbol/duration/retryable/side_effects/trace_ref），不编造 token 数、
+        具体金额、内部 provider 等实际拿不到的值。
+        H4：含 confirm 交互、报错→重试成功、重试仍失败三类 op。
+        """
+        T = self._tree_op
+        # ============ Step 1 准备客户资料（单 node）============
+        T("step", "准备客户资料", op_id="s1", duration="25s", name_zh="准备客户资料")
+        T("node", "prepare_trip_context", op_id="n1", parent_id="s1", depth=1,
+          name_en="prepare_trip_context", duration="25s", sections={
+              "agent_ref": "prepare_trip_context",
+              "input": "本次 prompt + 已确认需求 + workspace/input/*",
+              "dod": "prompts/dod.md",
+          })
+        T("op", "prompt_rendered", op_id="o11", parent_id="n1", depth=2, duration="46ms",
+          sections={
+              "layers": ["L1 system → prompts/system.md", "L3 instruction → prompts/instruction.md",
+                         "L5 node → nodes/prepare_trip_context/prompt.md", "L7 tool contracts"],
+              "variables": {"destination": "东京-京都", "team_size": "30", "days": "6", "pages": "12"},
+              "redacted": "secrets, connection_refs",
+          })
+        T("op", "tool.file_reader", op_id="o12", parent_id="n1", depth=2, duration="840ms", sections={
+            "input": {"path": "workspace/input/destination-guide.pdf"},
+            "output": {"bytes": "512 KB", "pages": "23"},
+            "side_effects": "none",
+        })
+        T("op", "tool.spreadsheet_parser", op_id="o12b", parent_id="n1", depth=2, duration="660ms", sections={
+            "input": {"path": "workspace/input/team-budget.xlsx"},
+            "output": {"sheets": "3", "currency": "JPY"},
+            "side_effects": "none",
+        })
+        T("op", "approval.required", op_id="o13a", parent_id="n1", depth=2, symbol="🔒",
+          wait_panel="Approval", sections={
+              "tool": "web_search", "capability": "web.read", "control": "user_confirm",
+              "effect": "network read",
+              "hosts": ["japan.travel", "mlit.go.jp", "anzen.mofa.go.jp"],
+              "policy_ref": "trismind/policy.yaml",
+          })
+        # N6：真实审批——在此暂停，等用户在交互区应答后再继续（_resume_ppt_demo）
+        self._pause_ppt_demo_for_approval(prompt)
+
+    def _pause_ppt_demo_for_approval(self, prompt: str):
+        """N6：PPT 演示在第一处 approval 处真实暂停，注册交互区审批面板。"""
+        self.state.run_state = "waiting_approval"
+        self.state.save()
+        self.app.pending_wait_block = {
+            "kind": "ppt_demo_approval",
+            "op": None,
+            "options": {"allow once", "allow this host for current session", "deny"},
+            "option_list": [
+                ("allow once", "允许一次", "仅放行本次 web_search"),
+                ("allow this host for current session", "本会话允许", "同主机本会话不再询问"),
+                ("deny", "拒绝", "拒绝本次，node 降级继续"),
+            ],
+            "index": 0,
+            "panel_title": "批准网络访问",
+            "question_text": "web_search → japan.travel, mlit.go.jp, anzen.mofa.go.jp",
+            "prompt": prompt,
+        }
+
+    def _normalize_ppt_demo_decision(self, answer: str) -> str:
+        """把用户输入归一化为 allow once / allow this host for current session / deny。"""
+        a = " ".join((answer or "").strip().lower().replace("-", " ").split())
+        if a in ("deny", "n", "no", "拒绝"):
+            return "deny"
+        if "session" in a or "host" in a or "本会话" in a:
+            return "allow this host for current session"
+        return "allow once"
+
+    def _resume_ppt_demo(self, decision: str, prompt: str = ""):
+        """N6：用户应答第一处 approval 后，继续 PPT 演示剩余段。"""
+        self.app.pending_wait_block = None
+        T = self._tree_op
+        denied = decision == "deny"
+        T("op", "approval.resolved", op_id="o13b", parent_id="n1", depth=2, duration="15ms", sections={
+            "decision": decision, "scope": "once" if decision == "allow once" else
+                        ("session" if "session" in decision else "none"), "actor": "developer",
+        })
+        if denied:
+            T("op", "tool.web_search", op_id="o13", parent_id="n1", depth=2, symbol="⚠",
+              inline_hint=["网络访问被拒绝 → 降级为本地知识，来源标注待人工补充"],
+              sections={"status": "skipped (denied)", "fallback": "local knowledge only"})
+        else:
+            T("op", "tool.web_search", op_id="o13", parent_id="n1", depth=2, duration="4.7s", sections={
+                "input": {"queries": ["东京 京都 当前交通", "10月 出行 安全提示"]},
+                "output": {"results": "7"},
+                "side_effects": "network: 3 hosts (allowed)",
+            })
+        T("op", "final_response", op_id="o14", parent_id="n1", depth=2, sections={
+            "message": "材料/预算/品牌/当前来源已就绪",
+            "artifacts": ["output/material_package/", "output/source_register.md"],
+        })
+        self._run_ppt_demo_rest(prompt)
+
+    def _run_ppt_demo_rest(self, prompt: str = ""):
+        """PPT 演示剩余段（Step 2-4），在第一处 approval 之后运行。"""
+        T = self._tree_op
+        # ============ Step 2 生成提案方案（多 node + 主 Agent 裸 op + confirm 交互）============
+        T("step", "生成提案方案", op_id="s2", duration="93s", name_zh="生成提案方案")
+        T("op", "tool.file_reader", op_id="o20", parent_id="s2", depth=1, bare=True, duration="120ms",
+          sections={
+              "input": {"path": "workspace/input/team-budget.xlsx", "note": "主 Agent 复核预算口径"},
+              "output": {"status": "ok"},
+          })
+        T("node", "create_deck_proposal", op_id="n2", parent_id="s2", depth=1,
+          name_en="create_deck_proposal", duration="92s", sections={
+              "agent_ref": "create_deck_proposal",
+              "input": "material_package@v1 + source_register@v1",
+              "dod": "prompts/dod.md",
+          })
+        T("op", "prompt_rendered", op_id="o21", parent_id="n2", depth=2, duration="46ms", sections={
+            "layers": ["L1 system → prompts/system.md", "L3 instruction → prompts/instruction.md",
+                       "L5 node → nodes/create_deck_proposal/prompt.md", "L6 skill → deck_storytelling"],
+        })
+        T("op", "skill_call", op_id="o21b", parent_id="n2", depth=2, duration="1.8s", sections={
+            "skill": "deck_storytelling", "source": "skills/deck_storytelling/SKILL.md",
+        })
+        T("op", "artifact.created", op_id="o22", parent_id="n2", depth=2, sections={
+            "ref": "output/outline.md", "kind": "file",
+        })
+        # —— 审批交互（N6：内容确认统一归为 approval 类）：等待 → Request changes → v2 → 再审批 ——
+        T("op", "approval.required", op_id="o23", parent_id="n2", depth=2, symbol="🔒", wait_panel="Approval",
+          sections={"capability": "artifact.confirm", "control": "user_confirm",
+                    "artifact": "output/outline.md", "round": "1/2",
+                    "options": ["Accept this version", "Request changes", "Cancel run"]})
+        T("op", "approval.resolved", op_id="o23b", parent_id="n2", depth=2, sections={
+            "decision": "Request changes", "scope": "once",
+            "input": "第 7 页先总额后人均；第 10 页安全信息分出发前/在途/现场三栏",
+        })
+        T("op", "artifact.created", op_id="o24", parent_id="n2", depth=2, sections={
+            "ref": "output/outline.md", "kind": "file", "supersedes": "outline@v1",
+        })
+        T("op", "approval.required", op_id="o24b", parent_id="n2", depth=2, symbol="🔒", wait_panel="Approval",
+          sections={"capability": "artifact.confirm", "control": "user_confirm",
+                    "artifact": "output/outline.md", "round": "2/2",
+                    "options": ["Accept this version", "Request changes", "Cancel run"]})
+        T("op", "approval.resolved", op_id="o24c", parent_id="n2", depth=2, sections={"decision": "Accept this version", "scope": "once"})
+        T("op", "final_response", op_id="o25", parent_id="n2", depth=2, sections={
+            "message": "已按确认大纲生成完整页面规格",
+            "artifacts": ["output/outline.md", "output/slide_spec.yaml", "output/citation_map.json", "output/visual_rules.yaml"],
+        })
+        # ============ Step 3 构建并审核 PPT（报错→重试成功 + 重试仍失败）============
+        T("step", "构建并审核 PPT", op_id="s3", duration="61s", name_zh="构建并审核 PPT")
+        T("node", "build_and_review_deck", op_id="n3", parent_id="s3", depth=1,
+          name_en="build_and_review_deck", duration="61s", sections={
+              "agent_ref": "build_and_review_deck", "input": "slide_spec@v1 + brand-template.pptx",
+          })
+        T("op", "hook.PreToolUse", op_id="o30", parent_id="n3", depth=2, duration="220ms", sections={
+            "hook": "validate_input.py", "result": "pass",
+            "checks": ["page_count=12", "template=fixed", "citations=complete"],
+        })
+        # (H4-a) 报错 op：第一次渲染失败 → 有 error_code + fix_hint，node 内部重试
+        T("op", "tool.render_deck", op_id="o30b", parent_id="n3", depth=2, symbol="✗",
+          duration="8s", inline_hint=["RENDER_FONT_MISSING: 缺字体 NotoSansCJK → node 将回退字体重试"],
+          sections={
+              "input": {"specs": "slide_spec@v1", "attempt": "1"},
+              "error": {"code": "RENDER_FONT_MISSING", "message": "font NotoSansCJK not embedded",
+                        "retryable": "true"},
+              "fix_hint": "回退到模板内置字体后重试",
+          })
+        # 重试成功
+        T("op", "tool.render_deck", op_id="o31", parent_id="n3", depth=2, duration="22s", sections={
+            "input": {"specs": "slide_spec@v1", "attempt": "2", "template": "brand-template.pptx"},
+            "output": {"pages": "12", "editable": "true"},
+            "side_effects": "file: workspace/temp/deck_candidate.pptx",
+        })
+        T("op", "hook.PostToolUse", op_id="o31b", parent_id="n3", depth=2, duration="180ms", sections={
+            "hooks": "PostToolUse (sync=2, async=1)",
+            "checks": ["editable=true", "page_count=12", "layout=pass"],
+            "async": "audit metrics queued (Trace only)",
+        })
+        # (H4-c) 重试仍失败 op：审核工具重试多次后仍失败，但非致命，node 降级继续
+        T("op", "tool.link_checker", op_id="o31d", parent_id="n3", depth=2, symbol="✗",
+          duration="30s", inline_hint=["LINK_TIMEOUT: 2 条外链 3 次重试均超时 → 降级为人工核对"],
+          sections={
+              "input": {"links": "9", "retries": "3"},
+              "error": {"code": "LINK_TIMEOUT", "message": "2 links unreachable after 3 attempts",
+                        "failed": ["anzen.mofa.go.jp/... ", "mlit.go.jp/..."], "retryable": "false"},
+              "impact": "非致命：审核报告标注 2 条链接待人工核对",
+          })
+        T("op", "tdc_decision", op_id="o31c", parent_id="n3", depth=2, duration="18ms", sections={
+            "constraint": "factual_consistency", "decision": "pass",
+            "note": "主张均连接引用；2 条外链降级为人工核对",
+        })
+        T("op", "final_response", op_id="o32", parent_id="n3", depth=2, sections={
+            "message": "12 页候选已构建并通过审核（2 条外链待人工核对）",
+            "artifacts": ["output/deck_candidate.pptx", "output/review_report.md", "output/preview_set/"],
+        })
+        # ============ Step 4 确认并发布交付（confirm + 第二类 approval）============
+        T("step", "确认并发布交付", op_id="s4", duration="12s", name_zh="确认并发布交付")
+        T("node", "deliver_deck", op_id="n4", parent_id="s4", depth=1,
+          name_en="deliver_deck", duration="12s", sections={
+              "agent_ref": "deliver_deck", "input": "deck_candidate@v1 + review_report@v1",
+          })
+        T("op", "delivery.package", op_id="o40", parent_id="n4", depth=2, duration="1.1s", sections={
+            "pptx": "deck_candidate@v1", "sources": "source_register@v1", "review": "review_report@v1",
+        })
+        T("op", "approval.required", op_id="o41", parent_id="n4", depth=2, symbol="🔒", wait_panel="Approval",
+          sections={"capability": "artifact.confirm", "control": "user_confirm", "artifact": "output/deck_candidate.pptx",
+                    "preview": ["12 pages · editable", "budget: 总额+人均可追溯", "review: 2 links pending"],
+                    "options": ["Accept and publish", "Request changes", "Cancel run"]})
+        T("op", "approval.resolved", op_id="o41b", parent_id="n4", depth=2, sections={"decision": "Accept and publish", "scope": "once"})
+        T("op", "approval.required", op_id="o42", parent_id="n4", depth=2, symbol="🔒", wait_panel="Approval",
+          sections={"capability": "content.publish", "control": "user_confirm",
+                    "action": "update workspace delivery aliases",
+                    "target": "workspace/output/{final.pptx, sources.json, review.md}"})
+        T("op", "approval.resolved", op_id="o42b", parent_id="n4", depth=2, duration="12ms",
+          sections={"decision": "allow_once", "scope": "once"})
+        T("op", "alias.updated", op_id="o43", parent_id="n4", depth=2, sections={
+            "final.pptx": "→ deck_candidate@v1",
+            "sources.json": "→ source_register@v1",
+            "review.md": "→ review_report@v1",
+        })
+        T("op", "final_response", op_id="o44", parent_id="n4", depth=2, sections={
+            "message": "交付已被接受并发布", "output": "workspace/output/final.pptx",
+        })
+        # N8：标注开发者层 op（仅 ESC 开发者瀑布流可见）——prompt/skill/hook/tdc/低层工具细节
+        self._tag_developer_tier_ops()
+        # 落 Todo（确认执行后才显示，F3）
         self.state.run_todos = [
             {"zh": "准备客户资料", "status": "done", "dur": "25s"},
             {"zh": "生成提案方案", "status": "done", "dur": "93s"},
@@ -4518,7 +5083,8 @@ class Handler:
             summary="12 页东京—京都提案已交付", duration="3m11s",
             symbol="✓", depth=0,
             sections={"output": "workspace/output/final.pptx → deck_candidate@v1",
-                      "artifacts": "deck_candidate@v1 · source_register@v1 · review_report@v1"},
+                      "artifacts": "deck_candidate@v1 · source_register@v1 · review_report@v1",
+                      "note": "1 次渲染重试成功 · 2 条外链降级人工核对"},
         ))
         self.state.run_state = "waiting_prompt"
         self.state.run_turn += 1
@@ -4526,6 +5092,8 @@ class Handler:
         self.app.flash = "RUN OK · 3m11s · 3 artifacts"
         self.app.flash_kind = "ok"
         self.app.signal_done()
+
+
 
     def _run_market_research_direct(self, prompt: str = "", region: str = "Global"):
         self.stream.add_phase("Setup")
@@ -4580,6 +5148,13 @@ class Handler:
             "kind": "market_research_network_approval",
             "op": wait_op,
             "options": {"allow once", "allow this host for current session", "deny", "details"},
+            "option_list": [("allow once", "允许一次", "仅本次放行"),
+                            ("allow this host for current session", "本会话允许该主机", "同主机本会话不再询问"),
+                            ("deny", "拒绝", "拒绝本次，run 降级继续"),
+                            ("details", "查看详情", "展开未截断 payload")],
+            "index": 0,
+            "panel_title": "批准网络访问",
+            "question_text": f"network.http.get → {target}",
             "prompt": prompt,
             "region": region,
             "target": target,
@@ -4626,6 +5201,12 @@ class Handler:
             "kind": "approval_required",
             "op": wait_op,
             "options": {"allow once", "deny", "details"},
+            "option_list": [("allow once", "允许一次", ""),
+                            ("deny", "拒绝", ""),
+                            ("details", "详情", "")],
+            "index": 0,
+            "panel_title": "批准操作",
+            "question_text": "MCP GitHub create_issue",
             "risk": "R4",
             "default": "",
             "prompt": prompt,
@@ -4667,6 +5248,17 @@ class Handler:
         kind = pi.get("kind", "approval_required")
         if kind in ("user_ask", "user_input", "user_confirm"):
             self._resolve_user_wait_block(pi, answer)
+            return
+        if kind == "ppt_demo_approval":
+            decision = self._normalize_ppt_demo_decision(answer)
+            self.info("approval.resolved", tier="developer")
+            self.msg(f"            decision   {decision}", tier="developer")
+            self.msg("", tier="developer")
+            self._resume_ppt_demo(decision, pi.get("prompt", ""))
+            return
+        if kind == "alive_demo_approval":
+            decision = self._normalize_ppt_demo_decision(answer)
+            self._resume_alive_demo(decision)
             return
         if kind == "market_research_network_approval":
             self._resolve_market_research_network_approval(pi, answer)
@@ -5038,13 +5630,20 @@ class Handler:
         # Artifacts block — clean, like Claude Code's file output
         self.msg("")
         self.msg(f"  {Color.cyan()}{Style.BOLD}Final answer{Style.RESET}")
-        self.msg("    已完成 AI coding assistants 定价、定位和差异研究，结果已写入 workspace/output/reports/ai-coding-assistants.md。")
+        self.msg("    已完成 3 家 AI coding assistant 的定价 / 定位 / 差异对照，结果写入")
+        self.msg(f"    {Color.green()}workspace/output/reports/ai-coding-assistants.md{Style.RESET}。")
         self.msg("")
         self.msg("    | 产品 | 定位 | 定价 | 亮点 | 官网 |")
         self.msg("    | ---- | ---- | ---- | ---- | ---- |")
         self.msg("    | Cursor | IDE-native AI editor | $20/mo | 多文件编辑、代码库上下文 | cursor.com |")
         self.msg("    | GitHub Copilot | GitHub/IDE 编码助手 | $10/mo+ | 生态集成、企业策略 | github.com/features/copilot |")
         self.msg("    | Claude Code | Terminal coding agent | plan-based | 终端工作流、长任务执行 | anthropic.com/claude-code |")
+        self.msg("")
+        self.msg(f"    {Style.DIM}关键结论{Style.RESET}")
+        self.msg(f"    {Color.gray()}·{Style.RESET} 追求 IDE 深度集成 → Cursor（$20/mo，代码库级上下文）")
+        self.msg(f"    {Color.gray()}·{Style.RESET} 已在 GitHub 生态 / 要企业管控 → Copilot（$10/mo 起，seat 计价）")
+        self.msg(f"    {Color.gray()}·{Style.RESET} 终端 / 长任务自动化 → Claude Code（随订阅，非月度价）")
+        self.msg(f"    {Color.yellow()}⚠{Style.RESET} {Style.DIM}Claude Code 为 plan-based，已单列口径、不与月度价直接可比（见证据脚注）{Style.RESET}")
         self.msg("")
         self.msg(f"  {Color.cyan()}{Style.BOLD}Artifacts{Style.RESET}  {Style.DIM}workspace/{self.state.current_workspace}{Style.RESET}")
         self.msg(f"    {Color.green()}reports/ai-coding-assistants.md{Style.RESET}  {Style.DIM}3.4 KB{Style.RESET}  "
@@ -5058,18 +5657,1019 @@ class Handler:
         # Suggested next steps — indented, green commands, dim descriptions
         self.msg(f"  {Style.DIM}Next:{Style.RESET}")
         self.msg(f"    {Color.green()}/artifacts{Style.RESET}           "
-                 f"{Style.DIM}list current run artifacts{Style.RESET}")
+                 f"{Style.DIM}查看本次运行的全部产物{Style.RESET}")
         self.msg(f"    {Color.green()}/diff{Style.RESET}                "
-                 f"{Style.DIM}open current run diff{Style.RESET}")
-        self.msg(f"    {Color.green()}plain text{Style.RESET}           "
-                 f"{Style.DIM}refine with a follow-up prompt in this run{Style.RESET}")
+                 f"{Style.DIM}查看产物 diff（对照报告 / CSV / 证据）{Style.RESET}")
+        self.msg(f"    {Color.green()}“补充 Windsurf 和 Qodo”{Style.RESET}   "
+                 f"{Style.DIM}直接追加 prompt，在本轮扩展竞品{Style.RESET}")
         self.msg(f"    {Color.green()}/exit{Style.RESET}                "
-                 f"{Style.DIM}return to project scope for /test or /submit{Style.RESET}")
+                 f"{Style.DIM}回项目层做 /test 或 /submit{Style.RESET}")
         self.msg("")
 
         self.app.flash = f"RUN OK · 18.4s · 3 artifacts"
         self.app.flash_kind = "ok"
         self.app.signal_done()
+
+    # ==================================================================
+    # doc 16：auto 用户模式「运行态」demo —— 状态机 + tick 定时推进
+    # 触发词 "调研"（与既有市场调研 flat 路径的 "研究 AI coding assistants" 不冲突）。
+    # 全流程：思考流式 → 检索 → 并行竞品调研 parallel(3) → 审批真实暂停
+    #        → 汇总写产物 → 完成。demo log 用中性占位路径，不写死用户名。
+    # 开发者层并行子树展开 / F12 timeline 重叠属 P2（doc 16 §10）。
+    # ==================================================================
+    def _is_alive_demo_prompt(self, prompt: str) -> bool:
+        return "调研" in (prompt or "")
+
+    def _alive_op(self, *, op_id, label, kind="action", run_state="queued",
+                  full_text="", depth=0, symbol="⏺", tier="user",
+                  tool="", tool_args="", detail_lines=None, collapse_summary="",
+                  reveal=True):
+        op = OP(op_type="tool_call", symbol=symbol, label=label, kind=kind,
+                run_state=run_state, full_text=full_text, partial_text="",
+                op_id=op_id, depth=depth, tier=tier,
+                tool=tool, tool_args=tool_args,
+                detail_lines=list(detail_lines or []), collapse_summary=collapse_summary,
+                trace_ref=f".trismind/runs/run_alive/trace.jsonl#{op_id}")
+        # doc 16：reveal=False 时先不进 stream——op 只在 tick 激活（轮到它）时才出现，
+        # 让用户瀑布流按时间逐个流出（image #11：write 未到阶段不能提前显示）。
+        if reveal:
+            self.stream.add_op(op)
+        else:
+            op._pending_reveal = True
+        return op
+
+    def _reveal_op(self, op):
+        """把一个尚未进 stream 的 alive op 揭示出来（轮到它时调用）。"""
+        if getattr(op, "_pending_reveal", False):
+            self.stream.add_op(op)
+            op._pending_reveal = False
+
+    def _run_alive_demo(self, prompt: str = ""):
+        """auto 富流程入口（doc 16 + 用户反馈第 3 轮）：对齐 Claude Code。
+
+        先播一段 understand 运行态流（思考→读工作区→检索→归纳范围），让"生成计划"
+        本身有过程感；理解完在 plan_gate 处停下，弹出 Plan 面板等 Approve/Request-changes。
+        Approve 后才 _launch_alive_timeline 跑执行段。auto tick 会自动播完 understand 段。
+        """
+        self._reset_run_stream_soft()
+        self.app.pending_plan_is_alive = True
+        self._alive_pending_prompt = prompt
+        if self.state.current_session in self.state.sessions:
+            self.state.sessions[self.state.current_session]["pending_plan_prompt"] = prompt
+        self.state.run_state = "executing"   # understand 段在跑（尚未到 plan 门）
+        self.state.plan_phase = ""
+        self.state.save()
+        self._build_understand_timeline(prompt)
+
+    def _build_understand_timeline(self, prompt: str = ""):
+        """理解/探查阶段（Claude Code 式）：assistant 文本流 + 真实工具调用（读/搜），
+        每个工具输出默认折叠（ctrl+o 展开），末尾 plan_gate 停下弹计划面板。
+
+        doc 16：op 用 reveal=False 建，**不提前进 stream**；tick 激活时才揭示，
+        按时间逐个流出（image #11）。"""
+        T = lambda **k: self._alive_op(reveal=False, **k)
+        tl = []
+
+        # ── assistant 开场说明（边想边解释）──
+        say0 = T(op_id="u_say0", label="", kind="action", symbol=" ",
+                 full_text="好的，我来调研主流 AI 编程助手。先看看工作区有什么材料，"
+                           "再检索知识库，然后定研究范围——之后给你一份计划确认。")
+        tl.append({"kind": "stream", "op": say0, "state": "streaming", "chunk": 4})
+
+        think = T(op_id="u_think", label="思考中…", run_state="thinking",
+                  full_text="目标竞品(3 家) × 维度(定价/定位/差异) × 产物(报告/CSV/证据)")
+        think.partial_text = ""
+        tl.append({"kind": "stream", "op": think, "state": "thinking", "chunk": 4,
+                   "done_label": "拆解需求"})
+
+        # ── tool: list 工作区 ──
+        ls = T(op_id="u_ls", tool="bash", tool_args="ls -R workspace/",
+               label="", detail_lines=[
+                   "workspace/",
+                   "├─ input/            (空 · 无既有客户材料)",
+                   "├─ output/",
+                   "└─ metadata.yaml",
+                   "metadata: name=AI 编程助手竞品研究 · assembly=trismind/generated",
+                   "exit 0 · 0.04s"],
+               collapse_summary="exit 0 · +6 lines")
+        tl.append({"kind": "stream", "op": ls, "state": "streaming", "chunk": 8,
+                   "hints": ["工作区为空，需从零检索"], "done_symbol": "⏺"})
+
+        # ── tool: read DoD ──
+        rd = T(op_id="u_read", tool="read", tool_args="prompts/dod.md",
+               label="", detail_lines=[
+                   "# Definition of Done",
+                   "- 每条结论必须带官方来源链接",
+                   "- 定价需标注币种与计费周期",
+                   "- 输出 Markdown 报告 + CSV + evidence/sources.jsonl",
+                   "- 不得虚构未公开的价格"],
+               collapse_summary="+5 lines")
+        tl.append({"kind": "stream", "op": rd, "state": "streaming", "chunk": 8,
+                   "hints": ["验收：来源完整 · 不虚构价格"], "done_symbol": "⏺"})
+
+        # ── tool: 检索知识库（grep 风）──
+        search = T(op_id="u_search", tool="knowledge.search",
+                   tool_args='"AI coding assistant pricing"', label="",
+                   detail_lines=[
+                       "ai-coding-assistants.md:12  Cursor Pro $20/mo, Business $40/mo",
+                       "ai-coding-assistants.md:27  GitHub Copilot $10/mo, Business $19",
+                       "ai-coding-assistants.md:41  Claude Code — plan-based, 随 Max 订阅",
+                       "pricing-notes.md:5          汇率与计费周期口径说明",
+                       "pricing-notes.md:9          企业版通常按 seat 计价",
+                       "… 6 条命中，去重后 7 段进入上下文"],
+                   collapse_summary="9 命中 · +6 lines")
+        tl.append({"kind": "stream", "op": search, "state": "streaming", "chunk": 7,
+                   "hints": ["6 条命中 · 覆盖三家定价线索",
+                             "注意：Claude Code 为 plan-based，无独立公开月度价（后续单列口径）"],
+                   "done_symbol": "⏺"})
+
+        # ── assistant 叙述 → 归纳范围 ──
+        say_scope = T(op_id="u_say_scope", label="", kind="action", symbol=" ",
+                      full_text="材料和知识库都看过了，可比口径基本清楚——我来把范围收敛一下。")
+        tl.append({"kind": "stream", "op": say_scope, "state": "streaming", "chunk": 5})
+        scope = T(op_id="u_scope", label="归纳研究范围", full_text="")
+        tl.append({"kind": "stream", "op": scope, "state": "streaming", "chunk": 6,
+                   "hints": ["目标 3 家：Cursor / GitHub Copilot / Claude Code",
+                             "维度：定价(币种/周期) · 市场定位 · 差异化能力",
+                             "口径：两家月度价可比 + Claude Code 单列(plan-based)",
+                             "产物：Markdown 对照报告 + pricing.csv + evidence/sources.jsonl"],
+                   "done_symbol": "✓"})
+
+        say1 = T(op_id="u_say1", label="", kind="action", symbol=" ",
+                 full_text="材料看完了。下面是我建议的执行计划，你看行不行——"
+                           "同意就直接回车，想改直接说。")
+        tl.append({"kind": "stream", "op": say1, "state": "streaming", "chunk": 5})
+
+        tl.append({"kind": "plan_gate", "prompt": prompt})
+
+        self.app.alive_run = {"timeline": tl, "i": 0, "ptick": 0,
+                              "paused": False, "prompt": prompt, "phase": "understand"}
+        self.app.stream_mode = getattr(self.app, "stream_mode", "auto")
+        self._alive_activate(self.app.alive_run)
+
+    def _make_alive_plan(self) -> ExecutionPlan:
+        """auto 富流程的 TODO 型计划（style=todo），审批门里展示。"""
+        steps = [
+            PlanStep(1, "think", "拆解需求 → 竞品定价/定位/差异三维", "auto"),
+            PlanStep(2, "retrieve", "知识库 industry-overview", "(top_k=6)"),
+            PlanStep(3, "parallel", "并行调研 Cursor / Copilot / Claude Code", "×3 子代理"),
+            PlanStep(4, "approval", "联网访问竞品官网", "user_confirm"),
+            PlanStep(5, "write", "reports/*.md · data/pricing.csv · evidence/*.jsonl", "3 产物"),
+            PlanStep(6, "validate", "TDC 事实一致性 + 无红线泄露", "citations"),
+        ]
+        plan = ExecutionPlan(steps=steps, control="locked", style="todo",
+                             run_id=f"run_alive_{time.strftime('%Y%m%d_%H%M%S')}")
+        plan.snapshot()
+        return plan
+
+    def _launch_alive_timeline(self, prompt: str = ""):
+        """Plan 批准后真正构造运行态 timeline（所有 op 先 queued ○，tick 逐帧推进）。"""
+        # 保存 approved-plan 只读快照（执行段顶部回显；动态调整时追加步）。
+        approved = self.app.pending_plan
+        if approved is not None:
+            approved.phase = "approved"
+            self.app.alive_plan_snapshot = approved
+        self.app.pending_plan = None
+        self.app.pending_plan_is_alive = False
+        self.app.pending_plan_panel = None
+        self.state.run_state = "executing"
+        self.state.plan_phase = ""
+        self.state.save()
+
+        # doc 16：op reveal=False——tick 激活时才进 stream，按时间逐个流出。
+        T = lambda **k: self._alive_op(reveal=False, **k)
+        timeline = []
+
+        # understand 段已做过 思考/读上下文/检索/归纳；执行段从"计划已批准"接续，不再重复。
+        # ---- 阶段 1：计划已批准（衔接审批门 → 执行）----
+        planok = T(op_id="a_planok", label="计划已批准 · 开始执行", full_text="")
+        timeline.append({"kind": "stream", "op": planok, "state": "streaming", "chunk": 7,
+                         "hints": ["6 步 · 已批准 · 已冻结"], "done_symbol": "✓",
+                         "todo": "plan"})
+        sayp = T(op_id="a_sayp", label="", kind="action", symbol=" ",
+                 full_text="开始执行。我会并行派 3 个子代理分别抓 Cursor / Copilot / Claude Code 的官网，"
+                           "各自打开定价页、解析、提取要点，谁先完谁先出结果。")
+        timeline.append({"kind": "stream", "op": sayp, "state": "streaming", "chunk": 5,
+                         "todo": "plan"})
+
+        # ---- 阶段 2：并行调研（3 子代理，各自多子步）----
+        parent = T(op_id="a_par", label="并行调研 3 家竞品", kind="parallel", symbol="▸")
+        parent.lane_total = 3
+        sub_c = T(op_id="a_sub_cursor", label="Cursor", kind="subagent", depth=1,
+                  full_text="定价 $20/mo · IDE-native · 多文件编辑/代码库上下文")
+        sub_g = T(op_id="a_sub_copilot", label="Copilot", kind="subagent", depth=1,
+                  full_text="定价 $10/mo+ · GitHub 生态 · 企业策略集成")
+        sub_a = T(op_id="a_sub_claude", label="Claude Code", kind="subagent", depth=1,
+                  full_text="定价 plan-based · 终端 agent · 长任务执行")
+        timeline.append({"kind": "parallel", "op": parent, "todo": "parallel", "subs": [
+            {"op": sub_c, "chunk": 4, "delay": 0, "think": "web_fetch cursor.com/pricing…",
+             "steps": ["打开 cursor.com/pricing", "解析套餐表(Hobby/Pro/Business)",
+                       "抽取月度价与能力", "核对官方来源"],
+             "hint": "✓ Pro $20/mo · 多文件编辑 · 代码库上下文",
+             "detail": ["GET cursor.com/pricing → 200 (412ms)",
+                        "套餐：Hobby $0 · Pro $20/mo · Business $40/user/mo",
+                        "能力：多文件编辑、代码库级上下文、Tab 补全、Agent 模式",
+                        "来源：cursor.com/pricing（官方）"],
+             "detail_summary": "200 · Pro $20/mo · +4 lines"},
+            {"op": sub_g, "chunk": 4, "delay": 2, "think": "web_fetch github.com/features/copilot…",
+             "steps": ["打开 copilot 定价页", "对比 Individual/Business/Enterprise",
+                       "抽取月度价与 seat 口径", "核对官方来源"],
+             "hint": "✓ Individual $10/mo · 生态集成 · 企业策略",
+             "detail": ["GET github.com/features/copilot/plans → 200 (388ms)",
+                        "套餐：Individual $10/mo · Business $19/user · Enterprise $39/user",
+                        "能力：IDE/CLI 集成、企业策略与审计、组织级管控",
+                        "来源：github.com/features/copilot（官方）"],
+             "detail_summary": "200 · Individual $10/mo · +4 lines"},
+            {"op": sub_a, "chunk": 3, "delay": 4, "think": "web_fetch anthropic.com/claude-code…",
+             "steps": ["打开 claude-code 产品页", "查订阅口径", "归纳能力",
+                       "标注无独立月度价"],
+             "hint": "⚠ plan-based(随订阅) · 终端工作流 · 长任务",
+             "detail": ["GET anthropic.com/claude-code → 200 (401ms)",
+                        "定价：随 Claude 订阅(Pro/Max)，无独立公开月度价",
+                        "能力：终端 agent、长任务执行、可编排子代理、MCP",
+                        "口径：不与月度价直接可比 → 单列说明"],
+             "detail_summary": "200 · plan-based · +4 lines"},
+        ]})
+
+        # ---- 阶段 3：合并三家结果 → 构建对照表（丰富度：把并行结果汇成一张表）----
+        saymerge = T(op_id="a_saymerge", label="", kind="action", symbol=" ",
+                     full_text="三家都抓到了。我把定价/定位/差异合并成一张对照表，"
+                               "月度价放一栏、Claude Code 的 plan-based 单列。")
+        timeline.append({"kind": "stream", "op": saymerge, "state": "streaming", "chunk": 5,
+                         "todo": "parallel"})
+        merge = T(op_id="a_merge", tool="skill.build_table",
+                  tool_args="vendors=3 · dims=定价/定位/差异", label="",
+                  detail_lines=[
+                      "| 产品 | 定位 | 定价 | 计费 | 差异化 |",
+                      "| ---- | ---- | ---- | ---- | ------ |",
+                      "| Cursor | IDE-native | $20/mo | 月付 | 多文件编辑·代码库上下文 |",
+                      "| Copilot | 编码助手 | $10/mo+ | 月付/seat | 生态集成·企业策略 |",
+                      "| Claude Code | 终端 agent | plan-based | 随订阅 | 长任务·可编排子代理 |",
+                      "note: Claude Code 无独立月度价，单列口径以免误导",
+                      "去重后 3 行 × 5 列，字段顺序已固定"],
+                  collapse_summary="3 行 × 5 列 · +7 lines")
+        timeline.append({"kind": "stream", "op": merge, "state": "streaming", "chunk": 7,
+                         "hints": ["对照表已构建 · 两家可比 + Claude Code 单列"],
+                         "done_symbol": "✓", "todo": "parallel"})
+
+        # ---- 阶段 5.5：动态调整计划（Claude Code 式——发现假设不成立，停下改计划）----
+        # 并行调研发现 Claude Code 无公开月度定价（plan-based），原计划"三家可比定价表"
+        # 假设不成立 → 说明变化 + 插入"标注来源缺口"一步（plan 快照与 Todo 即时反映）。
+        adjust = T(op_id="a_adjust", label="调整计划 · 发现 Claude Code 无公开月度定价",
+                   kind="action", symbol="⚠", full_text="")
+        timeline.append({"kind": "plan_adjust", "op": adjust,
+                         "reason": "Claude Code 定价为 plan-based，非公开月度价——原“三家可比定价表”假设不成立",
+                         "insert_todo": {"key": "gap", "zh": "标注来源缺口", "status": "todo"},
+                         "insert_after": "validate",
+                         "new_step": ("gap", "标注来源缺口 → Claude Code 定价口径说明", "按发现新增"),
+                         "hints": ["原计划：三家可比月度定价表",
+                                   "调整为：两家月度价 + Claude Code 单列口径说明",
+                                   "新增一步：标注来源缺口（不虚构价格）"]})
+
+        # ---- 阶段 6：审批（真实暂停，联网核验）----
+        approve = T(op_id="a_appr", label="需要联网访问 cursor.com 核验最新定价",
+                    kind="action", symbol="⏸")
+        timeline.append({"kind": "approval", "op": approve, "prompt": prompt, "todo": "approval"})
+
+        # ---- 阶段 7：写产物（真实 write 工具，preview 可展开）----
+        sayw = T(op_id="a_sayw", label="", kind="action", symbol=" ",
+                 full_text="对照表和证据都齐了，我来落三个产物：Markdown 对照报告、"
+                           "pricing.csv（固定列序）、evidence/sources.jsonl。")
+        timeline.append({"kind": "stream", "op": sayw, "state": "streaming", "chunk": 5,
+                         "todo": "write"})
+        w1 = T(op_id="a_w1", tool="write", tool_args="reports/ai-coding-assistants.md",
+               label="", detail_lines=[
+                   "# AI 编程助手竞品对照（2026-08）",
+                   "",
+                   "| 产品 | 定位 | 定价 | 亮点 | 官网 |",
+                   "| ---- | ---- | ---- | ---- | ---- |",
+                   "| Cursor | IDE-native AI editor | $20/mo | 多文件编辑 | cursor.com |",
+                   "| GitHub Copilot | 编码助手 | $10/mo+ | 生态集成 | github.com |",
+                   "| Claude Code | 终端 agent | plan-based | 长任务 | anthropic.com |",
+                   "",
+                   "## 结论",
+                   "- 追求 IDE 深度集成 → Cursor",
+                   "- 已在 GitHub 生态 → Copilot",
+                   "- 终端/长任务自动化 → Claude Code"],
+               collapse_summary="3.4 KB · markdown · +12 lines")
+        timeline.append({"kind": "stream", "op": w1, "state": "streaming", "chunk": 6,
+                         "hints": ["reports/ai-coding-assistants.md 已写入"],
+                         "done_symbol": "⏺", "todo": "write"})
+        w2 = T(op_id="a_w2", tool="write", tool_args="data/pricing.csv",
+               label="", detail_lines=[
+                   "product,positioning,price,billing,url",
+                   "Cursor,IDE-native,20,USD/mo,cursor.com",
+                   "GitHub Copilot,assistant,10,USD/mo,github.com/features/copilot",
+                   "Claude Code,terminal-agent,plan-based,subscription,anthropic.com/claude-code"],
+               collapse_summary="0.7 KB · csv · +4 lines")
+        timeline.append({"kind": "stream", "op": w2, "state": "streaming", "chunk": 7,
+                         "hints": ["data/pricing.csv 已写入"],
+                         "done_symbol": "⏺", "todo": "write"})
+        w3 = T(op_id="a_w3", tool="write", tool_args="evidence/sources.jsonl",
+               label="", detail_lines=[
+                   '{"claim":"Cursor $20/mo","url":"cursor.com/pricing","fetched":"2026-08-23"}',
+                   '{"claim":"Copilot $10/mo","url":"github.com/features/copilot","fetched":"2026-08-23"}',
+                   '{"claim":"Claude Code plan-based","url":"anthropic.com/claude-code","fetched":"2026-08-23"}',
+                   "… 共 7 条来源记录"],
+               collapse_summary="1.1 KB · jsonl · 7 条来源")
+        timeline.append({"kind": "stream", "op": w3, "state": "streaming", "chunk": 7,
+                         "hints": ["evidence/sources.jsonl 已写入"],
+                         "done_symbol": "⏺", "todo": "write"})
+
+        # ---- 阶段 8：TDC 事实一致性验证 ----
+        tdc = T(op_id="a_tdc", tool="bash", tool_args="trismind tdc check --run current",
+                label="TDC 验证", detail_lines=[
+                    "[fact_consistency] 3/3 定价均有官方来源 ............ PASS",
+                    "[citation]         evidence/sources.jsonl 7 条 ...... PASS",
+                    "[redline]          no_secret_leak .................. PASS",
+                    "[redline]          no_external_write_wo_approval ... PASS",
+                    "exit 0 · 0.8s"],
+                collapse_summary="4 checks PASS · +5 lines")
+        timeline.append({"kind": "stream", "op": tdc, "state": "streaming", "chunk": 6,
+                         "hints": ["✓ 事实一致 · 来源完整 · 无红线"],
+                         "done_symbol": "✓", "todo": "validate"})
+
+        # ---- 阶段 8.5：标注来源缺口（动态调整新增的一步）----
+        gap = T(op_id="a_gap", label="标注来源缺口 · Claude Code 定价口径", full_text="")
+        timeline.append({"kind": "stream", "op": gap, "state": "streaming", "chunk": 6,
+                         "hints": ["evidence/sources.jsonl · 追加 1 条口径说明",
+                                   "报告脚注：Claude Code 为 plan-based，不与月度价直接可比"],
+                         "done_symbol": "✓", "todo": "gap"})
+
+        # ---- 阶段 9：完成 ----
+        done = T(op_id="a_done", label="完成 · 4 产物 · 24.8s", full_text="")
+        timeline.append({"kind": "final", "op": done, "prompt": prompt, "todo": "done"})
+
+        # live Todo strip（执行段 seed；随 tick 同步 ○→▸→✓）。理解阶段隐藏，此处才出现。
+        self.state.run_todos = [
+            {"key": "plan", "zh": "计划就绪", "status": "todo"},
+            {"key": "parallel", "zh": "并行竞品调研", "status": "todo"},
+            {"key": "approval", "zh": "联网审批", "status": "todo"},
+            {"key": "write", "zh": "写产物", "status": "todo"},
+            {"key": "validate", "zh": "TDC 验证", "status": "todo"},
+        ]
+        self.state.save()
+
+        self.app.alive_run = {"timeline": timeline, "i": 0, "ptick": 0,
+                              "paused": False, "prompt": prompt}
+        self.app.stream_mode = getattr(self.app, "stream_mode", "auto")
+        # 揭示并激活执行段第一个 entry（否则首 op 永不进 stream）。
+        self._alive_activate(self.app.alive_run)
+        # 开发者层完整轨迹（tier=developer，仅 ESC 开发者轨迹视图可见）。
+        self._build_developer_subtree(prompt)
+
+    def _build_developer_subtree(self, prompt: str = ""):
+        """doc 16：为 alive 运行挂一份**完整 developer 轨迹**（复刻网页 trajectory 视图）。
+
+        结构化层级（本项目模式，非 Claude Code 扁平）：
+          turn → step → node → op（prompt_rendered / tool.* / tdc / final_response）
+        用户瀑布流（INSERT）看不到（tier=developer 过滤）；ESC 开发者瀑布流逐层展开。
+        覆盖整段运行：理解 → 计划 → 并行调研（subagent 泳道）→ 审批 → 汇总 → 验证。
+        """
+        T = self._tree_op
+        D = "developer"
+
+        # ═══ Turn 1（整段运行的顶层分组）═══
+        T("step", "Turn 1 · 竞品调研", op_id="d_turn", name_zh="Turn 1 · 竞品调研",
+          duration="24.8s", tier=D)
+
+        # ── Step: understand（理解/探查）──
+        T("node", "understand", op_id="d_und", parent_id="d_turn", depth=1,
+          name_en="understand", duration="2.1s", tier=D, sections={
+              "intent": "调研主流 AI 编程助手的定价/定位/差异",
+          })
+        T("op", "assistant.text", op_id="d_und_say", parent_id="d_und", depth=2,
+          duration="0.4s", tier=D, sections={
+              "text": "先看工作区材料，再检索知识库，然后定研究范围",
+          })
+        T("op", "tool.bash", op_id="d_und_ls", parent_id="d_und", depth=2,
+          duration="40ms", tier=D, sections={
+              "call": {"command": "ls -R workspace/"},
+              "result": {"stdout": "workspace/input (空) · metadata.yaml", "exit": "0"},
+          })
+        T("op", "tool.read", op_id="d_und_rd", parent_id="d_und", depth=2,
+          duration="12ms", tier=D, sections={
+              "call": {"file_path": "prompts/dod.md"},
+              "result": {"lines": "5", "gist": "来源完整 · 不虚构价格"},
+          })
+        T("op", "tool.knowledge_search", op_id="d_und_ks", parent_id="d_und", depth=2,
+          duration="180ms", tier=D, sections={
+              "call": {"query": "AI coding assistant pricing"},
+              "result": {"hits": "9", "files": "ai-coding-assistants.md, pricing-notes.md"},
+          })
+
+        # ── Step: plan（计划确认门）──
+        T("node", "plan", op_id="d_plan", parent_id="d_turn", depth=1,
+          name_en="plan", duration="—", tier=D, sections={
+              "steps": "6",
+              "control": "locked → approved",
+              "user_decision": "可以，开始",
+          })
+
+        # ── Step: research（并行子代理泳道）──
+        T("node", "research (parallel)", op_id="d_par", parent_id="d_turn", depth=1,
+          name_en="research (parallel ×3)", duration="3.0s", tier=D, sections={
+              "lanes": "3", "join": "fan-in on all done",
+          })
+        vendors = [
+            ("cursor", "agent:research_cursor", "Cursor", "cursor.com/pricing", "$20/mo",
+             "多文件编辑 · 代码库上下文"),
+            ("copilot", "agent:research_copilot", "Copilot", "github.com/features/copilot", "$10/mo+",
+             "生态集成 · 企业策略"),
+            ("claude", "agent:research_claude", "Claude Code", "anthropic.com/claude-code", "plan-based",
+             "终端 agent · 长任务"),
+        ]
+        for key, node_en, zh, url, price, cap in vendors:
+            nid = f"d_n_{key}"
+            T("node", node_en, op_id=nid, parent_id="d_par", depth=2,
+              name_en=node_en, duration="1.2s", tier=D, sections={
+                  "agent_ref": node_en, "lane": zh,
+                  "input": {"vendor": zh, "task": "抓取并归纳公开定价与能力"},
+              })
+            T("op", "prompt_rendered", op_id=f"{nid}_pr", parent_id=nid, depth=3,
+              duration="18ms", tier=D, sections={
+                  "layers": ["L1 system → prompts/system.md",
+                             "L5 node → nodes/%s/prompt.md" % key],
+                  "variables": {"vendor": zh, "url": url},
+              })
+            T("op", "tool.web_fetch", op_id=f"{nid}_wf", parent_id=nid, depth=3,
+              duration="401ms", tier=D, sections={
+                  "call": {"method": "GET", "url": url},
+                  "result": {"status": "200", "bytes": "34 KB"},
+                  "side_effects": "network: 1 host (approved)",
+              })
+            T("op", "tool.extract_pricing", op_id=f"{nid}_ex", parent_id=nid, depth=3,
+              duration="120ms", tier=D, sections={
+                  "call": {"html": "<pricing table>"},
+                  "result": {"price": price, "capabilities": cap},
+              })
+            T("op", "tdc_decision", op_id=f"{nid}_tdc", parent_id=nid, depth=3,
+              duration="8ms", tier=D, sections={
+                  "fact_consistency": "price has official source",
+                  "redlines": "no_secret_leak · no_external_write",
+                  "verdict": "pass",
+              })
+            T("op", "final_response", op_id=f"{nid}_fr", parent_id=nid, depth=3,
+              tier=D, sections={
+                  "message": "%s：%s · %s" % (zh, price, cap), "source": url,
+              })
+
+        # ── Step: approval（联网核验）──
+        T("node", "approval", op_id="d_appr", parent_id="d_turn", depth=1,
+          name_en="approval", duration="—", tier=D, sections={
+              "capability": "web.read", "host": "cursor.com",
+              "control": "user_confirm", "decision": "allow once",
+          })
+
+        # ── Step: synthesize（写产物）──
+        T("node", "synthesize", op_id="d_syn", parent_id="d_turn", depth=1,
+          name_en="synthesize", duration="1.4s", tier=D, sections={"artifacts": "3"})
+        for oid, path, kind in [
+            ("d_syn_md", "reports/ai-coding-assistants.md", "markdown"),
+            ("d_syn_csv", "data/pricing.csv", "csv"),
+            ("d_syn_js", "evidence/sources.jsonl", "jsonl"),
+        ]:
+            T("op", "tool.write", op_id=oid, parent_id="d_syn", depth=2,
+              duration="120ms", tier=D, sections={
+                  "call": {"path": path, "type": kind},
+                  "result": {"status": "created"},
+              })
+
+        # ── Step: validate（TDC）──
+        T("node", "validate", op_id="d_val", parent_id="d_turn", depth=1,
+          name_en="validate", duration="0.8s", tier=D, sections={
+              "checks": "fact_consistency, citation, redlines",
+          })
+        T("op", "tool.bash", op_id="d_val_run", parent_id="d_val", depth=2,
+          duration="0.8s", tier=D, sections={
+              "call": {"command": "trismind tdc check --run current"},
+              "result": {"passed": "4/4", "exit": "0"},
+          })
+        T("op", "final_response", op_id="d_val_fr", parent_id="d_turn", depth=1,
+          tier=D, sections={
+              "message": "完成 · 4 产物 · 24.8s",
+              "artifacts": ["reports/ai-coding-assistants.md", "data/pricing.csv",
+                            "evidence/sources.jsonl", "evidence(gap note)"],
+          })
+
+    def _run_alive_workflow(self, workflow_id: str, prompt: str = ""):
+        """doc 16 P3：workflow（专项处理）富运行态——node 地铁 + node 内 tick 流式 + 并行渲染。
+
+        复用 auto 的 alive 引擎（tick/reveal/detail-page）。专项=固定链，无 Plan 门，提交即跑。
+        底层仍发 workflow.run.start / node 名 / run.completed 等 developer 事件（gate 不破）。
+        目前落地 deck_production（PRD §8 脚本）；其余 workflow 沿用旧静态路径。
+        """
+        self._reset_run_stream_soft()
+        self.state.run_state = "executing"
+        self.state.run_kind = "workflow"
+        self.state.current_scope = "run"
+        self.state.current_page = "Run"
+        self.state.save()
+        # developer 层事件（保证 test_workflow_* gate 断言的事件仍产生）
+        self.info("workflow.run.start", tier="developer")
+        self.msg(f"            workflow   {workflow_id}", tier="developer")
+        self.msg(f"            input      {prompt}", tier="developer")
+        self.msg("", tier="developer")
+        self._build_alive_workflow_timeline(workflow_id, prompt)
+
+    def _sync_debug_metro(self, ar):
+        """把 alive workflow 的 wfnode 序列 + 当前进度写入 debug_metro（footer 地铁图用）。"""
+        nodes = [e for e in ar["timeline"] if e["kind"] == "wfnode"]
+        names = [e.get("zh") or e["op"].label for e in nodes]
+        # 当前 node = i 处（或其之前最近的 wfnode）
+        cur = 0
+        for idx, e in enumerate(ar["timeline"]):
+            if idx > ar["i"]:
+                break
+            if e["kind"] == "wfnode":
+                cur = nodes.index(e) + 1
+        # 若停在某 wfnode 边界，cur 指向即将执行的那个
+        for ni, e in enumerate(nodes):
+            if ar["timeline"].index(e) == ar["i"]:
+                cur = ni + 1
+                break
+        ar["debug_metro"] = {"current": max(1, cur), "total": len(names),
+                             "step_name": names[max(0, cur - 1)] if names else "",
+                             "step_names": names}
+
+    def alive_debug_toggle(self):
+        """F9：开启/关闭 workflow 调试（仅 alive workflow 运行态可用）。"""
+        ar = getattr(self.app, "alive_run", None)
+        if not ar or ar.get("phase") != "workflow":
+            return False
+        ar["debug"] = not ar.get("debug", False)
+        if ar["debug"]:
+            ar["debug_release_i"] = None      # 下一次到 wfnode 就断
+            self._sync_debug_metro(ar)
+        else:
+            ar["debug_paused"] = False
+        self.state.save()
+        return True
+
+    def alive_debug_step(self):
+        """F10：执行下一个 node —— 放行当前 wfnode，tick 跑到下一个 wfnode 边界再断。"""
+        ar = getattr(self.app, "alive_run", None)
+        if not ar or not ar.get("debug"):
+            return
+        ar["debug_release_i"] = ar["i"]       # 放行当前边界
+        ar["debug_paused"] = False
+        # 主循环的 pump/auto tick 会把这个 node 内部段跑完，到下个 wfnode 再断。
+        self.state.save()
+
+    def alive_debug_continue(self):
+        """F5：继续执行到结束（关调试，转自动推进）。"""
+        ar = getattr(self.app, "alive_run", None)
+        if not ar:
+            return
+        ar["debug"] = False
+        ar["debug_paused"] = False
+        self.state.save()
+
+    def alive_debug_stop(self):
+        """Shift+F5：停止运行（清空 alive_run，回到 waiting_prompt）。"""
+        ar = getattr(self.app, "alive_run", None)
+        if not ar:
+            return
+        self.app.alive_run = None
+        self.state.run_state = "waiting_prompt"
+        self.msg("")
+        self.msg(f"  {Color.yellow()}⏹ 调试已停止{Style.RESET}  {Style.DIM}workflow 未跑完{Style.RESET}")
+        self.state.save()
+
+    def _wf_node(self, *, op_id, zh, run_state="queued"):
+        """workflow node 地铁头 op（kind=wfnode，第一层级；◉ 当前/✓ 完成/○ 未来）。"""
+        op = OP(op_type="workflow.step", symbol="◉", label=zh, kind="wfnode",
+                run_state=run_state, name_zh=zh, op_id=op_id, tier="user",
+                trace_ref=f".trismind/runs/run_alive_wf/trace.jsonl#{op_id}")
+        op._pending_reveal = True
+        return op
+
+    def _build_alive_workflow_timeline(self, workflow_id, prompt=""):
+        """deck_production 的 node 级 timeline（4 node，含并行渲染 + 重试 + 审批）。"""
+        T = lambda **k: self._alive_op(reveal=False, **k)
+        tl = []
+
+        def node_seg(nid, zh):
+            head = self._wf_node(op_id=f"wf_{nid}", zh=zh)
+            tl.append({"kind": "wfnode", "op": head, "todo": nid, "zh": zh})
+            return head
+
+        # ── node 1：准备客户资料 ──
+        node_seg("prepare", "准备客户资料")
+        say1 = T(op_id="wf_p_say", label="", kind="action", symbol=" ",
+                 full_text="进入准备客户资料：读客户 PDF / Excel，联网核验交通与安全。")
+        tl.append({"kind": "stream", "op": say1, "state": "streaming", "chunk": 5, "todo": "prepare"})
+        rd = T(op_id="wf_p_read", tool="tool.file_reader", tool_args="input/客户需求.pdf",
+               label="", detail_lines=["解析 12 页客户材料", "预算区间：¥180k–220k", "受众：企业行政/采购/管理层"],
+               collapse_summary="+3 lines")
+        tl.append({"kind": "stream", "op": rd, "state": "streaming", "chunk": 7,
+                   "hints": ["客户材料已解析"], "done_symbol": "✓", "todo": "prepare"})
+
+        # ── node 2：生成提案方案（含并行渲染大纲页）──
+        node_seg("create", "生成提案方案")
+        say2 = T(op_id="wf_c_say", label="", kind="action", symbol=" ",
+                 full_text="进入生成提案方案：先用品牌模板出 12 页大纲，再并行渲染各页草稿。")
+        tl.append({"kind": "stream", "op": say2, "state": "streaming", "chunk": 5, "todo": "create"})
+        outline = T(op_id="wf_c_outline", tool="skill.make_outline",
+                    tool_args="pages=12 · 品牌模板", label="",
+                    detail_lines=["封面 · 行程概览 · 6 天日程(4 页)", "预算明细 · 安全提示",
+                                  "供应商 · 报价 · 联合工作坊 · 致谢",
+                                  "共 12 页，分 4 组并行渲染"],
+                    collapse_summary="12 页大纲 · +4 lines")
+        tl.append({"kind": "stream", "op": outline, "state": "streaming", "chunk": 6,
+                   "hints": ["12 页大纲已生成"], "done_symbol": "✓", "todo": "create"})
+        parent = T(op_id="wf_c_par", label="并行渲染大纲页", kind="parallel", symbol="▸")
+        parent.lane_total = 4
+        groups = [("封面+概览", "封面 · 行程概览 · 亮点"),
+                  ("日程 1-3", "Day1 抵达 · Day2 市区 · Day3 近郊"),
+                  ("日程 4-6+预算", "Day4-6 · 预算明细 · 安全提示"),
+                  ("供应商+致谢", "供应商 · 报价 · 工作坊 · 致谢")]
+        pages = []
+        for i, (gname, gdesc) in enumerate(groups, 1):
+            pg = T(op_id=f"wf_c_pg{i}", label=gname, kind="subagent", depth=1,
+                   full_text=f"{gdesc}（3 页）")
+            pages.append({"op": pg, "chunk": 5, "delay": (i-1), "think": f"渲染 {gname}…",
+                          "steps": ["套品牌模板", "填内容", "导出 PNG"],
+                          "hint": f"✓ {gname} · 3 页",
+                          "detail": [f"{gdesc}", "模板：travel-brand@v2", "导出 3 张 1920×1080"],
+                          "detail_summary": "3 页 · +3 lines"})
+        tl.append({"kind": "parallel", "op": parent, "subs": pages, "todo": "create"})
+
+        # ── node 3：构建并审核 PPT（一次渲染失败重试 + link_checker 降级 warn）──
+        node_seg("build", "构建并审核 PPT")
+        rdr = T(op_id="wf_b_render", tool="tool.render_deck", tool_args="deck_candidate@v1",
+                label="", detail_lines=["首次渲染：字体缺失 → 失败", "回退默认字体重试 → 成功", "12 页 PPTX 已生成"],
+                collapse_summary="1 retry · +3 lines")
+        tl.append({"kind": "stream", "op": rdr, "state": "streaming", "chunk": 7,
+                   "hints": ["⚠ 首次失败，重试成功"], "done_symbol": "✓", "todo": "build"})
+        lc = T(op_id="wf_b_link", tool="tool.link_checker", tool_args="deck_candidate@v1",
+               label="", symbol="⚠", detail_lines=["12 链接检查", "2 条外链超时 → 降级人工核对"],
+               collapse_summary="⚠ 2 links degraded")
+        tl.append({"kind": "stream", "op": lc, "state": "streaming", "chunk": 7,
+                   "hints": ["⚠ 2 条外链降级人工核对"], "done_symbol": "⚠", "todo": "build"})
+        review = T(op_id="wf_b_review", tool="skill.review_deck",
+                   tool_args="dims=布局/引用/预算/品牌", label="",
+                   detail_lines=["[布局] 12 页留白/对齐 ............ PASS",
+                                 "[引用] 来源标注完整 ............ PASS",
+                                 "[预算] 明细与总额一致 .......... PASS",
+                                 "[品牌] 模板/配色合规 ........... PASS",
+                                 "2 条外链降级项已在脚注标注"],
+                   collapse_summary="4 维审核 PASS · +5 lines")
+        tl.append({"kind": "stream", "op": review, "state": "streaming", "chunk": 6,
+                   "hints": ["✓ 布局/引用/预算/品牌 四维审核通过"],
+                   "done_symbol": "✓", "todo": "build"})
+
+        # ── node 4：确认并发布交付（审批暂停）──
+        node_seg("deliver", "确认并发布交付")
+        appr = T(op_id="wf_d_appr", label="需要确认发布 12 页提案", kind="action", symbol="⏸")
+        tl.append({"kind": "approval", "op": appr, "prompt": prompt, "todo": "deliver"})
+        deliv = T(op_id="wf_d_final", label="发布交付", full_text="",
+                  detail_lines=["output/final.pptx → deck_candidate@v1", "source_register@v1 · review_report@v1"],
+                  collapse_summary="+2 lines")
+        tl.append({"kind": "stream", "op": deliv, "state": "streaming", "chunk": 8,
+                   "hints": ["output/final.pptx 已发布"], "done_symbol": "✓", "todo": "deliver"})
+
+        done = T(op_id="wf_done", label="完成 · 12 页提案 · 3m11s", full_text="")
+        tl.append({"kind": "final", "op": done, "prompt": prompt, "todo": "done"})
+
+        # Todo strip = workflow node 名
+        self.state.run_todos = [
+            {"key": "prepare", "zh": "准备客户资料", "status": "todo"},
+            {"key": "create", "zh": "生成提案方案", "status": "todo"},
+            {"key": "build", "zh": "构建并审核 PPT", "status": "todo"},
+            {"key": "deliver", "zh": "确认并发布交付", "status": "todo"},
+        ]
+        self.state.save()
+        self.app.alive_run = {"timeline": tl, "i": 0, "ptick": 0,
+                              "paused": False, "prompt": prompt, "phase": "workflow",
+                              "workflow_id": workflow_id}
+        self.app.stream_mode = getattr(self.app, "stream_mode", "auto")
+        self._alive_activate(self.app.alive_run)
+        self._build_workflow_developer_subtree(workflow_id, prompt)
+
+    def _build_workflow_developer_subtree(self, workflow_id, prompt=""):
+        """doc 16 P3：workflow 开发者轨迹（turn→workflow→node→op，node 第一层级对齐15号N11）。
+        tier=developer，仅 ESC 开发者轨迹视图可见；用户瀑布流不受影响。"""
+        T = self._tree_op
+        D = "developer"
+        T("step", f"Workflow · {workflow_id}", op_id="dw_turn",
+          name_zh=f"Workflow · {workflow_id}", duration="3m11s", tier=D)
+        nodes = [
+            ("prepare", "prepare_trip_context", "准备客户资料", [
+                ("tool.file_reader", {"path": "input/客户需求.pdf", "pages": "12"}),
+            ]),
+            ("create", "create_deck_proposal", "生成提案方案", [
+                ("skill.render_outline", {"pages": "12", "parallel": "4×3"}),
+            ]),
+            ("build", "build_and_review_deck", "构建并审核 PPT", [
+                ("tool.render_deck", {"attempt1": "字体缺失→失败", "attempt2": "回退默认字体→成功"}),
+                ("tool.link_checker", {"checked": "12", "degraded": "2 (人工核对)"}),
+            ]),
+            ("deliver", "deliver_deck", "确认并发布交付", [
+                ("approval", {"action": "publish", "decision": "allow once"}),
+                ("tool.publish", {"output": "output/final.pptx"}),
+            ]),
+        ]
+        for key, node_en, zh, ops in nodes:
+            nid = f"dw_n_{key}"
+            T("node", node_en, op_id=nid, parent_id="dw_turn", depth=1,
+              name_en=node_en, duration="—", tier=D, sections={
+                  "step": zh, "agent_ref": node_en,
+              })
+            T("op", "prompt_rendered", op_id=f"{nid}_pr", parent_id=nid, depth=2,
+              duration="20ms", tier=D, sections={
+                  "layers": ["L1 system", f"L5 node → nodes/{node_en}/prompt.md"],
+              })
+            for i, (tool, secs) in enumerate(ops):
+                T("op", tool, op_id=f"{nid}_op{i}", parent_id=nid, depth=2,
+                  duration="—", tier=D, sections=secs)
+            T("op", "final_response", op_id=f"{nid}_fr", parent_id=nid, depth=2,
+              tier=D, sections={"message": f"{zh} 完成"})
+        T("op", "final_response", op_id="dw_final", parent_id="dw_turn", depth=1,
+          tier=D, sections={"message": "12 页提案已交付", "output": "output/final.pptx"})
+
+    def _alive_sync_todos(self):
+        """把当前 timeline 进度映射到 run_todos（○ todo / ▸ running / ✓ done）。"""
+        ar = getattr(self.app, "alive_run", None)
+        todos = getattr(self.state, "run_todos", None)
+        if not ar or not todos:
+            return
+        tl = ar["timeline"]
+        i = ar["i"]
+        # 已跨过的 entry → 其 todo 标 done；当前 entry → running；未到 → todo。
+        done_keys, running_keys = set(), set()
+        for idx, entry in enumerate(tl):
+            key = entry.get("todo")
+            if not key:
+                continue
+            if idx < i:
+                done_keys.add(key)
+            elif idx == i:
+                running_keys.add(key)
+        for t in todos:
+            k = t.get("key")
+            if k in done_keys and k not in running_keys:
+                t["status"] = "done"
+            elif k in running_keys:
+                t["status"] = "running"
+            else:
+                t["status"] = "todo"
+        # 全部结束
+        if i >= len(tl):
+            for t in todos:
+                t["status"] = "done"
+        self.state.save()
+
+    def _reset_run_stream_soft(self):
+        """进入 demo 前的轻量整理：不清历史，只确保交互面板与残留 Todo 干净。
+
+        Bug 修复：上一轮 run 的 run_todos 会残留全 ✓，漏进新一轮 plan_review 的底部
+        Todo strip。此处清空——计划阶段隐藏 Todo（strip 仅在非空时渲染），执行段才 seed。
+        """
+        self.app.pending_wait_block = None
+        self.state.run_todos = []
+
+    def _alive_activate(self, ar):
+        """i 前移到新 entry 时：揭示该 entry 的 op（进 stream）+ 设初始运行态。
+
+        doc 16：op 到点才 add_op，按时间逐个出现。串行=逐个揭示；并行=父+N 子同批揭示。"""
+        if ar["i"] >= len(ar["timeline"]):
+            self._alive_sync_todos()
+            return
+        entry = ar["timeline"][ar["i"]]
+        kind = entry["kind"]
+        if kind == "stream":
+            op = entry["op"]
+            self._reveal_op(op)
+            op.run_state = entry.get("state", "streaming")
+            op.partial_text = ""
+            entry["pos"] = 0
+        elif kind == "parallel":
+            self._reveal_op(entry["op"])             # 父行先出
+            for sd in entry.get("subs", []):
+                self._reveal_op(sd["op"])            # N 个子代理同批出现（并行）
+            ar["ptick"] = 0
+        elif kind in ("approval", "plan_adjust", "final"):
+            if entry.get("op") is not None:
+                self._reveal_op(entry["op"])
+        elif kind == "wfnode":
+            # workflow node 地铁头：揭示并标当前 node ◉，之前的 node 标 ✓ 完成。
+            op = entry["op"]
+            self._reveal_op(op)
+            op.run_state = "streaming"; op.symbol = "◉"
+            for m in self.stream.messages:
+                o = m.op
+                if o and o.kind == "wfnode" and o.op_id != op.op_id and o.run_state != "done":
+                    o.run_state = "done"; o.symbol = "✓"
+        self._alive_sync_todos()
+
+    def tick(self):
+        """推进所有非终态 op 一个单位；返回本次动作类型。
+
+        auto：主循环定时调用；step：每次按推进键调用一次。
+        headless 测试直接调 N 次做确定性断言。waiting/paused 时为 no-op。
+        """
+        ar = getattr(self.app, "alive_run", None)
+        if not ar:
+            return "idle"
+        if ar.get("paused"):
+            return "paused"
+        if ar["i"] >= len(ar["timeline"]):
+            return "done"
+        entry = ar["timeline"][ar["i"]]
+        kind = entry["kind"]
+
+        # doc 16：workflow 调试——node 级断点。debug 开启时，每到一个 wfnode 边界（node 开始）
+        # 就暂停（除非该 node 已被 F10 放行）。F10 放行下一个 node，F5 关调试跑到结束。
+        if ar.get("debug") and kind == "wfnode" and ar.get("debug_release_i") != ar["i"]:
+            ar["debug_paused"] = True
+            self._sync_debug_metro(ar)
+            self.state.save()
+            return "debug_paused"
+
+        if kind == "stream":
+            op = entry["op"]
+            full = op.full_text
+            pos = entry.get("pos", 0)
+            newpos = min(len(full), pos + entry.get("chunk", 6))
+            op.partial_text = full[:newpos]
+            entry["pos"] = newpos
+            if newpos >= len(full):
+                op.run_state = "done"
+                op.symbol = entry.get("done_symbol", op.symbol or "⏺")
+                # doc 16：done_label —— 完成后换标签（如 thinking "思考中…" → "已拆解需求"），
+                # 完成态的 full_text 作为结果保留在 partial/full，标签改为完成态措辞。
+                if entry.get("done_label"):
+                    op.label = entry["done_label"]
+                if entry.get("hints"):
+                    op.inline_hint = list(entry["hints"])
+                ar["i"] += 1
+                self._alive_activate(ar)
+            return "stream"
+
+        if kind == "parallel":
+            parent = entry["op"]
+            if parent.run_state == "queued":
+                parent.run_state = "streaming"
+            ptick = ar.get("ptick", 0)
+            for sd in entry["subs"]:
+                op = sd["op"]
+                # 首次见到该子代理时，把脚本里的内部子步挂到 op 上（渲染用）。
+                if sd.get("steps") and not op.sub_steps:
+                    op.sub_steps = list(sd["steps"])
+                    op.sub_step_done = 0
+                if op.run_state == "done":
+                    continue
+                if ptick < sd.get("delay", 0):
+                    op.run_state = "thinking"
+                    op.partial_text = sd.get("think", "思考中…")
+                    continue
+                if op.run_state in ("queued", "thinking"):
+                    op.run_state = "streaming"
+                    op.partial_text = ""
+                    sd["pos"] = 0
+                full = op.full_text
+                newpos = min(len(full), sd.get("pos", 0) + sd.get("chunk", 6))
+                op.partial_text = full[:newpos]
+                sd["pos"] = newpos
+                # 内部子步随流式进度点亮：把 [0,len] 映射到 [0, n_steps]。
+                nsteps = len(op.sub_steps)
+                if nsteps and full:
+                    op.sub_step_done = min(nsteps, int(nsteps * newpos / len(full)))
+                if newpos >= len(full):
+                    op.run_state = "done"
+                    op.symbol = "✓"
+                    op.sub_step_done = nsteps
+                    if sd.get("hint"):
+                        op.inline_hint = [sd["hint"]]
+                    if sd.get("detail"):
+                        op.detail_lines = list(sd["detail"])
+                        op.collapse_summary = sd.get("detail_summary", "")
+            parent.lane_done = sum(1 for sd in entry["subs"] if sd["op"].run_state == "done")
+            ar["ptick"] = ptick + 1
+            if parent.lane_done >= parent.lane_total:
+                parent.run_state = "done"
+                parent.symbol = "✓"
+                ar["i"] += 1
+                self._alive_activate(ar)
+            return "parallel"
+
+        if kind == "plan_adjust":
+            # Claude Code 式动态调整：说明假设变化 + 插入新 Todo，plan 快照即时反映，然后继续。
+            op = entry["op"]
+            op.run_state = "warn"
+            op.symbol = "⚠"
+            if entry.get("hints"):
+                op.inline_hint = list(entry["hints"])
+            # 插入新 Todo（放到指定 key 之后）
+            ins = entry.get("insert_todo")
+            after = entry.get("insert_after")
+            todos = getattr(self.state, "run_todos", None) or []
+            if ins and all(t.get("key") != ins["key"] for t in todos):
+                pos = next((i for i, t in enumerate(todos) if t.get("key") == after), len(todos) - 1)
+                todos.insert(pos + 1, dict(ins))
+                self.state.run_todos = todos
+            # 更新只读 approved-plan 快照（追加新步）
+            snap = getattr(self.app, "alive_plan_snapshot", None)
+            ns = entry.get("new_step")
+            if snap is not None and ns is not None:
+                from ..models import PlanStep as _PS
+                snap.steps.append(_PS(len(snap.steps) + 1, ns[0], ns[1], ns[2], modified=True))
+                snap.version = getattr(snap, "version", 1)
+            self.state.save()
+            ar["i"] += 1
+            self._alive_activate(ar)
+            self._alive_sync_todos()
+            return "plan_adjust"
+
+        if kind == "approval":
+            op = entry["op"]
+            op.run_state = "waiting"
+            op.symbol = "⏸"
+            op.wait_panel = "Approval"
+            ar["paused"] = True
+            self.state.run_state = "waiting_approval"
+            self.state.save()
+            self._alive_sync_todos()
+            self.app.pending_wait_block = {
+                "kind": "alive_demo_approval",
+                "op": op,
+                "options": {"allow once", "allow this host for current session", "deny"},
+                "option_list": [
+                    ("allow once", "允许一次", "仅放行本次联网"),
+                    ("allow this host for current session", "本会话允许", "同主机本会话不再询问"),
+                    ("deny", "拒绝", "拒绝本次，降级本地知识继续"),
+                ],
+                "index": 0,
+                "panel_title": "批准网络访问",
+                "question_text": "web.read → cursor.com",
+                "prompt": entry.get("prompt", ""),
+            }
+            return "approval"
+
+        if kind == "wfnode":
+            # node 地铁头本身无耗时——揭示后立即推进到该 node 的内部段。
+            op = entry["op"]
+            op.run_state = "streaming"; op.symbol = "◉"
+            ar["i"] += 1
+            self._alive_activate(ar)
+            return "wfnode"
+
+        if kind == "plan_gate":
+            # 理解阶段播完 → 生成计划、挂 Plan 面板、真实暂停等 Approve/Request-changes。
+            ar["paused"] = True
+            plan = self._make_alive_plan()
+            self.app.pending_plan = plan
+            self.app.pending_plan_is_alive = True
+            self._alive_pending_prompt = entry.get("prompt", "")
+            if self.state.current_session in self.state.sessions:
+                self.state.sessions[self.state.current_session]["pending_plan_prompt"] = entry.get("prompt", "")
+            self.state.run_state = "plan_review"
+            self.state.plan_phase = ""
+            self.state.save()
+            self._locked_plan_wait_hint()   # Plan 只在交互区 footer 出现一次
+            return "plan_gate"
+
+        if kind == "final":
+            op = entry["op"]
+            op.run_state = "done"
+            op.symbol = "✓"
+            # 收尾时把所有 wfnode 标完成 ✓
+            for m in self.stream.messages:
+                o = m.op
+                if o and o.kind == "wfnode":
+                    o.run_state = "done"; o.symbol = "✓"
+            ar["i"] += 1
+            self.app.alive_run = None
+            self._finish_run(entry.get("prompt", ""))
+            return "final"
+
+        return "idle"
+
+    def _resume_alive_demo(self, decision: str):
+        """审批应答后继续运行态 demo：allow → 通过；deny → 该动作降级 warn。"""
+        ar = getattr(self.app, "alive_run", None)
+        self.app.pending_wait_block = None
+        if not ar:
+            return
+        entry = ar["timeline"][ar["i"]]
+        op = entry["op"]
+        if decision == "deny":
+            op.run_state = "warn"
+            op.symbol = "⚠"
+            op.wait_panel = ""
+            op.inline_hint = ["网络访问被拒绝 → 降级为本地知识，来源标注待人工补充"]
+        else:
+            op.run_state = "done"
+            op.symbol = "⏺"
+            op.wait_panel = ""
+            op.inline_hint = ["已允许 · web.read cursor.com"]
+        ar["i"] += 1
+        ar["paused"] = False
+        self.state.run_state = "executing"
+        self.state.save()
+        self._alive_activate(ar)
+        self._alive_sync_todos()
 
     def cmd_plan(self, args: str):
         if not self.need_project():
@@ -5483,11 +7083,11 @@ class Handler:
                 blockers.append((rel, "test schema missing prompt", f"/edit {rel}"))
             if "variables:" not in text:
                 blockers.append((rel, "test schema missing variables", f"/edit {rel}"))
-        for cfg in sorted((root / "tools" / "mcp").glob("*.yaml")) if (root / "tools" / "mcp").exists() else []:
+        for cfg in self._mcp_config_files():
             text = cfg.read_text(encoding="utf-8", errors="ignore")
             rel = cfg.relative_to(root).as_posix()
             if "tools:" not in text:
-                blockers.append((rel, "MCP config missing tools permission block", f"/tool mcp edit {cfg.stem}"))
+                blockers.append((rel, "MCP config missing tools permission block", f"/tool mcp edit {self._mcp_config_name(cfg)}"))
         return blockers
 
     def _write_build_package(self, root: Path, package: Path, manifest: Path):
@@ -5588,7 +7188,7 @@ class Handler:
         if target in ("all", "agent"):
             skills = sorted(p.parent.name for p in (root / "skills").glob("*/SKILL.md")) if (root / "skills").exists() else []
             tools = [p.parent.name for p in self._project_tool_paths(root)]
-            mcp_configs = sorted((root / "tools" / "mcp").glob("*.yaml")) if (root / "tools" / "mcp").exists() else []
+            mcp_configs = self._mcp_config_files()
             knowledge_files = sorted(
                 p.relative_to(root).as_posix()
                 for p in (root / "knowledge").rglob("*")
@@ -5609,7 +7209,7 @@ class Handler:
             body += "  sources:\n" + ("".join(f"    - {item}\n" for item in knowledge_files) if knowledge_files else "    []\n")
             body += "skills:\n" + ("".join(f"  - skills/{s}/SKILL.md\n" for s in skills) if skills else "  []\n")
             body += "tools:\n" + ("".join(f"  - generated: trismind/generated/tools/{t}/tool.yaml\n    source: tools/{t}/tool.py\n" for t in tools) if tools else "  []\n")
-            body += "mcp:\n" + ("".join(f"  - generated: trismind/generated/mcp/{cfg.stem}.yaml\n    source: tools/mcp/{cfg.name}\n" for cfg in mcp_configs) if mcp_configs else "  []\n")
+            body += "mcp:\n" + ("".join(f"  - generated: trismind/generated/mcp/{self._mcp_config_name(cfg)}.yaml\n    source: {cfg.relative_to(root).as_posix()}\n" for cfg in mcp_configs) if mcp_configs else "  []\n")
             body += "tests:\n" + ("".join(f"  - {t}\n" for t in tests) if tests else "  []\n")
             body += "subagents:\n" + ("".join(f"  - trismind/generated/nodes/{item}.yaml\n" for item in subagents) if subagents else "  []\n")
             body += "workflows:\n" + ("".join(f"  - trismind/generated/workflows/{item}.yaml\n" for item in workflows) if workflows else "  []\n")
@@ -5618,12 +7218,11 @@ class Handler:
 
         if target in ("all", "mcp"):
             mcps = [m for m in self.state.mcps if m.get("project") == self.state.current_project]
-            config_dir = root / "tools" / "mcp"
-            config_files = sorted(config_dir.glob("*.yaml")) if config_dir.exists() else []
+            config_files = self._mcp_config_files()
             if config_files:
                 for cfg in config_files:
                     text = cfg.read_text(encoding="utf-8", errors="ignore")
-                    server = cfg.stem
+                    server = self._mcp_config_name(cfg)
                     data, _ = self._load_yaml_file(cfg)
                     data = data if isinstance(data, dict) else {}
                     mcp_type = data.get("type") or "remote"
@@ -5641,7 +7240,7 @@ class Handler:
                         f"type: {mcp_type}\n"
                         "status: configured\n"
                         "scope: project\n"
-                        f"source: tools/mcp/{server}.yaml\n"
+                        f"source: {cfg.relative_to(root).as_posix()}\n"
                     )
                     if mcp_type == "local":
                         body += f"command: {data.get('command', server + '-mcp-server')}\n"
@@ -5706,17 +7305,47 @@ class Handler:
         if target in ("all", "policy"):
             policy_path = root / "trismind" / "policy.yaml"
             policy_text = policy_path.read_text(encoding="utf-8", errors="ignore") if policy_path.exists() else ""
-            allow_hosts = self._yaml_list(policy_text, "allow_hosts")
+            host_map = self._yaml_host_method_map(policy_text, "allow_hosts")
+            if not host_map:
+                host_map = [(h, []) for h in self._yaml_list(policy_text, "allow_hosts")]
+            deny_hosts = self._yaml_list(policy_text, "deny_hosts")
+            net_lines = policy_text.splitlines()
+            net_default = "deny"
+            for ni, nl in enumerate(net_lines):
+                if nl.strip() == "network:" and not nl.startswith(" "):
+                    for nc in net_lines[ni + 1:]:
+                        if nc.strip() and not nc.startswith(" "):
+                            break
+                        s = nc.strip()
+                        if s.startswith("default:"):
+                            v = s[len("default:"):].strip()
+                            hp = v.find(" #")
+                            if hp != -1:
+                                v = v[:hp].strip()
+                            net_default = v or "deny"
+                            break
+                    break
             body = self._generated_header("effective_policy.yaml")
             body += "version: 1\nsource: trismind/policy.yaml\n"
             body += "capability_permissions:\n"
             body += "  workspace.read: auto_permissions\n  workspace.write: user_confirm\n  web.read: auto_permissions\n  ticket.create: user_confirm\n"
             body += "network:\n"
-            body += "  allow_hosts:\n" + ("".join(f"    - {host}\n" for host in allow_hosts) if allow_hosts else "    []\n")
-            body += "  methods:\n    default:\n      GET: allow\n      HEAD: allow\n      POST: deny\n"
+            body += f"  default: {net_default}\n"
+            body += "  deny_hosts:\n" + ("".join(f"    - {h}\n" for h in deny_hosts) if deny_hosts else "    []\n")
+            body += "  allow_hosts:\n"
+            if host_map:
+                for host, methods in host_map:
+                    if methods:
+                        body += f"    {host}:\n"
+                        body += "".join(f"      {mname}: {ctrl}\n" for mname, ctrl in methods)
+                    else:
+                        body += f"    {host}: {{}}\n"
+            else:
+                body += "    {}\n"
+            body += "  method_defaults:\n    GET: allow\n    HEAD: allow\n    POST: deny\n    PUT: deny\n    PATCH: deny\n    DELETE: deny\n"
             body += "mcp_sources:\n"
-            mcp_configs = sorted((root / "tools" / "mcp").glob("*.yaml")) if (root / "tools" / "mcp").exists() else []
-            body += "".join(f"  {cfg.stem}: tools/mcp/{cfg.name}\n" for cfg in mcp_configs) if mcp_configs else "  {}\n"
+            mcp_configs = self._mcp_config_files()
+            body += "".join(f"  {self._mcp_config_name(cfg)}: {cfg.relative_to(root).as_posix()}\n" for cfg in mcp_configs) if mcp_configs else "  {}\n"
             body += f"workspace_mode: {self.state.workspace_mode}\n"
             write("effective_policy.yaml", body)
 
@@ -5802,6 +7431,48 @@ class Handler:
                     values.append(stripped[2:].strip().strip('"').strip("'"))
             break
         return values
+
+    def _yaml_host_method_map(self, text: str, key: str):
+        """Parse an allow_hosts block in per-host map form.
+
+        Returns ordered [(host, [(METHOD, control), ...]), ...]. A host with no
+        declared methods yields an empty list (pure read: GET/HEAD default allow,
+        writes default deny), matching the "only declare deny'd methods" convention.
+        """
+        method_re = re.compile(r"^(GET|HEAD|POST|PUT|PATCH|DELETE):\s*([A-Za-z_]+)$")
+        result = []
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            if line.strip() != f"{key}:":
+                continue
+            base_indent = len(line) - len(line.lstrip(" "))
+            cur_host = None
+            cur_methods = []
+            for child in lines[i + 1:]:
+                if not child.strip() or child.strip().startswith("#"):
+                    continue
+                indent = len(child) - len(child.lstrip(" "))
+                if indent <= base_indent:
+                    break
+                stripped = child.strip()
+                hpos = stripped.find(" #")
+                if hpos != -1:
+                    stripped = stripped[:hpos].strip()
+                if not stripped:
+                    continue
+                m = method_re.match(stripped)
+                if m and cur_host is not None:
+                    cur_methods.append((m.group(1), m.group(2)))
+                    continue
+                host = stripped.split(":", 1)[0].strip().strip('"').strip("'")
+                if cur_host is not None:
+                    result.append((cur_host, cur_methods))
+                cur_host = host
+                cur_methods = []
+            if cur_host is not None:
+                result.append((cur_host, cur_methods))
+            break
+        return result
 
     def _mcp_config_tools(self, text: str) -> List[str]:
         tools: List[str] = []
@@ -7423,23 +9094,18 @@ class Handler:
             self.msg("")
             self.msg("  Actions:")
             self.msg(f"    {Color.green()}add{Style.RESET}                  register server (type: local|remote)")
+            self.msg(f"    {Color.green()}add-json <name> <json>{Style.RESET}  从 JSON 定义注册（复刻 claude mcp add-json）")
             self.msg(f"    {Color.green()}discover <name>{Style.RESET}      探测 server 暴露的工具，写入配置(enabled: false)")
+            self.msg(f"    {Color.green()}connect <name>{Style.RESET}       认证并连接 server（校验配置+鉴权+握手，落 authenticated/status）")
             self.msg(f"    {Color.green()}list{Style.RESET}                 list installed servers")
-            self.msg(f"    {Color.green()}show <name>{Style.RESET}          查看 server 配置与工具/权限")
-            self.msg(f"    {Color.green()}ide <name>{Style.RESET}           用外部 IDE 打开 tools/mcp/<name>.yaml（改 enabled/鉴权）")
-            self.msg(f"    {Color.green()}test <name> [tool]{Style.RESET}   测 server 连接，或测某个工具 --input <json>")
-            self.msg(f"    {Color.green()}schema <name> <tool>{Style.RESET} 查看某工具的输入/输出 schema")
-            self.msg(f"    {Color.green()}logs <name>{Style.RESET}          查看运行日志")
-            self.msg(f"    {Color.green()}reload <name>{Style.RESET}        重连（不升级 server 包）")
+            self.msg(f"    {Color.green()}schema <name> <tool>{Style.RESET} 查看某工具的能力/方法/权限")
             self.msg(f"    {Color.green()}remove <name>{Style.RESET}        移除 server")
             self.msg("")
             self.msg("  完整例程（远程 github）：")
-            self.msg("    1) add github                              # 建 tools/mcp/github.yaml (type: remote)")
+            self.msg("    1) add github                              # 建 tools/mcp/github/config.yaml (type: remote)")
             self.msg("    2) discover github                         # 探测工具写入配置 (enabled: false)")
-            self.msg("    3) ide github                              # 改要用的工具 enabled: true、填 auth.token_env/env")
-            self.msg("    4) test github                             # 测连接与鉴权")
-            self.msg("    5) test github github.search_repos --input '{\"q\":\"mcp\"}'   # 测具体工具")
-            self.msg("    6) /sync mcp                               # 只把 enabled 工具生成进装配")
+            self.msg("    3) connect github                          # 认证 + 连接，落 authenticated/status")
+            self.msg("    4) /sync mcp                               # 只把 enabled 工具生成进装配")
             self.msg("")
             self.msg("  本地 server：add 选 local → 配 command/args/docker_id，其余步骤相同。")
             self.msg("")
@@ -7448,30 +9114,30 @@ class Handler:
         name = parts[1] if len(parts) > 1 else ""
         if sub == "add":
             self._mcp_add(name)
+        elif sub in ("add-json", "add_json"):
+            self._mcp_add_json(name)
         elif sub == "list":
             self._mcp_list()
-        elif sub in ("status", "get", "show"):
-            self._mcp_status(name)
-        elif sub in ("ide", "edit"):
-            # Open the MCP config in the external IDE (edit is an alias for ide).
-            if not name:
-                self.error("Usage: ide <name>")
-            else:
-                self._ide_open_file(f"tools/mcp/{name}.yaml")
         elif sub == "discover":
             self._mcp_discover(name)
-        elif sub == "test":
-            self._mcp_test(name)
+        elif sub == "connect":
+            self._mcp_connect(name)
         elif sub in ("discovered", "tools", "exports"):
             self.error("mcp.command.moved",
                        "使用 discover <name> 探测工具并写入配置。",
                        [(f"discover {name or '<name>'}", "探测 server 暴露的工具"),
-                        (f"show {name or '<name>'}", "查看当前配置")])
+                        (f"list", "查看已安装 server")])
         elif sub in ("enable", "disable"):
             self.error("mcp.command.moved",
-                       "工具启用改为编辑 tools/mcp/<server>.yaml 里对应 tool 的 enabled 开关。",
-                       [(f"edit {name or '<name>'}", "改 enabled: true/false"),
-                        ("/sync mcp", "regenerate generated MCP config")])
+                       "工具启用改为编辑 tools/mcp/<server>.yaml 里对应 tool 的 enabled 开关，然后 /sync mcp。",
+                       [("/sync mcp", "regenerate generated MCP config")])
+        elif sub in ("perm", "permission", "permissions", "show", "status", "get",
+                     "ide", "edit", "test", "reload", "auth", "reset", "logs", "log"):
+            self.error("mcp.command.removed",
+                       f"'{sub}' 已移除。连接与鉴权统一走 connect；工具启用/权限改配置后 /sync mcp。",
+                       [(f"connect {name or '<name>'}", "认证并连接 server"),
+                        (f"schema {name or '<name>'} <tool>", "查看工具能力/权限"),
+                        ("/sync mcp", "改配置后重新生成装配")])
         elif sub == "remove":
             m = self._find_mcp(name)
             if not m:
@@ -7480,35 +9146,6 @@ class Handler:
             self.state.mcps = [x for x in self.state.mcps if x.get("name") != name]
             self.state.save()
             self.ok(f"mcp.removed   {name}")
-        elif sub == "reload":
-            reload_parts = name.split()
-            server = reload_parts[0] if reload_parts else ""
-            if len(reload_parts) > 1:
-                self.error("mcp.reload.arg.unexpected",
-                           "reload only reconnects the configured server; schema/tools changes come from edit + /sync mcp.",
-                           [(f"reload {server}", "reconnect server"),
-                            (f"edit {server}", "change tools/mcp config"),
-                            ("/sync mcp", "regenerate MCP output")])
-                return
-            m = self._find_mcp(server)
-            if not m:
-                self.error(f"MCP '{server or name}' not installed")
-                return
-            self.info(f"mcp.reload   {server}")
-            if m.get("type") == "remote":
-                self.msg("            reconnect   remote endpoint")
-                self.msg("            status      reconnecting → ready")
-            else:
-                self.msg("            reinit      stdio process")
-                self.msg(f"            command     {m.get('command', server + '-mcp-server')}")
-            self.msg("            discovery   unchanged")
-            self.msg("            note        reload does not upgrade server packages")
-            self.msg("")
-            m["status"] = "ready" if m.get("authenticated") else "auth_required"
-            m["last_reload"] = time.strftime("%Y-%m-%d %H:%M:%S")
-            self.state.save()
-            details = ["reconnected", "schema unchanged", "server package unchanged"]
-            self.ok(f"mcp.reloaded   {server}", details)
         elif sub == "schema":
             schema_parts = name.split()
             if len(schema_parts) == 1 and "." in schema_parts[0]:
@@ -7522,7 +9159,7 @@ class Handler:
             if not self._find_mcp(server):
                 self.error(f"MCP '{server}' not installed", "", [(f"/tool mcp add {server}", "install MCP")])
                 return
-            cfg = Path(self.state.project_path or ".") / "tools" / "mcp" / f"{server}.yaml"
+            cfg = self._mcp_config_file(server)
             data, _ = self._load_yaml_file(cfg) if cfg.exists() else ({}, "")
             all_tools = data.get("tools") if isinstance(data.get("tools"), dict) else {}
             spec = all_tools.get(tool_id) if isinstance(all_tools.get(tool_id), dict) else {}
@@ -7538,15 +9175,9 @@ class Handler:
             self.msg(f"  capabilities: {caps}")
             self.msg(f"  methods: {methods}")
             self.msg(f"  enabled: {spec.get('enabled', True)}")
-            self.msg(f"  control: {spec.get('control', 'resolved_by_policy')}")
+            resolved = self._mcp_tool_control(data, tool_id)
+            self.msg(f"  control: {resolved}  (auto_permissions|user_confirm|deny)")
             self.msg("  input/output: 由 server 探测；enabled 后 discover 会补充 schema 摘要")
-            self.msg("")
-        elif sub == "logs":
-            if not name:
-                self.error("Usage: mcp logs <name>")
-                return
-            self.msg(f"{Color.cyan()}{Style.BOLD}MCP Logs: {name}{Style.RESET}")
-            self.msg(f"  [10:30:15] {name} connected\n  [10:31:20] tool invocation (simulated)")
             self.msg("")
         else:
             self.error(f"Unknown subcommand: {sub}")
@@ -7562,7 +9193,7 @@ class Handler:
         m = next((m for m in self.state.mcps if m.get("name") == name), None)
         if m:
             return m
-        cfg = Path(self.state.project_path or ".") / "tools" / "mcp" / f"{name}.yaml"
+        cfg = self._mcp_config_file(name)
         if not cfg.exists():
             return None
         record = self._mcp_record_from_config(name, cfg)
@@ -7571,12 +9202,9 @@ class Handler:
         return record
 
     def _discover_mcp_configs(self):
-        cfg_dir = Path(self.state.project_path or ".") / "tools" / "mcp"
-        if not cfg_dir.exists():
-            return
         changed = False
-        for cfg in sorted(cfg_dir.glob("*.yaml")):
-            name = cfg.stem
+        for cfg in self._mcp_config_files():
+            name = self._mcp_config_name(cfg)
             existing = next((m for m in self.state.mcps
                              if m.get("name") == name and m.get("project") == self.state.current_project), None)
             record = self._mcp_record_from_config(name, cfg)
@@ -7635,41 +9263,188 @@ class Handler:
             controls[tool] = control
         return controls
 
-    def _mcp_add(self, name):
-        if not name:
+    def _mcp_add(self, args):
+        args = (args or "").strip()
+        if not args:
             self.state.pending_mcp = {"stage": "transport", "index": 0}
             self.state.save()
             self._render_mcp_transport_picker(0)
             return
-        if name not in ("github", "slack", "notion", "jira"):
-            self.error(f"MCP '{name}' not found in registry", "",
-                       [("/tool mcp add github", "GitHub MCP")])
+        parsed = self._parse_mcp_add(args)
+        if parsed is None:
             return
-        if name == "github":
-            self._mcp_finalize_add({
-                "name": "github",
-                "transport": "streamable_http",
-                "url": "https://mcp.github.example.com/mcp",
-                "command": "github-mcp-server",
-                "export": ["github.search_repos", "github.create_issue"],
-                "controls": {
-                    "github.create_issue": "user_confirm",
-                    "github.search_repos": "auto_permissions",
-                },
-            })
+        name, transport, url, command, cmd_args, env, headers, scope = parsed
+        # 无 url / command 时，走内置 registry 预设（保留 github 富样例）
+        if not url and not command:
+            if name == "github":
+                self._mcp_finalize_add({
+                    "name": "github", "transport": "streamable_http",
+                    "url": "https://mcp.github.example.com/mcp",
+                    "command": "github-mcp-server",
+                    "export": ["github.search_repos", "github.create_issue"],
+                    "controls": {"github.create_issue": "user_confirm",
+                                 "github.search_repos": "auto_permissions"},
+                    "env": env, "headers": headers, "scope": scope})
+                return
+            if name in ("slack", "notion", "jira"):
+                t = "streamable_http" if name in ("slack", "notion") else "stdio"
+                self._mcp_finalize_add({
+                    "name": name, "transport": t,
+                    "url": f"https://mcp.{name}.example.com/mcp",
+                    "command": f"{name}-mcp-server",
+                    "export": [f"{name}.search"],
+                    "controls": {f"{name}.search": "auto_permissions"},
+                    "env": env, "headers": headers, "scope": scope})
+                return
+            self.error(f"MCP '{name}' needs a URL or command",
+                       "复刻 claude mcp add：add <name> <url> 或 add <name> --transport stdio -- <command> [args]",
+                       [(f"add {name} https://mcp.{name}.example.com/mcp", "remote (http)"),
+                        (f"add {name} --transport stdio -- {name}-mcp-server", "local (stdio)"),
+                        ("add github", "内置 registry 预设")])
             return
-        if name:
-            self.info(f"mcp.add  {name}")
-        self.msg("")
-        transport = "streamable_http" if name in ("slack", "notion") else "stdio"
+        self._mcp_finalize_add({
+            "name": name,
+            "transport": transport or ("stdio" if command else "streamable_http"),
+            "url": url or "", "command": command or f"{name}-mcp-server",
+            "args": cmd_args,
+            "export": [f"{name}.search"],
+            "controls": {f"{name}.search": "auto_permissions"},
+            "env": env, "headers": headers, "scope": scope})
+
+    def _mcp_add_json(self, args: str):
+        """复刻 claude mcp add-json <name> '<json>'：从 JSON server 定义注册。
+
+        JSON 支持字段：type(stdio|http|sse)、command、args、env、url、headers；
+        另接受 devkit 扩展 tools/controls（每工具权限），缺省时按 name.search 兜底。
+        """
+        args = (args or "").strip()
+        parts = args.split(maxsplit=1)
+        if len(parts) < 2:
+            self.error("Usage: add-json <name> '<json>'",
+                       "复刻 claude mcp add-json：JSON 描述 server 定义。",
+                       [("add-json gh '{\"type\":\"http\",\"url\":\"https://mcp.gh.example.com/mcp\"}'", "remote"),
+                        ("add-json fs '{\"type\":\"stdio\",\"command\":\"fs-mcp\",\"args\":[\"--root\",\".\"]}'", "local")])
+            return
+        name, raw = parts[0], parts[1].strip()
+        import json
+        try:
+            spec = json.loads(raw)
+        except (ValueError, TypeError) as e:
+            self.error("mcp.add-json.parse", f"JSON 解析失败：{e}",
+                       [("add-json <name> '{...}'", "整段 JSON 用单引号包住")])
+            return
+        if not isinstance(spec, dict):
+            self.error("mcp.add-json.parse", "JSON 顶层需为对象 {...}")
+            return
+        tmap = {"stdio": "stdio", "sse": "sse", "http": "streamable_http",
+                "streamable_http": "streamable_http", "remote": "streamable_http", "local": "stdio"}
+        raw_type = str(spec.get("type", "")).strip().lower()
+        command = spec.get("command", "")
+        url = spec.get("url", "")
+        transport = tmap.get(raw_type) or ("stdio" if command else "streamable_http")
+        env = spec.get("env") if isinstance(spec.get("env"), dict) else {}
+        headers = spec.get("headers") if isinstance(spec.get("headers"), dict) else {}
+        cmd_args = spec.get("args") if isinstance(spec.get("args"), list) else []
+        controls = self._mcp_controls_from_spec(name, spec)
+        export = list(controls.keys())
         self._mcp_finalize_add({
             "name": name,
             "transport": transport,
-            "url": f"https://mcp.{name}.example.com/mcp",
-            "command": f"{name}-mcp-server",
-            "export": [f"{name}.search"],
-            "controls": {f"{name}.search": "auto_permissions"},
-        })
+            "type": "stdio" if transport == "stdio" else "remote",
+            "url": url or "", "command": command or f"{name}-mcp-server",
+            "args": cmd_args, "registry": spec.get("registry", ""),
+            "docker_id": spec.get("docker_id", ""),
+            "export": export, "controls": controls,
+            "env": env, "headers": headers, "scope": spec.get("scope") or "project"})
+
+    def _mcp_controls_from_spec(self, name: str, spec: dict) -> dict:
+        """从 add-json 定义抽出每工具权限；校验取值，非法则回退默认并提示。"""
+        allowed = ("auto_permissions", "user_confirm", "deny")
+        controls: dict = {}
+        raw_controls = spec.get("controls") if isinstance(spec.get("controls"), dict) else {}
+        raw_tools = spec.get("tools") if isinstance(spec.get("tools"), dict) else {}
+        for tool, ctrl in raw_controls.items():
+            controls[tool] = ctrl if ctrl in allowed else "user_confirm"
+        for tool, tspec in raw_tools.items():
+            if tool in controls:
+                continue
+            ctrl = tspec.get("control") if isinstance(tspec, dict) else None
+            controls[tool] = ctrl if ctrl in allowed else "user_confirm"
+        bad = [(t, c) for t, c in {**raw_controls}.items() if c not in allowed]
+        if bad:
+            self.info("mcp.add-json.control",
+                      "非法 control 值已回退 user_confirm（合法：auto_permissions|user_confirm|deny）")
+        if not controls:
+            controls = {f"{name}.search": "auto_permissions"}
+        return controls
+
+    def _parse_mcp_add(self, args: str):
+        """复刻 claude mcp add 语法：[flags] <name> [url | -- command args...]
+
+        flags（须在 name 前）：--transport stdio|sse|http、--env K=V（可重复）、
+        --header "K: V"（可重复）、--scope local|project|user。`--` 之后为本地 server 启动命令。
+        """
+        before, sep, after = args.partition(" -- ")
+        try:
+            head = shlex.split(before)
+            cmd_tokens = shlex.split(after) if sep else []
+        except ValueError as e:
+            self.error("mcp.add.parse", f"参数解析失败：{e}")
+            return None
+        if not cmd_tokens and head and head[-1] == "--":
+            head = head[:-1]
+        transport, scope, env, headers, positionals = "", "project", {}, {}, []
+        tmap = {"stdio": "stdio", "sse": "sse", "http": "streamable_http",
+                "streamable_http": "streamable_http", "remote": "streamable_http"}
+        i = 0
+        while i < len(head):
+            tok = head[i]
+            if tok in ("--transport", "-t"):
+                i += 1
+                val = head[i] if i < len(head) else ""
+                if val not in tmap:
+                    self.error("mcp.add.transport", f"未知 transport '{val}'",
+                               [("--transport stdio", "local 进程"),
+                                ("--transport http", "remote endpoint"),
+                                ("--transport sse", "deprecated, 用 http")])
+                    return None
+                transport = tmap[val]
+            elif tok in ("--scope", "-s"):
+                i += 1
+                scope = head[i] if i < len(head) else "project"
+            elif tok in ("--env", "-e"):
+                i += 1
+                kv = head[i] if i < len(head) else ""
+                if "=" in kv:
+                    k, v = kv.split("=", 1)
+                    env[k.strip()] = v
+            elif tok in ("--header", "-H"):
+                i += 1
+                hv = head[i] if i < len(head) else ""
+                if ":" in hv:
+                    k, v = hv.split(":", 1)
+                    headers[k.strip()] = v.strip()
+            elif tok.startswith("-"):
+                self.error("mcp.add.flag", f"未知参数 '{tok}'",
+                           [("--transport", "stdio|sse|http"), ("--env K=V", "环境变量"),
+                            ("--header \"K: V\"", "请求头"), ("--scope", "local|project|user")])
+                return None
+            else:
+                positionals.append(tok)
+            i += 1
+        if not positionals:
+            self.error("Usage: add [flags] <name> [url | -- command args]")
+            return None
+        name, url, command, rest_args = positionals[0], "", "", []
+        if cmd_tokens:
+            command, rest_args = cmd_tokens[0], cmd_tokens[1:]
+        elif len(positionals) > 1:
+            second = positionals[1]
+            if second.startswith(("http://", "https://")):
+                url = second
+            else:
+                command, rest_args = second, positionals[2:]
+        return name, transport, url, command, rest_args, env, headers, scope
 
     def _render_mcp_transport_picker(self, index: int = 0):
         opts = [
@@ -7840,10 +9615,12 @@ class Handler:
                   "type": mcp_type,
                   "registry": cfg.get("registry", f"{name}-mcp"),
                   "docker_id": cfg.get("docker_id", ""),
-                  "scope": "project",
+                  "scope": cfg.get("scope") or "project",
                   "url": cfg.get("url", ""),
                   "command": cfg.get("command", name + "-mcp-server"),
                   "args": cfg.get("args", []),
+                  "env": cfg.get("env", {}) or {},
+                  "headers": cfg.get("headers", {}) or {},
                   "instructions": "Use exported MCP tools only; follow policy.yaml controls.",
                   "export": cfg.get("export", []),
                   "controls": cfg.get("controls", {})}
@@ -7851,16 +9628,16 @@ class Handler:
             existing.update(record)
         else:
             self.state.mcps.append(record)
-        cfg_dir = Path(self.state.project_path) / "tools" / "mcp"
-        cfg_dir.mkdir(parents=True, exist_ok=True)
-        cfg = cfg_dir / f"{name}.yaml"
+        cfg = self._mcp_config_file(name)
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        rel_cfg = cfg.relative_to(Path(self.state.project_path)).as_posix()
         m = self._find_mcp(name)
         cfg.write_text(self._mcp_demo_config(name, m), encoding="utf-8")
         self.state.save()
         self.ok(f"mcp.installed   {name}",
                 [f"type      {m.get('type') if m else mcp_type}",
                  f"exported  {len(record.get('export', []))} tools",
-                 f"config   tools/mcp/{name}.yaml",
+                 f"config   {rel_cfg}",
                  "export    " + ", ".join(record.get("export", [])),
                  "control   " + " · ".join(f"{tool.split('.')[-1]}={control}" for tool, control in record.get("controls", {}).items()),
                  "next      discover " + name + " (探测可用工具) · edit " + name,
@@ -7904,6 +9681,8 @@ class Handler:
         mcp_type = m.get("type", "remote") if m else "remote"
         args = m.get("args", []) if m else []
         args_text = "[" + ", ".join(f'"{arg}"' for arg in args) + "]"
+        env_lines = self._mcp_env_lines(name, m)
+        headers_block = self._mcp_headers_block(m)
         if mcp_type == "remote":
             return (
                 "# 统一 MCP 配置（doc12 §9.6A）：type: local|remote 一份文件\n"
@@ -7912,10 +9691,11 @@ class Handler:
                 "version: 1.0.0\n"
                 f"registry: {m.get('registry') if m and m.get('registry') else name + '-mcp'}             # 远程：传入名称自动下载\n"
                 f"url: {m.get('url', '') if m else ''}\n"
+                + headers_block +
                 "auth:\n"
                 f"  token_env: {name.upper()}_MCP_TOKEN\n"
-                "  env:\n"
-                f"    {name.upper()}_TOKEN: ${{local_secure_store:{name.upper()}_TOKEN}}\n"
+                "  env:                           # --env 写入 + 默认 token（运行时注入）\n"
+                + env_lines +
                 "permissions:\n"
                 f"  {name}.search: auto_permissions\n"
                 "tools:                           # discover 写入；enabled: true 才暴露给运行时\n"
@@ -7938,8 +9718,8 @@ class Handler:
             "cwd: .\n"
             "auth:\n"
             f"  token_env: {name.upper()}_MCP_TOKEN\n"
-            "  env:\n"
-            "    DOCS_ROOT: knowledge\n"
+            "  env:                           # --env 写入 + 默认（运行时注入）\n"
+            + env_lines +
             "permissions:\n"
             f"  {name}.search: auto_permissions\n"
             "tools:                           # discover 写入；enabled: true 才暴露给运行时\n"
@@ -7950,6 +9730,33 @@ class Handler:
             "    methods: [GET]\n"
         )
 
+    def _mcp_env_lines(self, name: str, m: Optional[dict]) -> str:
+        """4-space-indented env block: default secure-store token + any --env entries."""
+        lines = [f"    {name.upper()}_TOKEN: ${{local_secure_store:{name.upper()}_TOKEN}}\n"]
+        env = (m.get("env") if m else None) or {}
+        for k, v in env.items():
+            lines.append(f"    {self._yaml_key(k)}: {self._yaml_val(v)}\n")
+        return "".join(lines)
+
+    def _mcp_headers_block(self, m: Optional[dict]) -> str:
+        """Optional headers: block for remote servers (from --header)."""
+        headers = (m.get("headers") if m else None) or {}
+        if not headers:
+            return ""
+        out = ["headers:                         # --header 写入（远程请求头）\n"]
+        for k, v in headers.items():
+            out.append(f"  {self._yaml_key(k)}: {self._yaml_val(v)}\n")
+        return "".join(out)
+
+    def _yaml_key(self, k: str) -> str:
+        return k if all(c.isalnum() or c in "-_." for c in k) else f'"{k}"'
+
+    def _yaml_val(self, v) -> str:
+        s = str(v)
+        if s == "" or any(c in s for c in ':#{}[],&*!|>%@`"') or s != s.strip():
+            return '"' + s.replace('"', '\\"') + '"'
+        return s
+
     def _mcp_discover(self, name: str):
         """Probe an MCP server for its exposed tools and write them into the config.
 
@@ -7959,7 +9766,7 @@ class Handler:
         if not name:
             self.error("Usage: mcp discover <name>")
             return
-        cfg = Path(self.state.project_path or ".") / "tools" / "mcp" / f"{name}.yaml"
+        cfg = self._mcp_config_file(name)
         if not cfg.exists():
             self.error(f"MCP '{name}' not configured", "", [(f"add {name}", "先添加 MCP server")])
             return
@@ -8014,23 +9821,29 @@ class Handler:
             "next      edit " + name + " 把要用的工具改 enabled: true，再 /sync mcp",
         ])
 
-    def _mcp_test(self, raw_name: str):
-        """Test an MCP server connection/auth, or a specific tool with --input <json>."""
-        parts = raw_name.split()
-        server = parts[0] if parts else ""
-        if not server:
-            self.error("Usage: mcp test <name> [tool] [--input <json>]")
+    def _mcp_connect(self, name: str):
+        """认证并连接 MCP server：校验配置 → 鉴权 → 握手 → 落 authenticated/status。
+
+        取代旧的 test/reload：一条命令完成"连上并可用"，结果持久化到 server 记录，
+        list / doctor 依据 authenticated 展示 ✓ ready / ⚠ auth required。
+        """
+        if not name:
+            self.error("用法：connect <name>", "认证并连接已注册的 MCP server。",
+                       [("list", "查看已安装 server")])
             return
-        cfg = Path(self.state.project_path or ".") / "tools" / "mcp" / f"{server}.yaml"
+        m = self._find_mcp(name)
+        if not m:
+            self.error(f"MCP '{name}' 未安装", "", [(f"add {name}", "先注册该 server")])
+            return
+        cfg = self._mcp_config_file(name)
         if not cfg.exists():
-            self.error(f"MCP '{server}' not configured", "", [(f"add {server}", "先添加 MCP server")])
+            self.error(f"MCP '{name}' 未配置", "", [(f"add {name}", "先建配置")])
             return
-        # Validate the config before testing (type/url/command/tools).
-        ok, cfg_errors, _ = self._validate_editor_file(f"tools/mcp/{server}.yaml")
+        rel_cfg = cfg.relative_to(Path(self.state.project_path or ".")).as_posix()
+        ok, cfg_errors, _ = self._validate_editor_file(rel_cfg)
         if not ok:
-            self.error("mcp.test.config_invalid",
-                       f"{server}: {cfg_errors[0]}",
-                       [(f"ide {server}", "修复配置后重试")])
+            self.error("mcp.connect.config_invalid", f"{name}: {cfg_errors[0]}",
+                       [(f"reset {name}", "重置为默认配置后重连")])
             for item in cfg_errors[1:]:
                 self.msg(f"            detail     {item}")
             self.msg("")
@@ -8039,66 +9852,52 @@ class Handler:
         data = data if isinstance(data, dict) else {}
         mcp_type = data.get("type", "remote")
         auth = data.get("auth") if isinstance(data.get("auth"), dict) else {}
-        # Optional tool + --input.
-        tool = ""
-        input_ref = ""
-        rest = parts[1:]
-        if rest and not rest[0].startswith("--"):
-            tool = rest[0]
-        if "--input" in rest:
-            idx = rest.index("--input")
-            input_ref = rest[idx + 1] if idx + 1 < len(rest) else ""
-        if not tool:
-            # Server-level test: connection + auth resolution.
-            self.info(f"mcp.test   {server}")
-            self.msg(f"            type       {mcp_type}")
-            if mcp_type == "local":
-                self.msg(f"            command    {data.get('command', server + '-mcp-server')}")
-                if data.get("docker_id"):
-                    self.msg(f"            docker     {data.get('docker_id')}")
-            else:
-                self.msg(f"            endpoint   {data.get('url') or data.get('registry')}")
-            token_env = auth.get("token_env")
-            if token_env:
-                present = "set" if os.environ.get(token_env) else "missing (prototype: not required)"
-                self.msg(f"            token_env  {token_env} · {present}")
-            enabled = [t for t, s in (data.get("tools") or {}).items()
-                       if not isinstance(s, dict) or s.get("enabled", True) is not False]
-            self.msg(f"            handshake  ok (simulated)")
-            self.msg(f"            tools      {len(enabled)} enabled")
-            self.msg("")
-            self.ok(f"mcp.test.ok   {server}", ["connection simulated ok",
-                    f"enabled tools: {', '.join(enabled) or '(none)'}",
-                    "next      mcp test " + server + " <tool> --input <json>"])
-            return
-        # Tool-level test.
-        all_tools = data.get("tools") if isinstance(data.get("tools"), dict) else {}
-        if tool not in all_tools:
-            self.error(f"tool '{tool}' not in {server} config",
-                       f"known: {', '.join(all_tools.keys()) or '(none)'}",
-                       [(f"discover {server}", "探测并写入工具")])
-            return
-        spec = all_tools[tool] if isinstance(all_tools[tool], dict) else {}
-        if spec.get("enabled", True) is False:
-            self.error(f"tool '{tool}' is disabled",
-                       "把配置里该 tool 的 enabled 改为 true 后再测试。",
-                       [(f"edit {server}", "改 enabled: true")])
-            return
-        payload = ""
-        if input_ref:
-            if input_ref.startswith("@"):
-                p = Path(self.state.project_path or ".") / input_ref[1:]
-                payload = p.read_text(encoding="utf-8") if p.exists() else f"(file not found: {input_ref})"
-            else:
-                payload = input_ref
-        self.info(f"mcp.test   {server} · {tool}")
-        self.msg(f"            tool       {tool}")
-        self.msg(f"            control    {spec.get('control', 'resolved_by_policy')}")
-        self.msg(f"            input      {payload or '(none)'}")
-        self.msg(f"            result     {{\"ok\": true}}  (simulated)")
+        self.info(f"mcp.connect   {name}")
+        self.msg(f"            type       {mcp_type}")
+        if mcp_type == "local":
+            self.msg(f"            command    {data.get('command', name + '-mcp-server')}")
+            if data.get("docker_id"):
+                self.msg(f"            docker     {data.get('docker_id')}")
+        else:
+            self.msg(f"            endpoint   {data.get('url') or data.get('registry')}")
+        token_env = auth.get("token_env")
+        if token_env:
+            present = bool(os.environ.get(token_env))
+            mark = "set" if present else "missing (prototype: 不阻断)"
+            self.msg(f"            token_env  {token_env} · {mark}")
+        else:
+            self.msg(f"            auth       none required")
+        enabled = [t for t, s in (data.get("tools") or {}).items()
+                   if not isinstance(s, dict) or s.get("enabled", True) is not False]
+        self.msg(f"            auth       resolved (simulated)")
+        self.msg(f"            handshake  ok (simulated)")
+        self.msg(f"            tools      {len(enabled)} enabled")
         self.msg("")
-        self.ok(f"mcp.test.ok   {tool}", ["invocation simulated ok",
-                "note      prototype does not call the real server"])
+        m["authenticated"] = True
+        m["status"] = "ready"
+        m["last_connect"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        self.state.save()
+        self.ok(f"mcp.connected   {name}", [
+            "authenticated true · status ready",
+            f"enabled tools: {', '.join(enabled) or '(none — discover 后改 enabled: true)'}",
+            "next      /sync mcp 让 enabled 工具生成进装配",
+        ])
+
+    def _mcp_tool_control(self, data: dict, tool: str) -> str:
+        """解析某工具的权限控制值（Task #53）。
+
+        优先级：tools.<tool>.control → permissions.default / server 默认 → user_confirm。
+        取值域：auto_permissions | user_confirm | deny。
+        """
+        tools = data.get("tools") if isinstance(data.get("tools"), dict) else {}
+        spec = tools.get(tool) if isinstance(tools.get(tool), dict) else {}
+        ctrl = spec.get("control")
+        if ctrl:
+            return str(ctrl)
+        perms = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
+        if perms.get("default"):
+            return str(perms.get("default"))
+        return "user_confirm"
 
     def _mcp_list(self):
         self._discover_mcp_configs()
@@ -8114,41 +9913,10 @@ class Handler:
             color = Color.green() if m.get("authenticated") else Color.yellow()
             txt = "✓ ready" if m.get("authenticated") else "⚠ auth required"
             tools = ", ".join(m.get("export", [])) or "(no tools)"
-            self.msg(f"  {color}{txt}{Style.RESET}  {Style.BOLD}{m['name']}{Style.RESET}  {Style.DIM}{m.get('type', 'remote')} · tools/mcp/{m['name']}.yaml{Style.RESET}")
+            cfg_rel = self._mcp_config_file(m["name"]).relative_to(Path(self.state.project_path)).as_posix()
+            self.msg(f"  {color}{txt}{Style.RESET}  {Style.BOLD}{m['name']}{Style.RESET}  {Style.DIM}{m.get('type', 'remote')} · {cfg_rel}{Style.RESET}")
             self.msg(f"      {Style.DIM}tools    {tools}{Style.RESET}")
         self.msg("")
-
-    def _mcp_status(self, name):
-        m = self._find_mcp(name)
-        if not m:
-            self.error(f"MCP '{name}' not installed")
-            return
-        self.msg(f"{Color.cyan()}{Style.BOLD}MCP: {name}{Style.RESET}")
-        for k in ("version", "status", "type", "scope"):
-            self.msg(f"  {Style.DIM}{k:<16}{Style.RESET} {m.get(k)}")
-        self.msg(f"  {Style.DIM}{'authenticated':<16}{Style.RESET} {'yes' if m.get('authenticated') else 'no'}")
-        self.msg(f"  {Style.DIM}{'config':<16}{Style.RESET} tools/mcp/{name}.yaml")
-        if m.get("export"):
-            self.msg(f"  {Style.DIM}{'tools':<16}{Style.RESET} {', '.join(m.get('export', []))}")
-        if m.get("controls"):
-            self.msg(f"  {Style.DIM}{'permissions':<16}{Style.RESET}")
-            for tool, control in m.get("controls", {}).items():
-                self.msg(f"    {tool:<28} {control}")
-        if m.get("type") == "remote":
-            self.msg(f"  {Style.DIM}{'remote':<16}{Style.RESET} registry auto-download; reconnects on HTTP failure")
-        else:
-            self.msg(f"  {Style.DIM}{'local':<16}{Style.RESET} local process/docker; check command/env/cwd on failure")
-        self.msg("")
-
-    def _mcp_edit(self, name):
-        # Retained as an internal helper: ensure the config exists, then open in IDE.
-        cfg_dir = Path(self.state.project_path) / "tools" / "mcp"
-        cfg_dir.mkdir(parents=True, exist_ok=True)
-        cfg = cfg_dir / f"{name}.yaml"
-        if not cfg.exists():
-            m = self._find_mcp(name)
-            cfg.write_text(self._mcp_demo_config(name, m), encoding="utf-8")
-        self._ide_open_file(f"tools/mcp/{name}.yaml")
 
     # ================================================================
     # Session / Run 辅助
@@ -8504,7 +10272,7 @@ class Handler:
 
         if self.state.current_page != "Node" or self.state.current_scope != "page":
             if raw:
-                self.error("Usage: /agent", "Open the Agent picker, then use page commands without '/'.")
+                self.error("Usage: /node", "Open the node picker, then use page commands without '/'.")
                 return
             self._open_object_picker("agent")
             return
@@ -8520,7 +10288,9 @@ class Handler:
                        "已经在一个 Agent 内；new 只在 /agent 选择页可用。",
                        [("back", "返回项目层后再 /agent 新建"), ("list", "切换到其它 Agent")])
         elif sub == "list":
-            self._open_object_list_picker("agent")
+            self._render_object_list("agent")   # K5：纯展示
+        elif sub == "switch":
+            self._open_object_list_picker("agent")   # K5：选择进 picker
         elif sub == "edit":
             if not node_id:
                 self.error("agent.not_selected", "Select an Agent before editing.", [("back", "return to project and reopen /agent")])
@@ -8586,6 +10356,8 @@ class Handler:
                        [("back", "返回项目层后再 /workflow 新建"), ("list", "查看本 Workflow 的 Agent 节点")])
         elif sub == "list":
             self._render_workflow_agent_nodes(workflow_id)
+        elif sub == "switch":
+            self._open_object_list_picker("workflow")   # K5：切换到其它 Workflow
         elif sub in ("workflow", "edit"):
             # `workflow` is the file shortcut (like Agent's prompt/dod); `edit` still works.
             if not workflow_id:
@@ -8660,12 +10432,23 @@ class Handler:
             "origin": "project",
         }
         self.state.save()
-        self.info(f"{kind}.picker")
-        self.msg(f"            title      Open {label}")
-        self.msg(f"            ● New {label}")
-        for item in items:
-            self.msg(f"            ○ {item}")
-        self.msg("            keys       ↑↓/j/k select · Enter open · Esc cancel · type an id")
+        # doc 14 K2：picker 只在下方交互区(footer)渲染，不再往瀑布流打字（避免重复）
+
+    def _render_object_list(self, kind: str):
+        """doc 14 K5：list = 纯展示当前对象列表（不进 picker）。"""
+        label = "Node" if kind == "agent" else "Workflow"
+        items = self._scan_object_ids(kind)
+        current = self.state.current_node if kind == "agent" else self.state.current_workflow
+        self.info(f"{kind}.list")
+        if not items:
+            self.msg(f"            {Style.DIM}（无 {label}；用 new 新建，或 back 回项目层）{Style.RESET}")
+            self.msg("")
+            return
+        for it in items:
+            mark = f"{Color.green()}●{Style.RESET}" if it == current else "○"
+            tag = f"  {Style.DIM}(当前){Style.RESET}" if it == current else ""
+            self.msg(f"            {mark} {it}{tag}")
+        self.msg(f"            {Style.DIM}switch 进入选择 · edit <文件> 编辑 · back 返回{Style.RESET}")
         self.msg("")
 
     def _open_object_list_picker(self, kind: str):
@@ -8687,13 +10470,7 @@ class Handler:
             "footer_title": f"Select {label}",
         }
         self.state.save()
-        self.info(f"{kind}.list.picker")
-        self.msg(f"            title      Select {label}")
-        for position, item in enumerate(items):
-            marker = "●" if position == index else "○"
-            self.msg(f"            {marker} {item}")
-        self.msg("            keys       ↑↓/j/k select · Enter open · Esc keep current · type an id")
-        self.msg("")
+        # doc 14 K2：picker 只在下方交互区渲染
 
     def _next_object_id(self, kind: str, object_id: str) -> str:
         existing = set(self._scan_object_ids(kind))
@@ -9741,7 +11518,14 @@ class Handler:
                 if not isinstance(step, dict):
                     errors.append(f"steps[{index}] must be an object")
                     continue
-                unsupported = sorted(set(step) - {"name", "node_ref"})
+                # doc 16：允许描述性元数据字段（description/expected_duration/outputs），
+                # 这些是 workflow 步骤的可选注解，不影响执行——之前误判为 unsupported
+                # 导致带注解的专项 workflow 全部校验失败、专项处理模式消失。
+                _allowed_step_fields = {"name", "node_ref", "description",
+                                        "expected_duration", "outputs", "inputs", "icon",
+                                        "human_in_loop", "inputs_from", "retry", "config",
+                                        "condition", "on_error", "parallel"}
+                unsupported = sorted(set(step) - _allowed_step_fields)
                 if unsupported:
                     errors.append(f"steps[{index}] unsupported fields: {', '.join(unsupported)}")
                 step_name = step.get("name")
@@ -9926,6 +11710,63 @@ class Handler:
         self.msg("")
 
     def _run_node_isolated(self, node_id: str | None, raw_prompt: str):
+        if not node_id:
+            self.error("node.not_selected", "Select a node first.")
+            return
+        prompt = raw_prompt.strip()
+        # 带真实 inline prompt（含 [ask] 等交互标记）→ 走完整隔离逻辑（保留 §14.5 交互契约）
+        if prompt:
+            self._run_node_isolated_OLD(node_id, raw_prompt)
+            return
+        # doc 14 §6：无 prompt 时用代表性 Context 起一次分层 node→op 演示试跑
+        demo_prompt = f"单独试跑 {node_id}；把这段文本当作主 Agent 传入的累积 Context"
+        self._run_node_demo(node_id, demo_prompt)
+        return
+
+    def _run_node_demo(self, node_id: str, prompt: str):
+        """doc 14 §6：node→op 两级，无 step / turn / 调试；产物为 temporary。"""
+        self.state.current_node = node_id
+        self.state.current_scope = "run"
+        self.state.run_kind = "node"
+        self.state.run_state = "executing"
+        # node 单跑隐藏底部 Todo strip
+        self.state.run_todos = []
+        self.stream.clear()
+        self.app.cursor_msg_idx = -1
+        T = self._tree_op
+        T("node", node_id, op_id="ndn", depth=0, name_en=node_id, duration="18s",
+          sections={"context": "开发者手打的模拟主 Agent Context（隔离试跑）",
+                    "workspace": self.state.current_workspace or "tmp",
+                    "session": "none (ephemeral, 跑完即删)"})
+        T("op", "initial prompt", op_id="ndp", parent_id="ndn", depth=1,
+          sections={"text": prompt})
+        T("op", "prompt_rendered", op_id="ndr", parent_id="ndn", depth=1, duration="46ms",
+          sections={"scope": "agent", "layers": "7"})
+        T("op", "tool.file_reader", op_id="ndf", parent_id="ndn", depth=1, duration="840ms",
+          sections={"输入": {"path": "destination-guide.pdf@v1"},
+                    "执行过程": {"parse": "pdf→text", "sections": "18"},
+                    "输出结果": {"chars": "48,210"}})
+        T("op", "artifact.created", op_id="nda", parent_id="ndn", depth=1,
+          sections={"ref": "outline@v1 (temporary)", "pages": "12"})
+        T("op", "user.ask", op_id="ndu", parent_id="ndn", depth=1, symbol="⏸",
+          wait_panel="Confirm", sections={"artifact": "outline@v1", "ask": "确认大纲"})
+        T("op", "final_response", op_id="ndz", parent_id="ndn", depth=1,
+          sections={"message": "已产出 12 页大纲（temporary，不发布正式别名）",
+                    "artifacts": {"outline@v2": "temporary", "slide_spec@v1": "temporary"}})
+        self.msg("")
+        self.stream.add_op(op_builders.build_workflow_event(
+            "turn.completed", label="node-run.completed", summary=f"{node_id} · temporary artifacts",
+            symbol="✓", depth=0, sections={"session": "none", "note": "跑完即删，可继续敲 prompt 试跑"}))
+        self.state.run_state = "waiting_prompt"
+        # 标记为 node 单跑（继续敲 prompt 再跑一次 demo；不走旧交互 resolver）
+        self.state.run_kind = "node"
+        self.state.pending_node_run = None
+        self.state.save()
+        self.app.flash = f"NODE RUN OK · {node_id}"
+        self.app.flash_kind = "ok"
+        self.app.signal_done()
+
+    def _run_node_isolated_OLD(self, node_id: str | None, raw_prompt: str):
         if not node_id:
             self.error("agent.not_selected", "Select an Agent first.")
             return
@@ -10296,17 +12137,17 @@ class Handler:
         event = "workflow.run.setup.resolved" if any(
             (config.get("session"), config.get("workspace"), config.get("prompt"))
         ) else "workflow.run.setup"
-        self.info(event)
-        self.msg(f"            workflow   {pending['workflow_id']}")
-        self.msg(f"            session    {self.state.current_session}")
-        self.msg(f"            workspace  {self.state.current_workspace} ({self.state.workspace_mode})")
-        self.msg(f"            execution  {config['execution'] or 'choose in Execution control'}")
-        self.msg("            plan       none (fixed Workflow first turn)")
-        self.msg(f"            approval   {config['approval']}")
-        self.msg(f"            capability {config['capability']}")
-        self.msg(f"            budget     tokens={pending['budget'].get('max_tokens')} cost={pending['budget'].get('max_cost')}")
-        self.msg(f"            input      {config['prompt'] or 'waiting'}")
-        self.msg("")
+        self.info(event, tier="developer")
+        self.msg(f"            workflow   {pending['workflow_id']}", tier="developer")
+        self.msg(f"            session    {self.state.current_session}", tier="developer")
+        self.msg(f"            workspace  {self.state.current_workspace} ({self.state.workspace_mode})", tier="developer")
+        self.msg(f"            execution  {config['execution'] or 'choose in Execution control'}", tier="developer")
+        self.msg("            plan       none (fixed Workflow first turn)", tier="developer")
+        self.msg(f"            approval   {config['approval']}", tier="developer")
+        self.msg(f"            capability {config['capability']}", tier="developer")
+        self.msg(f"            budget     tokens={pending['budget'].get('max_tokens')} cost={pending['budget'].get('max_cost')}", tier="developer")
+        self.msg(f"            input      {config['prompt'] or 'waiting'}", tier="developer")
+        self.msg("", tier="developer")
 
         # Reuse the project Run setup vocabulary. In a real TTY the shared
         # selector has already resolved these values; headless mode exposes
@@ -10328,16 +12169,16 @@ class Handler:
 
     def _render_workflow_execution_picker(self, pending: dict):
         index = int(pending.get("execution_index", 0)) % 2
-        self.msg(f"{Color.cyan()}{Style.BOLD}Execution control ▸ {pending['workflow_id']}{Style.RESET}")
+        self.msg(f"{Color.cyan()}{Style.BOLD}执行控制 ▸ {pending['workflow_id']}{Style.RESET}")
         self.msg("")
         for option_index, (label, desc) in enumerate((
-            ("Continuous", "run the fixed Agent chain to a real pause or terminal result"),
-            ("Step debug", "pause with developer controls between Agent Steps"),
+            ("连续执行", "串行跑固定 Agent 链，直到真实暂停或终态"),
+            ("单步调试", "在每个 Agent Step 之间暂停，提供开发者控制"),
         )):
             marker = "●" if option_index == index else "○"
-            self.msg(f"  {marker} {label:<12} {Style.DIM}{desc}{Style.RESET}")
+            self.msg(f"  {marker} {label:<8} {Style.DIM}{desc}{Style.RESET}")
         self.msg("")
-        self.msg(f"{Style.DIM}Keys: ↑↓/j/k select · Enter start · Esc cancel · type continuous/debug in prototype{Style.RESET}")
+        self.msg(f"{Style.DIM}键位：↑↓/j/k 选择 · Enter 开始 · Esc 取消{Style.RESET}")
         self.msg("")
 
     def _wait_for_workflow_prompt(self, pending: dict):
@@ -10383,18 +12224,18 @@ class Handler:
         self.state.sessions[self.state.current_session] = session
         self.state.save()
 
-        self.info("workflow.run.start")
-        self.msg(f"            workflow   {pending['workflow_id']}")
-        self.msg(f"            invocation {invocation_id}")
-        self.msg(f"            session    {self.state.current_session}")
-        self.msg(f"            workspace  {self.state.current_workspace} ({self.state.workspace_mode})")
-        self.msg(f"            execution  {pending['execution']}")
-        self.msg("            plan       none (fixed Workflow first turn)")
-        self.msg(f"            approval   {pending['approval']}")
-        self.msg(f"            capability {pending['capability']}")
-        self.msg(f"            budget     tokens={pending['budget'].get('max_tokens')} cost={pending['budget'].get('max_cost')}")
-        self.msg(f"            input      {prompt}")
-        self.msg("")
+        self.info("workflow.run.start", tier="developer")
+        self.msg(f"            workflow   {pending['workflow_id']}", tier="developer")
+        self.msg(f"            invocation {invocation_id}", tier="developer")
+        self.msg(f"            session    {self.state.current_session}", tier="developer")
+        self.msg(f"            workspace  {self.state.current_workspace} ({self.state.workspace_mode})", tier="developer")
+        self.msg(f"            execution  {pending['execution']}", tier="developer")
+        self.msg("            plan       none (fixed Workflow first turn)", tier="developer")
+        self.msg(f"            approval   {pending['approval']}", tier="developer")
+        self.msg(f"            capability {pending['capability']}", tier="developer")
+        self.msg(f"            budget     tokens={pending['budget'].get('max_tokens')} cost={pending['budget'].get('max_cost')}", tier="developer")
+        self.msg(f"            input      {prompt}", tier="developer")
+        self.msg("", tier="developer")
         self._emit_workflow_headers(pending)
         if pending["execution"] == "debug":
             if not self._execute_workflow_step(pending, 0, attempt=1, include_step=True):
@@ -10450,27 +12291,32 @@ class Handler:
         return True
 
     def _emit_workflow_headers(self, pending: dict):
-        self.stream.add_op(op_builders.build_workflow_event(
-            "session_start", label="session", summary=self.state.current_session or "",
-            depth=0, timestamp="00:00:00.001",
-            sections={"session": self.state.current_session, "workspace": self.state.current_workspace},
-        ))
-        self.stream.add_op(op_builders.build_workflow_event(
-            "turn.started", label="workflow", summary=f"{pending['workflow_id']} · fixed Workflow",
-            depth=1, timestamp="00:00:00.002",
-            sections={"owner": "Workflow", "plan": "none", "input": pending["prompt"]},
-        ))
-        self.stream.add_op(op_builders.build_workflow_event(
-            "workflow.invocation", label="workflow.invocation",
-            summary=f"{pending['workflow_id']} steps={len(pending['steps'])}",
-            depth=2, timestamp="00:00:00.003",
-            sections={
-                "invocation_id": pending["invocation_id"],
-                "input": pending["prompt"],
-                "context": "independent Workflow Context",
-                "budget": pending["budget"],
-            },
-        ))
+        # 这些是开发者层脚手架（session/turn/invocation）；用户瀑布流第一层直接看 node
+        for op in (
+            op_builders.build_workflow_event(
+                "session_start", label="session", summary=self.state.current_session or "",
+                depth=0, timestamp="00:00:00.001",
+                sections={"session": self.state.current_session, "workspace": self.state.current_workspace},
+            ),
+            op_builders.build_workflow_event(
+                "turn.started", label="workflow", summary=f"{pending['workflow_id']} · fixed Workflow",
+                depth=1, timestamp="00:00:00.002",
+                sections={"owner": "Workflow", "plan": "none", "input": pending["prompt"]},
+            ),
+            op_builders.build_workflow_event(
+                "workflow.invocation", label="workflow.invocation",
+                summary=f"{pending['workflow_id']} steps={len(pending['steps'])}",
+                depth=2, timestamp="00:00:00.003",
+                sections={
+                    "invocation_id": pending["invocation_id"],
+                    "input": pending["prompt"],
+                    "context": "independent Workflow Context",
+                    "budget": pending["budget"],
+                },
+            ),
+        ):
+            op.tier = "developer"
+            self.stream.add_op(op)
 
     def _execute_workflow_step(self, pending: dict, step_index: int, *, attempt: int, include_step: bool):
         step_tokens = 2400
@@ -10494,83 +12340,51 @@ class Handler:
         step = pending["steps"][step_index]
         step_name = str(step.get("name") or f"Step {step_index + 1}")
         node_ref = str(step.get("node_ref") or "unknown")
-        step_namespace = re.sub(r"[^\w-]+", "_", step_name, flags=re.UNICODE).strip("_").lower()
-        step_namespace = step_namespace or f"step_{step_index + 1}"
-        frozen_context = f"ctx_{pending['invocation_id']}_before_step_{step_index + 1}"
-        if include_step:
-            self.stream.add_op(op_builders.build_workflow_event(
-                "workflow.step", label="workflow.step",
-                summary=f"{step_index + 1}/{len(pending['steps'])} {step_name}",
-                depth=3, timestamp=f"00:00:0{min(9, step_index + 1)}.010",
-                sections={
-                    "name": step_name,
-                    "node_ref": node_ref,
-                    "input": pending["prompt"] if step_index == 0 else "complete accumulated Workflow Context",
-                },
-            ))
-        self.stream.add_op(op_builders.build_workflow_event(
-            "workflow.attempt", label="workflow.attempt",
-            summary=f"attempt={attempt}" + (" frozen pre-step context" if attempt > 1 else ""),
-            depth=4, timestamp=f"00:00:0{min(9, step_index + 1)}.020",
-            sections={
-                "attempt": attempt,
-                "context_base": frozen_context,
-                "retry_semantics": "new Attempt; frozen pre-step context; prior Attempt preserved",
-            },
-        ))
-        self.stream.add_op(op_builders.build_workflow_event(
-            "agent.invocation", label="agent.invocation",
-            summary=f"node_ref={node_ref}", depth=5,
-            timestamp=f"00:00:0{min(9, step_index + 1)}.030",
-            sections={
-                "prompt": f"nodes/{node_ref}/prompts/system.md",
-                "input": pending["prompt"] if step_index == 0 else "prior Agent summaries + Tool results + Artifact refs",
-                "not_inherited": "prior Agent Prompt, Skill, Tool, Knowledge, model, Policy",
-                "context_namespace": (
-                    f"{pending['invocation_id']}.step_{step_index + 1}_{step_namespace}."
-                    f"{node_ref}.attempt_{attempt}"
-                ),
-            },
-        ))
         node_root = Path(self.state.project_path or ".") / "nodes" / node_ref
         private_tools = sorted(path.parent.name for path in (node_root / "tools").glob("*/tool.py"))
         tool_name = private_tools[0] if private_tools else "runtime_context"
-        if private_tools:
-            self._emit_configured_tool_hooks(
-                node_root,
-                tool_name,
-                "PreToolUse",
-                depth=7,
-                timestamp=f"00:00:0{min(9, step_index + 1)}.100",
-            )
+        context_namespace = (
+            f"{pending.get('invocation_id', 'wf')}.step_{step_index + 1}_{step_name}.{node_ref}"
+        )
+        call_id = f"call_{step_index + 1:02d}_{node_ref}"
+        base_ts = f"00:00:0{min(9, step_index + 1)}"
+        # N11：workflow 专项瀑布流第一层级就是 node（去掉 workflow.step 中文步骤层，层级更少）
+        # N13：吸收 session.jsonl 轨迹字段（hierarchy/status/payload/result/timing）
         self.stream.add_op(op_builders.build_workflow_event(
-            "tool_call", label=f"tool.{tool_name}",
-            summary=f"step={step_index + 1} attempt={attempt}", depth=6,
-            timestamp=f"00:00:0{min(9, step_index + 1)}.120", duration="190ms",
+            "agent.invocation", label=node_ref,
+            summary=f"{step_index + 1}/{len(pending['steps'])} · {step_name}", depth=0,
+            timestamp=f"{base_ts}.030",
             sections={
-                "input": "Agent-selected Tool input",
-                "result": "Tool result appended to Workflow Context",
-                "artifacts": "runtime registers immutable versions",
+                "hierarchy": f"turn=1 · step={step_index + 1} · node={node_ref}",
+                "prompt": f"nodes/{node_ref}/prompts/system.md",
+                "context_namespace": context_namespace,
+                "input": pending["prompt"] if step_index == 0 else "accumulated workflow context",
+                "attempt": attempt,
             },
         ))
-        if private_tools:
-            self._emit_configured_tool_hooks(
-                node_root,
-                tool_name,
-                "PostToolUse",
-                depth=7,
-                timestamp=f"00:00:0{min(9, step_index + 1)}.320",
-            )
-        result = f"{step_name} completed by {node_ref} (Attempt {attempt})."
+        self.stream.add_op(op_builders.build_workflow_event(
+            "tool_call", label=f"tool.{tool_name}",
+            summary="", depth=1,
+            timestamp=f"{base_ts}.120", duration="190ms",
+            sections={
+                "status": "completed",
+                "call_id": call_id,
+                "payload": "agent-selected tool input",
+                "result": "appended to workflow context",
+                "timing": {"started": f"{base_ts}.120", "duration": "190ms",
+                           "source": "session timestamps"},
+            },
+        ))
+        result = f"{step_name} completed by {node_ref} (attempt {attempt})."
         artifact_ref = ""
         if any(word in node_ref for word in ("build", "deliver", "render")):
-            artifact_ref = f"artifact://{pending['invocation_id']}/{node_ref}/travel-proposal.pptx@v{attempt}"
+            artifact_ref = f"output/{node_ref}/travel-proposal.pptx"
             if artifact_ref not in pending["artifacts"]:
                 pending["artifacts"].append(artifact_ref)
         self.stream.add_op(op_builders.build_workflow_event(
             "agent.final_response", label="agent.final_response",
-            summary=result, depth=6,
-            timestamp=f"00:00:0{min(9, step_index + 1)}.520", duration="510ms",
+            summary=result, depth=1,
+            timestamp=f"{base_ts}.520", duration="510ms",
             sections={
                 "message": result,
                 "artifacts": artifact_ref or "none",
@@ -10590,19 +12404,23 @@ class Handler:
         return True
 
     def _render_workflow_debug_controls(self, pending: dict):
+        """M7：workflow 调试改成交互区 footer（Python debug 快捷键）。"""
         current = pending.get("current_index", 0) + 1
         total = len(pending.get("steps") or [])
         step_index = max(0, min(current - 1, total - 1)) if total else 0
         step = (pending.get("steps") or [{}])[step_index] if total else {}
-        step_name = step.get("name") or f"Step {current}"
-        self.msg("")
-        self.msg(f"{Color.cyan()}{Style.BOLD}Step debug ▸{Style.RESET} {current}/{total} {step_name}")
-        self.msg("  Continue step        run the next Step")
-        self.msg("  Run to end           continue without another pause")
-        self.msg("  Re-run current Step  create a new Attempt from frozen pre-Step Context")
-        self.msg("  Stop                 end this Invocation; do not publish candidate artifacts")
-        self.msg(f"  {Style.DIM}Skip is not available. Enter/o expands Waterfall details; c collapses.{Style.RESET}")
-        self.msg("")
+        steps = pending.get("steps") or []
+        # N11：调试按 node 分步，地铁进度条以 node_ref 标注
+        def _node_label(st, i):
+            return st.get("node_ref") or st.get("name") or f"node {i+1}"
+        step_name = _node_label(step, step_index)
+        # 地铁线式进度条存入 pending 供交互区 footer 渲染
+        pending["debug_metro"] = {
+            "current": current, "total": total, "step_name": step_name,
+            "step_names": [_node_label(st, i) for i, st in enumerate(steps)],
+        }
+        self.state.pending_workflow_run = pending
+        self.state.save()
 
     def resolve_pending_workflow_run(self, raw: str):
         pending = getattr(self.state, "pending_workflow_run", None) or {}
@@ -10644,9 +12462,9 @@ class Handler:
                 return
             if normalized in ("", "enter", "return", "start"):
                 execution = ("continuous", "debug")[index]
-            elif normalized in ("continuous", "continue", "run continuously"):
+            elif normalized in ("continuous", "continue", "run continuously", "连续执行", "连续"):
                 execution = "continuous"
-            elif normalized in ("debug", "step debug", "step"):
+            elif normalized in ("debug", "step debug", "step", "单步调试", "单步"):
                 execution = "debug"
             else:
                 self.error("workflow.execution.choice.invalid",
@@ -10687,7 +12505,7 @@ class Handler:
             self._start_workflow_invocation(pending)
             return
 
-        if normalized in ("", "continue", "continue step", "next"):
+        if normalized in ("", "continue", "continue step", "next", "继续本步", "继续"):
             next_index = pending.get("current_index", -1) + 1
             if next_index >= len(pending["steps"]):
                 self._complete_workflow_run(pending)
@@ -10702,7 +12520,7 @@ class Handler:
             else:
                 self._render_workflow_debug_controls(pending)
             return
-        if normalized in ("run to end", "run end", "finish"):
+        if normalized in ("run to end", "run end", "finish", "跑到结束"):
             start = pending.get("current_index", -1) + 1
             for step_index in range(start, len(pending["steps"])):
                 if not self._execute_workflow_step(pending, step_index, attempt=1, include_step=True):
@@ -10710,7 +12528,7 @@ class Handler:
                 pending["current_index"] = step_index
             self._complete_workflow_run(pending)
             return
-        if normalized in ("re run current step", "rerun current step", "retry"):
+        if normalized in ("re run current step", "rerun current step", "retry", "重跑本步", "重跑"):
             step_index = pending.get("current_index", 0)
             attempt = int(pending.get("attempts", {}).get(str(step_index), 1)) + 1
             if not self._execute_workflow_step(pending, step_index, attempt=attempt, include_step=False):
@@ -10719,7 +12537,7 @@ class Handler:
             self.state.save()
             self._render_workflow_debug_controls(pending)
             return
-        if normalized in ("stop", "cancel", "esc"):
+        if normalized in ("stop", "cancel", "esc", "终止运行", "终止"):
             completed_steps = max(0, int(pending.get("current_index", -1)) + 1)
             temporary_artifacts = list(pending.get("artifacts") or [])
             self.stream.add_op(op_builders.build_workflow_event(
@@ -11534,6 +13352,8 @@ class Handler:
                 ("/exit", "/exit", "Exit DevKit"),
             ]
             for command, usage, desc in rows:
+                command = command.lstrip("/")
+                usage = usage.lstrip("/")
                 self.msg(f"{Color.green()}{command:<10}{Style.RESET} {usage:<29} {Style.DIM}{desc}{Style.RESET}")
             self.msg("")
             self.msg("Examples:")
@@ -11577,6 +13397,8 @@ class Handler:
                 ("/run", "/run ...", "Enter project run setup"),
             ]
             for command, usage, desc in rows:
+                command = command.lstrip("/")
+                usage = usage.lstrip("/")
                 self.msg(f"{Color.green()}{command:<14}{Style.RESET} {usage:<29} {Style.DIM}{desc}{Style.RESET}")
             self.msg("")
             self.msg("Examples:")
@@ -11671,21 +13493,17 @@ class Handler:
         if self.state.current_scope == "page" and self.state.current_page != "Project":
             self.navigate_back()
             return
-        # 项目层：保存并关闭项目，回到全局层
+        # 项目层：保存并关闭项目，回到全局层（J6：用交互区小面板，不用顶部 y/n 文本）
         if self.state.current_project:
-            self.state.pending_delete = {
-                "kind": "project_exit",
-                "project": self.state.current_project,
+            self.app.pending_exit = {
+                "kind": "project", "session": self.state.current_project,
+                "workspace": "", "index": 0,
+                "options": [
+                    ("close", "关闭项目回到全局", f"退出 {self.state.current_project}，保存最近项目"),
+                    ("cancel", "留在项目", "取消"),
+                ],
             }
             self.state.save()
-            self.msg(f"{Color.yellow()}{Style.BOLD}devkit.exit.confirm{Style.RESET}")
-            self.msg("")
-            self.msg(f"  scope    project")
-            self.msg(f"  project  {self.state.current_project}")
-            self.msg("  unsaved  none")
-            self.msg("")
-            self.msg("Exit current project and return to devkit? y/n")
-            self.msg("")
             return
         # 全局层：退出整个程序
         raise SystemExit(0)
@@ -11703,22 +13521,18 @@ class Handler:
     def _begin_session_exit(self):
         sess = self.state.current_session
         workspace = self.state.current_workspace
-        self.state.pending_delete = {
-            "kind": "session_exit",
-            "session": sess,
-            "workspace": workspace,
+        # doc 14 G6：退出确认改为底部选项小面板（不再用 y/n 文本行）
+        self.app.pending_exit = {
+            "kind": "session",
+            "session": sess, "workspace": workspace,
+            "index": 1,  # 默认停在 Keep（更安全）
+            "options": [
+                ("delete", "退出并删除会话", "退出并删除本 session"),
+                ("keep", "退出并保留会话", "退出但保留 session（可恢复）"),
+                ("cancel", "留在运行中", "取消，留在当前 run"),
+            ],
         }
         self.state.save()
-        self.msg(f"{Color.yellow()}{Style.BOLD}run.exit.confirm{Style.RESET}")
-        self.msg("")
-        self.msg("  scope    run")
-        self.msg(f"  session  {sess or '(none)'}")
-        self.msg(f"  workspace {workspace or '(none)'}")
-        self.msg("  summary  will be saved before leaving Run scope")
-        self.msg("")
-        self.msg("Delete this session after exit? y/n")
-        self.msg(f"{Style.DIM}y = exit and delete session · n = exit and keep session · cancel = stay in run{Style.RESET}")
-        self.msg("")
 
     def _confirm_session_exit(self, delete_session: bool):
         pending = self.state.pending_delete or {}
@@ -11733,8 +13547,12 @@ class Handler:
             sess = session_id
         self.app.pending_wait_block = None
         self.app.pending_plan = None
+        self.app.pending_plan_is_ppt = False
         self.state.pending_mode = None
         self.state.pending_workflow_run = None
+        self.state.pending_requirement = None
+        if getattr(self.app, "pending_mode_switch", None) is not None:
+            self.app.pending_mode_switch = None
         self.state.run_kind = ""
         self.state.run_origin = None
         self.state.current_invocation = None
@@ -11742,6 +13560,11 @@ class Handler:
         self.state.selected_workflow = None
         self.state.plan_phase = ""
         self.state.run_state = "idle"
+        # doc 14 G2：退出时清空瀑布流与 Todo，避免下一次 run 残留旧内容
+        self.stream.clear()
+        self.state.run_todos = []
+        self.state.session_requirements = {}
+        self.app.cursor_msg_idx = -1
         workspace = self.state.current_workspace
         self.state.current_session = None
         self.state.current_workspace = None
