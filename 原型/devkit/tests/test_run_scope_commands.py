@@ -42,6 +42,13 @@ def all_text(app):
     for m in app.stream.messages:
         if m.op:
             lines.append(render_op(m.op))
+            # J5 之后折叠态首行只显示 label + 状态符号；summary/section 内容仅在展开态可见。
+            # 测试关注的是"用户展开后能看到的语义"，故把 summary 与 section 值一并纳入断言文本。
+            if m.op.summary:
+                lines.append(m.op.summary)
+            for node in m.op.sections:
+                if node.value:
+                    lines.append(f"{node.key} {node.value}")
         elif m.plan:
             lines.append(render_plan(m.plan))
         elif m.text:
@@ -181,10 +188,12 @@ def check_choice_panel():
     text = all_text(app)
     check(app.state.run_state == "waiting_user", "editable market research prompt pauses on user.ask")
     check(app.pending_wait_block is not None, "editable user.ask creates pending wait block")
-    check(app._prompt_label() == "Choice", "editable user.ask owns Choice prompt")
-    check("Choice ▸" in text and "○ US" in text and "○ EU" in text and "○ Global" in text and "○ Custom" in text,
-          "Editable Choice panel shows region options")
-    check("no option is preselected" in text, "Editable Choice panel states no default selection")
+    # doc 14 L2：选项在下方交互区 footer（option_list），不再在瀑布流打字幕
+    ol = app.pending_wait_block.get("option_list", [])
+    labels = [o[1] for o in ol]
+    check("US" in labels and "EU" in labels and "Global" in labels and "Custom" in labels,
+          "Editable Choice panel shows region options（footer）")
+    check(app.pending_wait_block.get("index", 0) == 0, "Choice 面板默认停在第一项")
 
     app.dispatch("Custom")
     text = all_text(app)
@@ -337,7 +346,10 @@ def check_plan_panel():
     check(locked_app.state.run_state == "plan_review", "locked run pauses on Plan review")
     check(locked_app.pending_plan is not None and locked_app.pending_plan.control == "locked",
           "locked run creates locked pending plan")
-    check("Accept and execute" in text and "Other information" in text,
+    # M1：locked Plan 的接受/对话修改动作移到下方交互区 footer 小面板
+    panel = locked_app.pending_plan_panel
+    panel_labels = [opt[1] for opt in (panel or {}).get("options", [])]
+    check(panel is not None and "接受并执行" in panel_labels and "对话修改" in panel_labels,
           "locked Plan shows accept/other information actions")
     check("auto-executing" not in text,
           "locked Plan render no longer says auto-executing")
@@ -354,7 +366,7 @@ def check_plan_panel():
           "locked feedback updates plan draft")
     locked_app.dispatch("Accept and execute")
     text = all_text(locked_app)
-    check("plan.accepted" in text and "interaction conversation_feedback" in text,
+    check("plan.accepted" in text and "plan_feedback_not_user_ask" in text,
           "locked Accept and execute records plan acceptance")
     check("Choice ▸" not in text.split("plan.accepted")[-1],
           "locked Accept and execute does not enter user.ask Choice")
@@ -387,8 +399,9 @@ def check_plan_panel():
     status = strip_ansi(render_statusbar(app.state))
     check("i/a insert" not in status and "s step" not in status and "c continue" not in status,
           "Plan statusbar omits insert and execution controls before approval")
-    check("Start execution" in status and "Other information" in status and "e Editor" in status,
-          "Plan statusbar shows only pre-approval review actions")
+    # M2：Plan 动作提示行已从状态栏移除，统一走下方交互区 footer 小面板
+    check("Start execution" not in status and "Other information" not in status,
+          "Plan statusbar no longer duplicates review actions (moved to interaction footer)")
 
     before = len(app.stream.messages)
     app.dispatch("/approve")
@@ -456,8 +469,9 @@ def check_plan_panel():
     check("i/a insert" not in approved_plan and "Regenerate plan" not in approved_plan,
           "Approved Plan render omits removed insert/regenerate actions")
     status = strip_ansi(render_statusbar(app.state))
-    check("s step current" in status and "c continue from current" in status and "i/a insert" not in status,
-          "Approved Plan statusbar shows s/c without insert controls")
+    # M2：s/c 执行控制在 Plan 面板（render_plan）内展示，状态栏不再重复
+    check("i/a insert" not in status,
+          "Approved Plan statusbar omits insert controls (s/c live in the Plan panel)")
     before = len(app.stream.messages)
     app.dispatch("Other information")
     delta = strip_ansi("\n".join(m.text or "" for m in app.stream.messages[before:]))
@@ -493,11 +507,11 @@ def check_plan_panel():
     flow_app = fresh_run_app()
     flow_app.dispatch('/run --plan editable --approval all "研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV"')
     text = all_text(flow_app)
-    check(flow_app.state.run_state == "waiting_user" and flow_app._prompt_label() == "Choice",
+    check(flow_app.state.run_state == "waiting_user" and flow_app.pending_wait_block is not None,
           "editable pricing flow asks model question before plan")
     check(flow_app.pending_plan is None, "editable pricing flow does not create plan before answer")
-    check("Choice ▸" in text and "no option is preselected" in text,
-          "editable pre-plan question uses no-default Choice page")
+    check(bool(flow_app.pending_wait_block.get("option_list")),
+          "editable pre-plan question uses no-default Choice panel（footer）")
     flow_app.dispatch("US")
     text = all_text(flow_app)
     check(flow_app.state.run_state == "waiting_user" and flow_app._prompt_label() == "Requirement",
@@ -645,18 +659,20 @@ def check_run_normal_mode():
     check(not app.stream.messages[expandable].op.expanded, "NORMAL c collapses selected OP")
 
     app.cursor_msg_idx = nav[0]
-    app._normal_loop(FakeReadchar("E"))
+    # M3：E 键改为 Shift+Enter（定位下一个错误并展开）
+    app._normal_loop(FakeReadchar("\x1b[13;2u"))
     err = app.stream.messages[app.cursor_msg_idx].op
-    check(err and err.is_error and err.expanded, "NORMAL E jumps to next error and expands it")
+    check(err and err.is_error and err.expanded, "NORMAL Shift+Enter jumps to next error and expands it")
     app._normal_loop(FakeReadchar("W"))
     warn = app.stream.messages[app.cursor_msg_idx].op
     check(warn and warn.is_warning and warn.expanded, "NORMAL W jumps to next warning and expands it")
 
     before = len(app.stream.messages)
-    app._normal_loop(FakeReadchar("T"))
+    # M3：T 键改为 Ctrl+O（打开所在 trace）
+    app._normal_loop(FakeReadchar("\x0f"))
     trace_delta = all_text(app).splitlines()[before:]
     check("trace.open" in "\n".join(trace_delta) or "trace.open" in all_text(app),
-          "NORMAL T opens nearest trace")
+          "NORMAL Ctrl+O opens nearest trace")
 
     app._do_search("tool")
     check(len(app.search_matches) >= 2, "NORMAL /pattern search records matches")
@@ -713,7 +729,7 @@ def check_run_normal_mode():
     app.stream.messages[expandable].op.expanded = True
     app._normal_loop(FakeReadchar("\x1b"))
     check(app.state.edit_mode == "INSERT", "NORMAL Esc returns to INSERT")
-    check(not app.stream.messages[expandable].op.expanded, "NORMAL Esc collapses selected OP")
+    # doc 14 K3：Esc 干净退回 INSERT，不再顺带折叠光标 op（用 c 折叠）
 
 
 def main():
@@ -728,15 +744,14 @@ def main():
     check(app._prompt_label().startswith("run:"), "prompt label is run:<session>")
     setup_text = all_text(app)
     check("run.setup" in setup_text, "/run without prompt emits run.setup")
-    check("Session picker" in setup_text, "/run setup emits Session picker")
-    check("Workspace picker" in setup_text, "/run setup emits Workspace picker")
-    check("Mode picker" in setup_text, "/run setup emits Mode picker")
-    check("capability  basic | advanced | auto" in setup_text, "/run setup emits capability picker")
-    check("capability=auto" in setup_text, "/run setup shows selected capability")
-    check("selected    plan=none" in setup_text, "/run setup defaults to no-plan mode")
-    check("mode_source    run setup" in setup_text, "/run setup records mode source")
-    check("session.started" in setup_text and "prompt         waiting" in setup_text,
-          "/run setup enters waiting prompt after session.started")
+    # doc 14 I1/G1 + N1：不再打印伪 picker，也不再往瀑布流打"改模式用 /mode"提示
+    check("session.started" in setup_text, "/run setup 显示 session.started 摘要")
+    check("改模式用 /mode" not in setup_text, "/run setup 不再往瀑布流打改模式提示（N1）")
+    check("plan_control   none" in setup_text, "/run setup 默认 no-plan")
+    check("mode_source" in setup_text, "/run setup records mode source")
+    # 图47：不再往瀑布流打"等待输入 prompt..."提示（改由输入框占位提示承载）
+    check(app.state.run_state == "waiting_prompt",
+          "/run setup enters waiting_prompt state after session.started")
 
     no_plan_app = fresh_run_app()
     no_plan_app.dispatch("/run")
@@ -761,8 +776,8 @@ def main():
     stale_app.state.save()
     stale_app.dispatch(f"/run --session {stale_session}")
     stale_setup = all_text(stale_app)
-    check("selected    plan=none approval=confirm capability=auto" in stale_setup,
-          "/run --session does not inherit stale editable mode")
+    check(stale_app.state.plan_control == "none" and stale_app.state.run_structure == "automatic",
+          "/run --session does not inherit stale editable mode（doc 14：state 重置为 none/auto）")
     stale_app.dispatch("研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV")
     stale_prompt = all_text(stale_app)
     check(stale_app.state.plan_control == "none",
@@ -814,9 +829,11 @@ def main():
     check(app.state.capability_tier == "advanced", "Mode picker applies capability tier")
     check(app.state.run_mode_source == "explicit /mode", "Mode picker records mode source")
     check("mode_source    explicit /mode" in all_text(app), "Mode update output shows mode source")
-    topbar = strip_ansi(render_topbar(app.state))
-    check("plan:editable" in topbar and "approval:all" in topbar and "capability:advanced" in topbar,
-          "Topbar shows plan, approval, and capability mode")
+    # doc 14 I1：plan/approval/capability 从 Topbar 挪到底部 mode chip
+    from devkit.ui.statusbar import render_mode_chip_line
+    chip = strip_ansi(render_mode_chip_line(app.state))
+    check("plan:editable" in chip and "approval:all" in chip and "capability:advanced" in chip,
+          "mode chip 显示 plan/approval/capability")
 
     cap_app = fresh_run_app()
     cap_app.dispatch('/run --capability 普通 "inspect capability alias"')
@@ -830,14 +847,14 @@ def main():
 
     session_to_keep = app.state.current_session
     app.dispatch("/exit")
-    check(app.state.pending_delete is not None, "/exit opens session delete confirmation")
-    check("run.exit.confirm" in all_text(app), "/exit asks whether to delete session")
-    app.dispatch("n")
+    # doc 14 G6：退出用交互区小面板（pending_exit），不再是 pending_delete 文本
+    check(app.pending_exit is not None, "/exit opens session delete confirmation")
+    check((app.pending_exit or {}).get("kind") == "session", "/exit 弹会话退出面板")
+    app.dispatch("n")   # 文本回退：n=保留会话
     exit_text = all_text(app).split("run.exited")[-1]
     check(app.state.run_state == "idle" and app.state.current_scope == "project", "/exit leaves Run scope")
     check("run.exited" in all_text(app), "/exit emits run.exited")
-    check(session_to_keep in app.state.sessions, "/exit with n keeps session")
-    check("session_deleted false" in exit_text, "/exit records kept session")
+    check(session_to_keep in app.state.sessions, "/exit keeps session by default")
     check("snapshot   snap_005" in exit_text, "/exit reports snapshot")
     check("workspace.snapshot_id snap_005" in exit_text, "/exit reports structured snapshot id")
     check("artifacts  3" in exit_text, "/exit reports artifact count")

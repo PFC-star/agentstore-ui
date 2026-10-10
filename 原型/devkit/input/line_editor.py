@@ -16,6 +16,17 @@ from typing import Optional
 # ---- 按键常量（与 readchar.key 对齐，但不依赖它，便于测试）----
 KEY_ENTER = "\r"
 KEY_TAB = "\t"
+KEY_SHIFT_TAB = "SHIFT_TAB"
+KEY_SHIFT_ENTER = "SHIFT_ENTER"
+KEY_SHIFT_UP = "SHIFT_UP"
+KEY_SHIFT_DOWN = "SHIFT_DOWN"
+KEY_F5 = "F5"
+KEY_F9 = "F9"
+KEY_F10 = "F10"
+KEY_F11 = "F11"
+KEY_F12 = "F12"
+KEY_SHIFT_F5 = "SHIFT_F5"
+KEY_ALT_ENTER = "ALT_ENTER"       # doc 14 I5：展开光标所在层级（Mac Option+Enter）
 KEY_ESC = "\x1b"
 KEY_BACKSPACE = "\x7f"
 KEY_CTRL_C = "\x03"
@@ -209,6 +220,24 @@ def normalize_readchar_key(key: str) -> str:
         if masked == 0x41:
             return KEY_WHEEL_DOWN
         return KEY_MOUSE
+    # doc 14 I5：Shift+Enter / Option(Alt)+Enter（终端相关的转义序列）
+    # CSI-u 形式（现代终端）：Shift+Enter = ESC[13;2u，Alt+Enter = ESC[13;3u
+    if key in ("\x1b[13;2u", "\x1b[27;2;13~"):
+        return KEY_SHIFT_ENTER
+    if key in ("\x1b[13;3u", "\x1b\r", "\x1b\n"):
+        return KEY_ALT_ENTER
+    # Shift+Up / Shift+Down（按轮次跳转）— CSI-u 和 xterm 两种格式
+    if key in ("\x1b[1;2A", "\x1b[A;2", "\x1b[27;2;65~"):
+        return KEY_SHIFT_UP
+    if key in ("\x1b[1;2B", "\x1b[B;2", "\x1b[27;2;66~"):
+        return KEY_SHIFT_DOWN
+    # F-keys — M7 workflow debug
+    if key == "\x1b[15~": return KEY_F5
+    if key == "\x1b[20~": return KEY_F9
+    if key == "\x1b[21~": return KEY_F10
+    if key == "\x1b[23~": return KEY_F11
+    if key in ("\x1b[24~", "\x1b[24;2~"): return KEY_F12
+    if key in ("\x1b[15;2~", "\x1b[28~"): return KEY_SHIFT_F5
     # 多种 ESC 变体检测（不同终端返回不同）
     if key == "\x1b" or (len(key) == 1 and ord(key) == 27):
         return KEY_ESC
@@ -227,6 +256,9 @@ def normalize_readchar_key(key: str) -> str:
             rk.ESC: KEY_ESC, rk.TAB: KEY_TAB,
             rk.CTRL_C: KEY_CTRL_C, rk.CTRL_D: KEY_CTRL_D,
         }
+        shift_tab = getattr(rk, "SHIFT_TAB", None)
+        if shift_tab:
+            mapping[shift_tab] = KEY_SHIFT_TAB
         page_up = getattr(rk, "PAGE_UP", None)
         page_down = getattr(rk, "PAGE_DOWN", None)
         if page_up:

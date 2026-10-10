@@ -1,16 +1,44 @@
-version: 1
-# Knowledge 来源支持三类：本地文件 / 本地目录 / 结构化数据（doc12 §9.6B）
+# Knowledge 检索配置
+# 定义 Agent 如何从 knowledge/ 目录检索相关知识
+
+schema_version: 1
+
 sources:
-  - type: file
+  - id: travel_proposal_method
+    type: file
     path: travel_proposal_method.md
-  - type: file
+    description: 旅游提案方法论 — 12 页标准结构、预算口径、交通安全信息组织方式
+    priority: high
+
+  - id: brand_usage_rules
+    type: file
     path: brand_usage_rules.md
-  - type: directory
-    path: destinations/            # 目的地资料目录（可选，递归纳入）
-  - type: structured
-    path: budget_reference.csv     # 结构化数据：预算参考
+    description: 品牌使用规则 — 字体/配色/Logo 安全区/页脚规范/合规检查项
+    priority: high
+
+  - id: budget_reference
+    type: structured
+    path: budget_reference.csv
     format: csv
+    description: 城市住宿/交通/餐饮/活动参考价格表（CNY/USD）
+    priority: medium
+
+  - id: destinations
+    type: directory
+    path: destinations/
+    description: 目的地详情（交通/住宿/团建/餐饮/安全/季节）
+    priority: medium
+    trigger_keywords: ["东京", "京都", "Tokyo", "Kyoto", "日本"]
+
 retrieval:
-  top_k: 6                         # 返回段数
-  chunk_size: 800                  # 切块字符数
-  chunk_overlap: 120               # 相邻块重叠字符数
+  strategy: hybrid
+  top_k: 8
+  chunk_size: 600
+  chunk_overlap: 100
+  ranking:
+    semantic_weight: 0.6
+    keyword_weight: 0.3
+    recency_weight: 0.1
+  embeddings:
+    model: text-embedding-3-small
+    dimensions: 512

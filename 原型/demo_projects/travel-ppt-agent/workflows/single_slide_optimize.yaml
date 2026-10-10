@@ -1,0 +1,42 @@
+# workflows/single_slide_optimize/workflow.yaml —— 定向优化单页
+id: single_slide_optimize
+name: 优化指定 PPT 页面
+description: 对已有提案的指定页面进行定向优化（内容/布局/数据/视觉），重新渲染并验收。
+version: 1.0.0
+
+trigger:
+  intent_keywords: ["优化第X页", "修改页面", "调整这一页", "单页优化"]
+  required_context: ["baseline_pptx", "target_slide_id"]
+
+budget:
+  max_tokens: 100000
+  max_cost: 8.0
+
+steps:
+  - name: 提取并优化指定页面
+    node_ref: optimize_target_slides
+    description: 从基准 PPTX 抽取目标页及依赖，生成优化后的页面规格
+    expected_duration: 30s
+    outputs: [optimized_page_spec, affected_dependencies]
+
+  - name: 重建并审核 PPT
+    node_ref: build_and_review_deck
+    description: 用优化后的规格增量渲染目标页，审核整体一致性
+    expected_duration: 45s
+    inputs_from: [optimize_target_slides]
+    outputs: [candidate_pptx, review_report]
+    config:
+      render_mode: incremental
+
+  - name: 确认并发布交付
+    node_ref: deliver_deck
+    description: 展示优化对比，获取用户确认后更新正式版本
+    expected_duration: 20s
+    inputs_from: [build_and_review_deck]
+    outputs: [delivery_receipt]
+    human_in_loop: true
+
+specialized:
+  enabled: true
+  category: "定向优化"
+  icon: "🎯"

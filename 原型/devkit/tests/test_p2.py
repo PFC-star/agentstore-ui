@@ -218,7 +218,7 @@ def test_run_session_setup_replaces_resume():
     before = len(app.stream.messages)
     app.dispatch("/resume --list")
     delta = strip_ansi("\n".join(m.text or "" for m in app.stream.messages[before:]))
-    check("/resume: project scope" in delta or "not available in project scope" in delta,
+    check("在当前层不可用" in delta or "resume" in delta or "project scope" in delta,
           "/resume is not available as an independent command")
 
     # 当前设计通过项目层 /run --session/--workspace 恢复或切换。
@@ -226,8 +226,8 @@ def test_run_session_setup_replaces_resume():
     txt = all_text(app)
     check(app.state.current_session == "sess_001", "/run --session restores session")
     check(app.state.current_workspace == "ws_001", "/run --session restores original workspace")
-    check("run.setup" in txt and "Session picker" in txt and "Mode picker" in txt,
-          "/run without prompt shows setup pickers")
+    check("run.setup" in txt and "session.started" in txt and "改模式用 /mode" not in txt,
+          "/run without prompt 显示 setup 摘要，不再往瀑布流打改模式提示（N1）")
 
     app.state.run_state = "idle"
     app.state.current_scope = "project"

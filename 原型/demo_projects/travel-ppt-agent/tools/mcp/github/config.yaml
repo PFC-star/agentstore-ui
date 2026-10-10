@@ -1,0 +1,41 @@
+# 统一 MCP 配置（doc12 §9.6A）：远程 MCP Server
+name: github
+type: remote
+version: 1.4.0
+description: GitHub MCP — 用于搜索旅游目的地相关的开源信息、行程模板仓库
+registry: github-mcp
+url: https://mcp.github.example.com/mcp
+auth:
+  connection_ref: github_oauth
+  token_env: GITHUB_MCP_TOKEN
+  env:
+    GITHUB_TOKEN: ${local_secure_store:GITHUB_TOKEN}
+permissions:
+  github.search_repos: auto_permissions
+  github.get_file_contents: auto_permissions
+  github.create_issue: user_confirm
+tools:
+  github.search_repos:
+    enabled: true
+    description: 搜索 GitHub 上的旅行模板/行程规划仓库
+    capabilities: [web.read]
+    control: auto_permissions
+    methods: [GET]
+  github.get_file_contents:
+    enabled: true
+    description: 读取仓库中的模板文件内容
+    capabilities: [web.read]
+    control: auto_permissions
+    methods: [GET]
+  github.create_issue:
+    enabled: false
+    description: 创建 Issue（当前场景不需要）
+    capabilities: [ticket.create]
+    control: user_confirm
+    methods: [POST]
+timeout:
+  connect_sec: 10
+  tool_sec: 60
+redaction:
+  stdout: true
+  stderr: true

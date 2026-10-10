@@ -2,7 +2,7 @@
 # Source: developer-editable project files under metadata.yaml, trismind/config.yaml, trismind/policy.yaml, prompts/, agents/, workflows/, knowledge/, skills/, tools/, tools/mcp/.
 # Update: run /sync or /build.
 # Target: mcp/github.yaml
-# Generated at: 2026-08-09 19:00:42
+# Generated at: 2026-08-23 00:53:28
 
 version: 1.4.0
 server: github
@@ -19,6 +19,8 @@ auth:
   auth_source: tools/mcp/github.yaml (token_env / env)
 enabled_tools:
   - github.search_repos
+  - github.get_file_contents
 permissions:
   github.search_repos: auto_permissions
+  github.get_file_contents: auto_permissions
 url: https://mcp.github.example.com/mcp

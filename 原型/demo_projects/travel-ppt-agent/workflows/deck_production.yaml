@@ -1,0 +1,54 @@
+# workflows/deck_production/workflow.yaml —— 完整 12 页提案生产链
+id: deck_production
+name: 完整旅游客户提案
+description: 从原始资料开始，经过材料解析→方案设计→渲染审核→交付验收，生成 12 页可编辑旅游提案 PPT。
+version: 1.0.0
+
+trigger:
+  intent_keywords: ["做提案", "生成PPT", "旅游方案", "客户提案", "完整提案"]
+  required_context: ["destination", "budget_or_file"]
+
+budget:
+  max_tokens: 220000
+  max_cost: 16.0
+  token_allocation:
+    prepare_trip_context: 30%
+    create_deck_proposal: 35%
+    build_and_review_deck: 25%
+    deliver_deck: 10%
+
+steps:
+  - name: 准备客户资料
+    node_ref: prepare_trip_context
+    description: 解析客户材料，核验交通安全信息，产出结构化材料包
+    expected_duration: 60s
+    outputs: [trip_context, citation_registry, information_gaps]
+
+  - name: 生成提案方案
+    node_ref: create_deck_proposal
+    description: 设计 12 页大纲并获取用户确认，逐页生成内容规格
+    expected_duration: 90s
+    inputs_from: [prepare_trip_context]
+    outputs: [deck_outline, page_specs, visual_specs]
+    human_in_loop: true
+
+  - name: 构建并审核 PPT
+    node_ref: build_and_review_deck
+    description: 批量渲染 PPTX 并执行四维质量审核
+    expected_duration: 45s
+    inputs_from: [create_deck_proposal]
+    outputs: [candidate_pptx, review_report]
+    retry: {max_attempts: 2, on: review_fail}
+
+  - name: 确认并发布交付
+    node_ref: deliver_deck
+    description: 展示审核结果，获取用户确认后发布正式版本
+    expected_duration: 30s
+    inputs_from: [build_and_review_deck]
+    outputs: [delivery_receipt, published_artifact]
+    human_in_loop: true
+
+specialized:
+  enabled: true
+  category: "端到端生产"
+  icon: "📑"

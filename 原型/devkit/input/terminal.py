@@ -26,7 +26,11 @@ class TerminalInput:
             self._saved = termios.tcgetattr(self.fd)
             mode = list(self._saved)
             mode[6] = list(self._saved[6])
-            mode[3] &= ~(termios.ICANON | termios.ECHO | termios.ISIG)
+            # lflag：关 ICANON/ECHO/ISIG，并关 IEXTEN——否则 macOS 把 Ctrl+O(\x0f=VDISCARD)
+            # 当作"丢弃输出"截走，应用永远收不到（Ctrl+O 详情页因此失灵）。
+            mode[3] &= ~(termios.ICANON | termios.ECHO | termios.ISIG | termios.IEXTEN)
+            # iflag：关 IXON/IXOFF——否则 Ctrl+S/Ctrl+Q 被当流控截走。
+            mode[0] &= ~(termios.IXON | termios.IXOFF)
             mode[6][termios.VMIN] = 1
             mode[6][termios.VTIME] = 0
             termios.tcsetattr(self.fd, termios.TCSANOW, mode)

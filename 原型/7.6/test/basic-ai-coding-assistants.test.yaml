@@ -1,6 +1,0 @@
-name: basic-ai-coding-assistants
-prompt: Build an AI coding assistants market report.
-variables:
-  default_market: "AI coding assistants"
-  default_region: "US"
-  default_competitors: [Cursor, GitHub Copilot, Claude Code]

@@ -86,7 +86,7 @@ step（中文，todo 名）           step（中文步骤 · node英文名）   
 | D9 | `优化第 4 页，减少文字，突出东京团队` | Workflow · 专项 | `Execution control ▸` → 固定链 | §5 |
 | D10 | （D9 启动档）`Step debug` | Workflow · 专项 | `Step debug ▸` 单步 / 重跑 | §5.4–5.5 |
 | D11 | `顺便新增一页费用说明` | Workflow · 专项 运行中 | `✗ scope_change.blocked` 范围锁定 | §5.7 |
-| D12 | `Shift+Tab` | Agent 运行中 | `Switch mode ▸` 记忆保留二选一 | §2.4 |
+| D12 | `Shift+Tab` | Agent 运行中 | 角标循环预览切模式（Enter 落地） | §2.4 |
 | D13 | `单独生成 12 页大纲` | Node · 单跑 | node→op 两级、无 step / turn / 调试 | §6 |
 
 原型实现建议：把「触发 prompt」做成可点击的 demo 按钮或输入补全项，命中即渲染对应 §节 的瀑布流帧。
@@ -171,36 +171,28 @@ node-run:create_deck_proposal ▸ _
 
 > Node 层没有 session 选择器：单 node 运行是一次性隔离试跑，无持久 session；结束即销毁。详见 §6。
 
-### 2.4 Shift+Tab 切换模式（仅 Agent 层入口 1）
+### 2.4 Shift+Tab 循环预览切换（仅 Agent 层入口 1，doc 14 H1）
 
-`Shift+Tab` 在 Agent 层 run 内轮换模式：`auto → workflow_a → workflow_b → … → auto`。候选 workflow = 所有 `specialized.enabled: true` 的 workflow（与 doc 12 §14.5 一致）。
+`Shift+Tab` 在 Agent 层 run 内**循环预览**模式：`auto → workflow_a → workflow_b → … → auto`。候选 workflow = 所有 `specialized.enabled: true` 的 workflow（demo 项目退化到内置列表）。
 
-**可切时机**：任意交互轮次之间的**安全边界**（无 agent / tool 正在执行）。执行中按下先停到边界再切。
+**可切时机**：任意交互轮次之间的**安全边界**（无 agent / tool 正在执行、无面板等待）。
 
-**切换 = 停当前 → 弹「记忆保留」二选一 → 进入目标模式**。底部保留区渲染，不进树：
+**交互模型 = 循环预览，不立即执行**：
 
-```text
-[10:20:14] ⏸ mode.switch   auto → single_slide_optimize   (触发 D12)
-           note   当前执行已停在安全边界
-
-Switch mode ▸
-  Keep current memory?
-    ● Keep     把当前累积记忆交给目标模式的主体（Agent/Workflow）
-    ○ Discard  不保留记忆，空手进入目标模式
-  Enter confirm · Esc 取消，留在 auto
-```
-
-- **Keep**：当前记忆（用户确认过的事实、已产出的 artifact 引用、对话摘要）作为入参交给目标模式。auto→专项时组装为 Workflow Invocation 入参；专项→auto 时交给主 Agent 作为起始 Context。
-- **Discard**：目标模式从零开始，不注入任何上文。
-- **两个方向对称**：auto→专项 与 专项→auto 使用同一套记忆保留交互。
-- **session 延续**：切换只创建新的执行 invocation，**保留当前 session 与 workspace**（对齐 doc 12 §2.3）。角标的 session 号不变，只变模式段。
-
-切换后角标即时更新：
+- 每按一次 `Shift+Tab`，Inputbar 角标只**预览**显示下一个目标（带 `?` 后缀表示尚未落地），`run_structure` 不变。
+- 连续按可绕圈：`auto? → deck_production? → … → auto? → deck_production? …`。
+- `Enter` 确认当前预览目标（去掉 `?`，正式切换）；`Esc` 取消回到原模式；**直接打字**也会先确认预览再把字符送入输入。
 
 ```text
-run:sess_023 · auto ▸            （切换前）
-run:sess_023 · single_slide_optimize ▸   （切换后）
+run:sess_023 · auto ▸                        ← 起始
+（Shift+Tab）run:sess_023 · deck_production? ▸           ← 预览，未执行
+（Shift+Tab）run:sess_023 · single_slide_optimize? ▸
+（Shift+Tab）run:sess_023 · auto? ▸                      ← 循环回 auto
+（Enter）    run:sess_023 · single_slide_optimize ▸      ← 落地，✓ mode.switched
 ```
+
+- **session 延续**：切换只换角标模式段，**保留当前 session 与 workspace**（对齐 doc 12 §2.3）。
+- 落地后落一条 `✓ mode.switched`（from / to / session / next）。
 
 ---
 
@@ -236,7 +228,7 @@ run:sess_023 · single_slide_optimize ▸   （切换后）
 
 > 不设独立 Run Statusbar：模式（INSERT 绿 / NORMAL 蓝）、run/session、ctx%/cost 已分布在 Topbar 与 Inputbar，无需再占一行。
 >
-> 交互面板（`Approval ▸` / `Requirement ▸` / `Confirm ▸` / `Choice ▸` / `Input ▸` / `Editor ▸` / `Plan ▸` / `Todo diff ▸` / `Execution control ▸` / `Step debug ▸` / `Switch mode ▸`）统一渲染在 **Inputbar 上方的底部保留区**，只压缩 Waterfall 高度，不移动 Topbar / Todo strip / Inputbar。详见 §8。
+> 交互面板（`Approval ▸` / `Requirement ▸` / `Confirm ▸` / `Choice ▸` / `Input ▸` / `Editor ▸` / `Plan ▸` / `Todo diff ▸` / `Execution control ▸` / `Step debug ▸`）统一渲染在 **Inputbar 上方的底部保留区**，只压缩 Waterfall 高度，不移动 Topbar / Todo strip / Inputbar。详见 §8。
 
 ### 3.2 渲染网格（4 段，无时间列）
 
@@ -896,7 +888,7 @@ run:sess_023 · auto ▸ 第 9 页取消晚宴，改客户联合工作坊，省�
 | `⏸ todo.revision.proposed → Todo diff` | `Todo diff ▸` | auto 失败恢复主动建议 | Confirm revision / Keep stopped |
 | `○ Execution control` | `Execution control ▸` | 专项启动前选执行档 | Continuous / Step debug |
 | `⏸ (step 前暂停) → Step debug` | `Step debug ▸` | 专项 Step debug 每步前 | Continue / Run to end / Re-run / Stop |
-| `⏸ mode.switch → Switch mode` | `Switch mode ▸` | Shift+Tab 切模式 | Keep / Discard memory |
+| Inputbar 角标 `· <target>?` | 无面板 | Shift+Tab 循环预览切模式 | Enter 落地 · Esc 取消 |
 
 ### 8.2 面板通用规范
 
@@ -1051,20 +1043,26 @@ venv/bin/python devkit_v04.py          # 必须用 venv 的 Python 3.12（根 py
 /open demo_projects/travel-ppt-agent   # 打开旅游 PPT 示例项目（或 market-research-agent-demo）
 ```
 
-### 11.2 演示 A：自动协作（auto）分层瀑布流 + 问卷需求收集
+### 11.2 演示 A：自动协作（auto）完整流程（需求问卷 → Plan → 确认 → 分层瀑布流）
 
 ```text
 /run                                   # 进 setup：Session picker 选 New，Workspace picker 选任意
-做一份 12 页东京—京都企业客户提案        # 触发 D1：弹出问卷式 Requirement 面板
+做一份 12 页东京—京都企业客户提案        # 首轮 prompt：弹出 Claude Code 卡片式问卷
 ```
 
-**问卷面板操作**（底部保留区，doc 14 §4.1）：
-- `Tab` / `Shift+Tab` 切题（顶部显示 `1/3`）
-- `↑↓` 移动选项，`Space` 选中（单选 `○/●`，多选 `☐/☑`）
-- 光标移到每题末尾的 `＋ type anything`，`Enter` 进入行内输入开放回答
-- 输入 `Submit`（或 `提交`）一次性提交 → 落 `requirement.collected` → 开始执行
+> **关键顺序（doc 14 §4.1-4.2）**：首轮 prompt **不会**直接出 Todo，而是依次经过 **需求问卷 → 生成 Plan → 对话修改 → 确认执行**，确认后才显示底部 Todo strip 并跑瀑布流。
 
-执行后进入 **NORMAL 模式**（按 `Esc`）体验分层折叠：
+**① 问卷卡片操作**（底部保留区，仿 Claude Code AskUserQuestion）：
+- 顶部 chip 行 `□ 出行日期 · ☑ 受众侧重 · ☑ 信息核验 · ✔ Submit`，`Tab`/`←→` 在题目与 Submit 间切换
+- 每题：问题正文（淡色）+ 编号选项（`label` 加粗 + `description` 淡色）+ `Type something`（自由输入）+ `Chat about this`
+- `↑↓` 移动，`Enter` 选中（单选自动跳下一题），`Space` 多选切换，选到 `Type something` 按 `Enter` 行内输入
+- 切到 `✔ Submit` chip 按 `Enter`（或输入 `Submit`）提交
+
+**② Plan 审阅**：提交后生成 `plan.generated`（预算 + 已确认事实）与 4 步 node 计划面板：
+- `Other information` → `Input ▸` 对话补充约束（生成新 revision，此时仍无 Todo）
+- `Confirm and execute`（或 `Accept and execute`）→ 冻结 Plan → **底部 Todo strip 出现** → 跑分层瀑布流
+
+**③ NORMAL 模式（按 `Esc`）体验分层折叠**：
 
 | 按键 | 效果 |
 |---|---|
@@ -1072,13 +1070,24 @@ venv/bin/python devkit_v04.py          # 必须用 venv 的 Python 3.12（根 py
 | `2` | 展到 **node 层**（step 下露出英文 node 名 + 主 Agent 裸 op 的 `·` 前缀点） |
 | `3` | 展到 **op 层**（node 下所有 op） |
 | `j`/`k` | 上/下移动光标 |
-| `Enter`/`o` | 展开光标所在 step/node 一层；op 上则展开看参数 |
+| `Enter`/`o` | 展开光标所在 step/node 一层；**op 上则展开看细致结构** |
 | `c` | 折叠一层 |
 | `za` | 递归展/折光标所在子树 |
 | `E`/`W` | 跳下一个错误/警告 |
 | `T` | 打开当前 run 的 trace 并按光标层级定位 |
 
 观察点：顶部 Topbar **无 mode 段**；底部 **Todo strip 沉底**（4 步中文 + 耗时）；Inputbar 角标 `run:sess_xxx · auto ▸`；`⏸ user.ask → Confirm`、`🔒 approval.required → Approval` 的等待行；`run.completed`（**无 turn 字样**）。
+
+**④ op 细致结构（doc 14 §F5）**：在 op 上按 `Enter` 展开，工具类 op 有 **输入 / 执行过程 / 输出结果** 三段子树 + `cost`/`trace_ref`；`prompt_rendered` 有 L1-L7 层 + 变量 + 缓存 + token；`approval.required` 有 capability/control/effect/payload；`hook.Pre/PostToolUse` 有 checks 生命周期；`final_response` 有 message/artifacts/usage。示例（`tool.web_search` 展开）：
+
+```text
+▾ tool.web_search        4.7s
+ ├─ 输入        queries=[...] · count=4 · region=JP
+ ├─ 执行过程    provider=bing.v7 · requests=4 · rerank=true · as_of=2026-07-26
+ ├─ 输出结果    hits=23 · kept=7 · top=japan.travel/traffic-2026
+ ├─ cost        $0.008
+ └─ trace_ref   .trismind/runs/run_ppt/trace.jsonl#L60-L96
+```
 
 ### 11.3 演示 B：多轮无 turn 标记
 
@@ -1090,16 +1099,88 @@ venv/bin/python devkit_v04.py          # 必须用 venv 的 Python 3.12（根 py
 
 观察点：两轮之间只有一条**淡灰分隔线 `╌╌╌`**，**没有任何 `turn 2` 标记**（doc 14 关键要求）。
 
-### 11.4 演示 C：专项处理（specialized）
+### 11.4 演示 C：专项处理（specialized）完整交互例程
 
-先在 Agent run 内按 `Shift+Tab` 切模式（弹 `Switch mode ▸` 记忆保留二选一），角标变为 `run:sess_xxx · <workflow> ▸`；或直接从 Workflow 对象页进：
+专项处理 = 跑一个固定 workflow。有**两个入口**，运行界面一致。
+
+#### C-1 入口一：Agent run 内 `Shift+Tab` 循环切换（doc 14 H1）
+
+在 auto run 的安全边界（无执行/等待）反复按 `Shift+Tab`，角标**循环预览**下一个目标（不立即执行）：
 
 ```text
-/workflow                              # 选一个 workflow 打开
-run                                    # 进 setup（同 auto，但首轮无 Plan）
+run:sess_001 · auto ▸                     ← 起始
+（按 Shift+Tab）run:sess_001 · deck_production? ▸        ← 预览下一个，带 ? 表示未落地
+（再按）        run:sess_001 · single_slide_optimize? ▸
+（再按）        run:sess_001 · material_prepare? ▸
+（再按）        run:sess_001 · auto? ▸                    ← 循环回到 auto
+（Enter 确认）  run:sess_001 · single_slide_optimize ▸    ← 去掉 ?，正式切换
 ```
 
-启动前弹 `Execution control ▸`（`Continuous` / `Step debug`）。观察点：顶层是 workflow 定义的 step（中文步骤名），角标带 workflow 名，无 Plan 面板。
+- 每按一次只前移一格预览；**不执行切换**（`run_structure` 不变）。
+- `Enter` 确认落地当前预览目标；`Esc` 取消回到原模式；直接打字也会先确认预览再把字符送入输入。
+- 切换只换角标模式段，**保留同一 session**（`✓ mode.switched` 记录 from/to/session）。
+
+#### C-2 入口二：Workflow 对象页 `run`
+
+```text
+/workflow                              # 打开 workflow 选择器（↑↓ 选，Enter 进）
+run                                    # 进 setup（同 auto，但首轮无 Plan、无需求问卷）
+```
+
+#### C-3 执行档选择（Execution control）
+
+首轮无 Plan，启动前底部弹 `Execution control ▸` 小面板（↑↓ 选，Enter 确认）：
+
+```text
+Execution control ▸ single_slide_optimize
+   ›● Continuous    串行跑到完成/失败/等待
+    ○ Step debug    每个 step 开始前暂停，供逐步调试
+```
+
+- **Continuous**：一路跑到完成、失败、取消或真实交互暂停。
+- **Step debug**：每个 step 前暂停，弹调试面板（见 C-4）。
+
+#### C-4 Step debug 单步调试
+
+`Step debug` 档在每个 step 前暂停，底部弹面板：
+
+```text
+Step debug ▸ 2/3 重建并审核 PPT
+   ›● Continue step        执行当前 step，完成后停在下一个 step 前
+    ○ Run to end           切连续执行，跑到底
+    ○ Re-run current step  重跑当前 step（删旧结果、无痕重来）
+    ○ Stop invocation      终止本次专项运行
+```
+
+- **不提供 Skip**；**下游 step 已开跑后不能回头重跑上游**。
+- `Re-run` 从「该 step 执行前冻结的 Context」重来，旧结果直接删除（无 Attempt 历史）。
+
+#### C-5 专项瀑布流结构
+
+顶层是 workflow 定义的固定 step（中文步骤名 · node英文名），角标带 workflow 名，**无 Plan 面板**、**无需求问卷**（需求由执行 node 自己按需 `⏸ user.ask` 收集）：
+
+```text
+run:sess_001 · single_slide_optimize ▸
+
+✓  优化指定页面 · optimize_target_slides           30s
+▸  重建并审核 PPT · build_and_review_deck          running
+○  交付验收 · deliver_deck
+```
+
+op 折叠/展开、`1-6` 折叠深度、`E/W` 跳错误、`T` 打 trace 与 auto 完全一致。
+
+#### C-6 范围锁定与完成 handoff
+
+专项 invocation 存续期间**锁定范围**——运行中想加页/改步骤会被拒：
+
+```text
+run:sess_001 · single_slide_optimize ▸ 顺便加一页费用说明
+✗  scope_change.blocked   固定 workflow 不改变页数/步骤
+   fix   继续 / 停止本次 invocation，或完成后排队给主 Agent
+```
+
+任一 node `failed` → invocation 立即结束（不自动加修复步、不生成 Revision，与 auto 的失败恢复相反）。完成后运行摘要与 artifact 引用交回主 Agent，第二轮普通文本由主 Agent 接管（不重放 workflow）。
+
 
 ### 11.5 演示 D：Node 单跑
 
@@ -1120,7 +1201,7 @@ run                                    # 只弹 Workspace picker（无 Session�
 | `Submit` / `提交`（问卷激活时） | 提交问卷 | ✓ `resolve_requirement` |
 | `1`–`6`（NORMAL） | 全局折叠深度 | ✓ `_fold_depth` |
 | `za`（NORMAL） | 递归展/折子树 | ✓ `_toggle_subtree` |
-| `Shift+Tab`（run 内） | 切 auto/专项 + 记忆保留 | ✓（既有 `Switch mode`） |
+| `Shift+Tab`（run 内） | 循环预览切 auto/专项，Enter 落地 | ✓ 角标预览 |
 
 ### 11.7 无界面快速验证（不进 TUI）
 

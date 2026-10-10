@@ -1,6 +1,0 @@
-version: 1
-sources:
-  - pricing-notes.md
-  - vendor-notes/
-retrieval:
-  top_k: 6

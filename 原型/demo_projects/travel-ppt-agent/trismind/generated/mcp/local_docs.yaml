@@ -2,7 +2,7 @@
 # Source: developer-editable project files under metadata.yaml, trismind/config.yaml, trismind/policy.yaml, prompts/, agents/, workflows/, knowledge/, skills/, tools/, tools/mcp/.
 # Update: run /sync or /build.
 # Target: mcp/local_docs.yaml
-# Generated at: 2026-08-09 19:00:42
+# Generated at: 2026-08-23 00:53:28
 
 version: 1.0.0
 server: local_docs
@@ -15,8 +15,14 @@ auth:
   token_env: LOCAL_DOCS_MCP_TOKEN
   env:
     DOCS_ROOT: knowledge
+    EMBEDDING_MODEL: text-embedding-3-small
+    INDEX_PATH: .trismind/builds/knowledge_index.bin
   auth_source: tools/mcp/local_docs.yaml (token_env / env)
 enabled_tools:
   - local_docs.search
+  - local_docs.get_document
+  - local_docs.list_sources
 permissions:
   local_docs.search: auto_permissions
+  local_docs.get_document: auto_permissions
+  local_docs.list_sources: auto_permissions

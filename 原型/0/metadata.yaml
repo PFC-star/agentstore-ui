@@ -1,6 +1,0 @@
-schema_version: 1
-metadata:
-  name: 1
-  display_name: 1
-  description: Agent created with DevKit
-assembly: trismind/generated/agent.yaml

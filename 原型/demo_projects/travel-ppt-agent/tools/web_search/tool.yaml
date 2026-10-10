@@ -1,10 +1,17 @@
-# 私有 Tool 元数据（只存不能从 @tool/源码稳定推导的部分：描述/超时/重试/Hook）
+# 私有 Tool 元数据（doc §9.6）
 id: web_search
 name: Web Search
-description: 搜索公开信息源并返回结果摘要。
+description: 搜索公开信息源并返回结构化结果摘要，支持限定站点、语言和时效性筛选。
 timeout: 60s
-retryable: false
-hooks:                            # 首版仅 PreToolUse/PostToolUse/PostToolUseFailure（doc §9.6）
-  PreToolUse: []
-  PostToolUse: []
-  PostToolUseFailure: []
+retryable: true
+retry_config:
+  max_attempts: 3
+  backoff: exponential
+  retry_on: [timeout, rate_limit]
+hooks:
+  PreToolUse:
+    - validate_query_not_empty
+  PostToolUse:
+    - register_sources_to_citation_log
+  PostToolUseFailure:
+    - log_search_failure_with_query

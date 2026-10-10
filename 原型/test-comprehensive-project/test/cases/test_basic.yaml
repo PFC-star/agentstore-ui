@@ -1,7 +1,0 @@
-name: test_basic
-description: Basic functionality test
-steps:
-  - action: run
-    skill: test-skill
-    input: "hello"
-    expected: "Processed: hello"

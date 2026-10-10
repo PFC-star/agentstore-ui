@@ -118,7 +118,7 @@ def test_agent_developer_flow():
 
     app.dispatch("/help")
     text = all_text(app)
-    check("/agent" in text and "/workflow" in text, "project help exposes Agent and Workflow controls")
+    check("agent" in text and "workflow" in text, "project help exposes Agent and Workflow controls")
 
     select_new_agent(app, "create_deck_proposal")
     agent_root = root / "nodes" / "create_deck_proposal"
@@ -202,17 +202,22 @@ def test_agent_developer_flow():
     workspaces_before = dict(app.state.workspaces)
     before = len(app.stream.messages)
     app.dispatch("run")
-    check("Agent run requires an inline prompt" in delta_text(app, before), "Agent run rejects an empty prompt")
-    app.dispatch('run "Draft a 12-slide Tokyo and Kyoto proposal"')
+    # doc 14 §6 / G7 / K1：node run 不带 prompt 直接用代表性 Context 起隔离试跑（node→op 两级）
+    check(app.state.run_kind == "node" and app.state.run_state == "waiting_prompt",
+          "Agent run without prompt starts an isolated node demo run")
     text = all_text(app)
-    check("agent.run.started" in text and "agent.final_response" in text and "workspace/temp/agent-runs" in text,
-          "Agent run emits an isolated tmp Waterfall and final response")
-    check("hook.PreToolUse" in text and "hook.PostToolUse" in text,
-          "Agent run emits only the Tool Hooks configured in the private sidecar")
+    check("node-run.completed" in text and "create_deck_proposal" in text,
+          "isolated node run emits a node→op Waterfall and terminal event")
+    check("initial prompt" in text and "tool.file_reader" in text,
+          "isolated node run shows the demo prompt and private Tool op")
     check(app.state.sessions == sessions_before and app.state.workspaces == workspaces_before,
           "Agent run does not select or mutate Session and Workspace")
-    check(app.state.current_page == "Node" and app.state.run_state == "idle",
-          "Agent run ends at the Agent page instead of entering a multi-turn Run")
+    # 继续敲纯文本 = 用新 Context 再跑一次该 node（不进入多轮 append）
+    # 注意：node demo 每次重跑会 stream.clear()，故断言全量文本而非增量
+    app.dispatch("Draft a 12-slide Tokyo and Kyoto proposal")
+    check("node-run.completed" in all_text(app)
+          and app.state.run_kind == "node" and app.state.current_page == "Node",
+          "follow-up prompt re-runs the isolated node instead of entering a multi-turn Run")
 
 
 def test_workflow_developer_and_run_flow():
@@ -266,13 +271,16 @@ def test_workflow_developer_and_run_flow():
     # Project Run starts in automatic mode, then /mode can select a fixed
     # specialized Workflow for exactly one ordinary-text turn.
     app.dispatch("back")
-    before = len(app.stream.messages)
     app.dispatch("/run --session new --workspace new")
-    setup_text = delta_text(app, before)
+    # doc 14 F2：新 session 会清空旧瀑布流，故 setup 回显从头开始读
+    setup_text = all_text(app)
     check(app.state.run_structure == "automatic" and app.state.selected_workflow is None,
           "project Run setup resets inherited structure state to automatic")
-    check("structure   automatic | specialized" in setup_text and "deck_production" in setup_text,
-          "project Run setup exposes automatic and registered specialized choices")
+    # N1：/run setup 不再在瀑布流打印 specialized 列表提示；specialized 选择改由 /mode 发现
+    check("structure      automatic" in setup_text,
+          "project Run setup reports automatic structure")
+    check("deck_production" in app.handler._specialized_workflow_ids(),
+          "registered specialized Workflow is available via /mode")
     app.dispatch("/mode")
     app.dispatch("set workflow=deck_production")
     check((app.state.pending_mode or {}).get("run_structure") == "specialized"
@@ -290,6 +298,10 @@ def test_workflow_developer_and_run_flow():
           "specialized handoff preserves a prompt beginning with dashes as ordinary input")
     check(not any(message.plan for message in app.stream.messages[before:]),
           "specialized project-Run execution never creates a Plan panel")
+    # N9：specialized workflow 运行默认进入调试模式（debug），需开发者 Run to end 收尾
+    check((app.state.pending_workflow_run or {}).get("stage") == "debug",
+          "specialized run defaults into step-debug mode")
+    app.dispatch("Run to end")
     check(app.state.run_structure == "automatic" and app.state.selected_workflow is None
           and app.state.run_state == "waiting_prompt",
           "specialized completion hands the same Session back to the main Agent in automatic mode")
@@ -307,10 +319,22 @@ def test_workflow_developer_and_run_flow():
     before = len(app.stream.messages)
     app.dispatch('run --session new --workspace new --execution continuous "Build the 12-slide proposal"')
     first_run = delta_text(app, before)
-    for label in ("workflow.invocation", "workflow.step", "workflow.attempt", "agent.invocation", "workflow.completed"):
+    run_ops = [m.op for m in app.stream.messages[before:] if m.op]
+    run_types = {op.op_type for op in run_ops}
+    # N11：workflow 专项瀑布流第一层级就是 node（去掉 workflow.step 中文步骤层），层级更少
+    for label in ("workflow.invocation", "workflow.completed"):
         check(label in first_run, f"continuous Workflow Waterfall includes {label}")
-    depths = [m.op.depth for m in app.stream.messages[before:] if m.op]
-    check({0, 1, 2, 3}.issubset(set(depths)), "Workflow Waterfall exposes nested hierarchy depths")
+    for op_type in ("agent.invocation", "tool_call"):
+        check(op_type in run_types,
+              f"continuous Workflow Waterfall includes {op_type} op")
+    check("workflow.step" not in run_types,
+          "Workflow Waterfall drops the workflow.step layer (node is the first level)")
+    # node(depth0) → tool/final_response(depth1)；仅 headers 用到 depth2
+    step_run_ops = [op for op in run_ops
+                    if op.op_type in ("agent.invocation", "tool_call", "agent.final_response")]
+    step_depths = {op.depth for op in step_run_ops}
+    check(step_depths.issubset({0, 1}),
+          "Workflow Waterfall node/tool hierarchy is node(0)→tool(1)")
     check(app.state.run_state == "waiting_prompt" and app.state.current_scope == "run",
           "Workflow completion remains in the reusable main Run session")
     # outputs were removed from the schema; Run falls back to runtime summary + all artifacts.
@@ -333,9 +357,15 @@ def test_workflow_developer_and_run_flow():
     app.dispatch('run --execution debug "Debug deck production"')
     check(app.state.pending_workflow_run is not None, "debug run pauses after the first Step")
     app.dispatch("Re-run current Step")
-    debug_text = delta_text(app, before)
-    check("attempt=2" in debug_text and "frozen pre-step context" in debug_text,
-          "re-run creates a new Attempt from frozen pre-Step Context")
+    rerun_ops = [m.op for m in app.stream.messages[before:] if m.op]
+    # N11：re-run 以递增 attempt 重跑当前 node（attempt 存入 agent.invocation 的 section）
+    def _op_attempt(op):
+        for n in op.sections:
+            if n.key == "attempt":
+                return n.value
+        return None
+    check(any(op.op_type == "agent.invocation" and _op_attempt(op) == "2" for op in rerun_ops),
+          "re-run creates a new Attempt (attempt=2) for the current node")
     app.dispatch("Continue")
     app.dispatch("Run to end")
     check(app.state.pending_workflow_run is None and app.state.run_state == "waiting_prompt",
@@ -353,7 +383,7 @@ def test_workflow_developer_and_run_flow():
     setup_text = delta_text(app, before)
     check((app.state.pending_workflow_run or {}).get("stage") == "execution_mode",
           "Workflow Run without --execution opens Execution control")
-    check("Continuous" in setup_text and "Step debug" in setup_text,
+    check("连续执行" in setup_text and "单步调试" in setup_text,
           "Execution control presents continuous and step-debug choices")
     check("workflow.invocation" not in setup_text,
           "Workflow setup does not start an Invocation before mode and prompt are accepted")
@@ -467,18 +497,22 @@ def test_object_picker_switch_and_duplicate_resolution():
 
     select_new_agent(app, "proposal_writer")
     select_new_agent(app, "proposal_reviewer")
+    # doc 14 K5：list = 纯展示（不进 picker）；switch 才进选择
     app.dispatch("list")
-    check(app.state.pending_object_picker is not None
+    check(app.state.pending_object_picker is None
           and app._prompt_label() == "Node(proposal_reviewer)",
-          "Agent object-page list opens a switch Picker and keeps the Agent prompt")
+          "Agent list 纯展示当前节点，不开 picker")
+    app.dispatch("switch")
+    check(app.state.pending_object_picker is not None,
+          "Agent switch 打开选择 Picker")
     app.dispatch("proposal_writer")
     check(app.state.current_page == "Node" and app.state.current_node == "proposal_writer",
-          "Agent list selection switches directly to the selected Agent")
-    app.dispatch("list")
+          "switch 选择直接切到目标 Agent")
+    app.dispatch("switch")
     app.dispatch("esc")
     check(app.state.current_scope == "page" and app.state.current_page == "Node"
           and app.state.current_node == "proposal_writer",
-          "Agent list Esc retains the current Agent object page")
+          "switch Esc 保留当前 Agent 对象页")
 
     # Object pages no longer accept `new`; creating a duplicate happens via /agent → New.
     before = len(app.stream.messages)

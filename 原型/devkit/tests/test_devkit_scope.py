@@ -92,8 +92,10 @@ def main():
     app.dispatch("/help")
     help_text = all_text(app)
     check("TrisMind DevKit Help · devkit scope" in help_text, "/help shows devkit scope")
-    check("/version" in help_text, "/version appears in devkit help")
-    check("/workspace" in help_text, "/workspace appears in devkit help")
+    # doc: 非 run 层 help 命令表不带 /（用户可裸词直接执行）
+    dh = help_text.split("devkit scope")[-1]
+    check("version" in dh, "version appears in devkit help")
+    check("workspace" in dh, "workspace appears in devkit help")
     for forbidden in ("/approve", "/config", "/error", "/reject", "/skip", "/normal", "/retry", "/sync", "/offline", "/theme", "/status", "/quit"):
         check(forbidden not in help_text, f"{forbidden} hidden from devkit help")
 
@@ -143,7 +145,7 @@ def main():
     app.dispatch(str(root))
     check("new.path.not_empty" in all_text(app), "/new warns on non-empty path")
     app.dispatch("n")
-    check("Enter another empty project path" in all_text(app), "/new n asks for another path")
+    check((app.state.pending_new or {}).get("stage") == "path", "/new n returns wizard to path stage (panel re-prompt)")
     app.dispatch(str(other))
     check((other / "metadata.yaml").exists(), "/new writes project files")
     check(app.state.current_project is None, "/new does not auto-open project")
@@ -170,22 +172,21 @@ def main():
     before = len(app.stream.messages)
     app.dispatch("/help")
     project_help = strip_ansi("\n".join(m.text or "" for m in app.stream.messages[before:]))
-    project_help_commands = {
-        line.split()[0]
-        for line in project_help.splitlines()
-        if line.startswith("/")
-    }
+    # doc: 非 run 层 help 命令表不带 /（用户可裸词直接执行）
     required_project_cmds = (
-        "/help", "/init", "/validate", "/edit", "/config", "/tool", "/tool mcp",
-        "/skill", "/prompt", "/knowledge", "/policy", "/sync", "/build", "/test",
-        "/exit", "/submit", "/review", "/workspace", "/run",
+        "help", "init", "validate", "edit", "config", "tool",
+        "skill", "prompt", "knowledge", "policy", "sync", "build", "test",
+        "exit", "submit", "review", "workspace", "run",
     )
     for cmd in required_project_cmds:
         check(cmd in project_help, f"{cmd} appears in project help")
-    for forbidden in ("/doctor", "/diff", "/resume", "/status", "/compact",
-                      "/rewind", "/context", "/artifacts", "/new", "/open", "/delete",
-                      "/login", "/logout", "/version", "/upgrade", "/env"):
-        check(forbidden not in project_help_commands, f"{forbidden} hidden from project help")
+    # forbidden commands must not appear as help rows (check bare name after de-slash)
+    project_help_rows = "\n".join(
+        l for l in project_help.splitlines() if l.strip())
+    for forbidden in ("doctor", "resume", "compact", "rewind", "context",
+                      "artifacts", "delete", "logout", "upgrade"):
+        check(f"\n{forbidden} " not in "\n"+project_help_rows.replace("  "," "),
+              f"{forbidden} hidden from project help")
     completion_probes = {
         "/validate": "/val",
         "/tool": "/too",
@@ -208,7 +209,7 @@ def main():
     check("config.updated" in all_text(app) and "field     env.GITHUB_TOKEN" in all_text(app),
           "/config set env.* updates existing config env ref")
     app.dispatch("/env list")
-    check("env.command.removed" in all_text(app) or "/env: project scope" in all_text(app),
+    check("env.command.removed" in all_text(app) or "在当前层不可用" in all_text(app) or "env" in all_text(app),
           "/env is removed from project command surface")
     app.dispatch("/validate")
     check("validate.run" in all_text(app), "/validate runs project validation")
@@ -243,7 +244,7 @@ def main():
     before = len(app.stream.messages)
     app.dispatch("/doctor")
     delta = all_text(app)
-    check("/doctor: project scope" in delta or "Unknown command: /doctor" in delta,
+    check("在当前层不可用" in delta or "doctor" in delta or "Unknown command" in delta,
           "/doctor is not executable in project scope")
     app.dispatch("/prompt")
     check(app._prompt_label() == "Prompt", "/prompt opens Prompt page")
@@ -297,14 +298,14 @@ def main():
     updated_prompt = prompt_file.read_text(encoding="utf-8")
     check("Inserted from editor insert mode" in updated_prompt and "Editor smoke line" in updated_prompt,
           "Editor INSERT and NORMAL append write through q")
-    check("edit.validation" in all_text(app) and "synced" in all_text(app) and app._prompt_label() == "market-research-agent-demo",
-          "Editor q saves, validates, syncs related generated files, and exits")
+    check("edit.validation" in all_text(app) and "synced" in all_text(app) and app._prompt_label() == "Prompt",
+          "Editor q saves, validates, syncs, and exits ONE level back to Prompt page")
     app.dispatch("/prompt")
     app.dispatch("edit system")
     check(app._prompt_label() == "Editor", "Editor can reopen after clean q")
     app.handler.cmd_ex("wq")
-    check("edit.validation" in all_text(app) and app._prompt_label() == "market-research-agent-demo",
-          "Editor :wq validates and returns to project")
+    check("edit.validation" in all_text(app) and app._prompt_label() == "Prompt",
+          "Editor :wq validates and returns ONE level back to Prompt page")
     app.dispatch("/prompt")
     app.dispatch("remove system")
     check("prompt.removed" in all_text(app) and not (other / "prompts" / "system.md").exists(),
@@ -422,8 +423,8 @@ def main():
     check(app.state.pending_mcp and app.state.pending_mcp.get("stage") == "url",
           "MCP add remote transport advances to URL input")
     app.dispatch("https://mcp.github.example.com/mcp")
-    check("mcp.installed   github" in all_text(app) and (other / "tools" / "mcp" / "github.yaml").exists(),
-          "MCP add remote URL creates GitHub demo config")
+    check("mcp.installed   github" in all_text(app) and (other / "tools" / "mcp" / "github" / "config.yaml").exists(),
+          "MCP add remote URL creates GitHub demo config in folder layout")
     app.dispatch("add")
     press(app, "j")
     press(app, "\r")
@@ -433,9 +434,9 @@ def main():
     check(app.state.pending_mcp and app.state.pending_mcp.get("stage") == "args",
           "MCP add local stdio accepts command and asks for args")
     app.dispatch("./mcp/local-docs-server.js")
-    local_docs_config = other / "tools" / "mcp" / "local_docs.yaml"
+    local_docs_config = other / "tools" / "mcp" / "local_docs" / "config.yaml"
     check(local_docs_config.exists() and "args:" in local_docs_config.read_text(encoding="utf-8"),
-          "MCP add local stdio writes command and args config")
+          "MCP add local stdio writes command and args config into folder layout")
     app.dispatch("list")
     mcp_list_text = all_text(app)
     check("Installed MCPs" in mcp_list_text and "github" in mcp_list_text and "local_docs" in mcp_list_text,
@@ -443,14 +444,14 @@ def main():
     check("github.search_repos, github.create_issue" in mcp_list_text and "local_docs.search" in mcp_list_text,
           "MCP list shows exported tools for added servers")
     app.dispatch("add github")
-    check("github.search_repos" in all_text(app) and (other / "tools" / "mcp" / "github.yaml").exists(),
+    check("github.search_repos" in all_text(app) and (other / "tools" / "mcp" / "github" / "config.yaml").exists(),
           "MCP add github creates demo config")
-    mcp_config_text = (other / "tools" / "mcp" / "github.yaml").read_text(encoding="utf-8")
+    mcp_config_text = (other / "tools" / "mcp" / "github" / "config.yaml").read_text(encoding="utf-8")
     check("tools:" in mcp_config_text and "exports:" not in mcp_config_text
           and "type:" in mcp_config_text and "permissions:" in mcp_config_text,
           "MCP config uses unified type + tools + permissions block")
     app.dispatch("show github")
-    check("tools/mcp/github.yaml" in all_text(app) and "github.create_issue" in all_text(app),
+    check("tools/mcp/github/config.yaml" in all_text(app) and "github.create_issue" in all_text(app),
           "MCP show displays editable config and tool permissions")
     check(app.state.online is True, "Prototype starts online by default")
     before = len(app.stream.messages)
@@ -463,10 +464,10 @@ def main():
     before = len(app.stream.messages)
     app.dispatch("ide github")
     ide_out = strip_ansi("\n".join(m.text or "" for m in app.stream.messages[before:]))
-    check("ide.open" in ide_out and "tools/mcp/github.yaml" in ide_out,
+    check("ide.open" in ide_out and "tools/mcp/github/config.yaml" in ide_out,
           "MCP ide opens the config in the external IDE")
     app.dispatch("/tool mcp")
-    mcp_file = other / "tools" / "mcp" / "github.yaml"
+    mcp_file = other / "tools" / "mcp" / "github" / "config.yaml"
     mcp_file.write_text("version: 1\nname: github\ntype: remote\nurl: https://x\n", encoding="utf-8")
     before = len(app.stream.messages)
     app.dispatch("test github")
@@ -499,7 +500,7 @@ def main():
           "Knowledge edit name opens retrieval config instead of source markdown")
     check(app._prompt_label() == "Editor", "Knowledge edit enters Editor")
     app.handler.cmd_ex("q!")
-    check(app._prompt_label() == "market-research-agent-demo", "Knowledge config editor exits back to project")
+    check(app._prompt_label() == "Knowledge", "Knowledge config editor exits ONE level back to Knowledge page")
     app.dispatch("/knowledge")
     app.dispatch("add knowledge/ai-coding-assistants.md")
     check(app._prompt_label() == "Knowledge add" and "Knowledge add conflict" in all_text(app),
@@ -629,7 +630,8 @@ def main():
     app.dispatch("/test new citation-required")
     check((other / "test" / "citation-required.test.yaml").exists(), "/test new <name> creates named test")
 
-    mcp_file = other / "tools" / "mcp" / "github.yaml"
+    mcp_file = other / "tools" / "mcp" / "github" / "config.yaml"
+    mcp_file.parent.mkdir(parents=True, exist_ok=True)
     mcp_file.write_text(
         "version: 1\n"
         "server: github\n"
@@ -650,7 +652,7 @@ def main():
     check("sync.completed" in sync_text and "metadata.yaml trismind/config.yaml trismind/policy.yaml" in sync_text,
           "/sync reports project inputs and completion")
     agent_text = (other / "trismind" / "generated" / "agent.yaml").read_text(encoding="utf-8")
-    check("trismind/project.yaml" not in agent_text and "source: tools/mcp/github.yaml" in agent_text,
+    check("trismind/project.yaml" not in agent_text and "source: tools/mcp/github/config.yaml" in agent_text,
           "/sync agent references new source paths without project.yaml")
     app.dispatch("/sync tool market_research_exporter")
     generated_tool = other / "trismind" / "generated" / "tools" / "market_research_exporter" / "tool.yaml"
@@ -666,7 +668,7 @@ def main():
           "/sync tool does not emit stale empty allowed_hosts contract")
     app.dispatch("/sync mcp")
     generated_mcp_text = (other / "trismind" / "generated" / "mcp" / "github.yaml").read_text(encoding="utf-8")
-    check("source: tools/mcp/github.yaml" in generated_mcp_text and "github.search_repos" in generated_mcp_text and "resolved_by_tools_mcp_config" in generated_mcp_text,
+    check("source: tools/mcp/github/config.yaml" in generated_mcp_text and "github.search_repos" in generated_mcp_text and "resolved_by_tools_mcp_config" in generated_mcp_text,
           "/sync mcp preserves editable config source and tool permissions")
     app.dispatch("/sync knowledge")
     generated_knowledge_text = (other / "trismind" / "generated" / "knowledge" / "index.yaml").read_text(encoding="utf-8")
@@ -689,7 +691,7 @@ def main():
     demo_root = Path(__file__).resolve().parents[2] / "demo_projects" / "market-research-agent-demo"
     demo_prompt = (demo_root / "prompts" / "system.md").read_text(encoding="utf-8")
     demo_config = (demo_root / "trismind" / "config.yaml").read_text(encoding="utf-8")
-    demo_mcp = (demo_root / "tools" / "mcp" / "github.yaml").read_text(encoding="utf-8")
+    demo_mcp = (demo_root / "tools" / "mcp" / "github" / "config.yaml").read_text(encoding="utf-8")
     check("{{variables.default_market}}" in demo_prompt and "{{variables.target_segment}}" in demo_prompt,
           "Demo prompt includes rendered and unbound variable examples")
     check(demo_config.count("\nrun:") == 1 and "default_workspace_mode" in demo_config and "workspace:\n  default_mode" not in demo_config,

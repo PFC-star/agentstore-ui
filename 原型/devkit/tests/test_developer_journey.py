@@ -70,7 +70,7 @@ def test_j1_create_resources_prompt_doctor():
     check("/run" in project_suggestions, "project scope 下 /run 出现在补全")
     app.dispatch("/help")
     project_help = all_text(app)
-    check("scope: project" in project_help and "/run" in project_help, "project scope help 显示 /run")
+    check("scope: project" in project_help and "run" in project_help, "project scope help 显示 run（去 /）")
     check(app.state.workspace_mode == "versioned", "默认 workspace mode=versioned")
     for rel in ("metadata.yaml", "trismind/project.yaml", "trismind/policy.yaml", "trismind/config.yaml"):
         check(os.path.exists(os.path.join(root, rel)), f"生成 {rel}")
@@ -103,7 +103,7 @@ def test_j1_create_resources_prompt_doctor():
         "knowledge/vendor-notes/cursor.md",
         "tools/market_research_exporter/tool.py",
         "tools/market_research_exporter/README.md",
-        "tools/mcp/github.yaml",
+        "tools/mcp/github/config.yaml",
         "trismind/generated/tools/market_research_exporter/tool.yaml",
     ):
         check(os.path.exists(os.path.join(root, rel)), f"full demo 生成 {rel}")
@@ -228,8 +228,8 @@ def test_j3_mcp_approval_auth():
     txt = all_text(app)
     check("mcp.discover" in txt and "mcp.installed" in txt and "remote HTTP" in txt and "local stdio" in txt,
           "/tool mcp add 展示 HTTP/stdio 来源")
-    check(os.path.exists(os.path.join(app.state.project_path, "tools", "mcp", "github.yaml")),
-          "/tool mcp add 写 tools/mcp/github.yaml")
+    check(os.path.exists(os.path.join(app.state.project_path, "tools", "mcp", "github", "config.yaml")),
+          "/tool mcp add 写 tools/mcp/github/config.yaml")
     app.dispatch("/sync mcp")
     check(os.path.exists(os.path.join(app.state.project_path, "trismind", "generated", "mcp", "github.yaml")),
           "/sync mcp 从 tools/mcp 生成 generated mcp")

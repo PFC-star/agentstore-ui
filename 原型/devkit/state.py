@@ -46,6 +46,7 @@ class AppState:
     automatic_plan_control: str = "locked" # restored after a one-shot specialized Workflow
     run_structure: str = "automatic"      # automatic / specialized
     selected_workflow: Optional[str] = None # one-shot fixed Workflow for specialized first turn
+    selected_workflow_desc: str = ""        # 当前 workflow 的 description 概要（下方状态区渲染，K4）
     approval_behavior: str = "confirm"    # auto / confirm / all
     capability_tier: str = "auto"         # basic / advanced / auto
     run_mode_source: str = "run setup"    # run setup / explicit /run flags / explicit /mode
@@ -54,6 +55,7 @@ class AppState:
     plan_phase: str = ""                  # requirement / design / task
     run_turn: int = 0
     run_todos: List[Dict[str, Any]] = field(default_factory=list)  # doc 14 底部 Todo strip
+    session_requirements: Dict[str, Any] = field(default_factory=dict)  # 已确认需求事实
     auto_approved: List[str] = field(default_factory=list)  # 本会话自动放行的工具
     pending_new: Optional[Dict[str, Any]] = None             # line-based /new wizard block
     pending_init: Optional[Dict[str, Any]] = None            # project init/repair wizard block
@@ -69,6 +71,7 @@ class AppState:
     pending_node_run: Optional[Dict[str, Any]] = None       # isolated Subagent run interaction
     pending_workflow_run: Optional[Dict[str, Any]] = None    # Workflow run/debug controls
     pending_requirement: Optional[Dict[str, Any]] = None     # doc 14 问卷式 Requirement 面板
+    pending_open_picker: Optional[Dict[str, Any]] = None      # doc 14 L1：open 项目选择（交互区 footer）
     current_page: str = "Project"
     current_scope: str = "project"          # project / page / run
 
@@ -110,14 +113,22 @@ class AppState:
         except Exception:
             pass
 
+    # 不持久化的瞬态运行字段（doc 14：重启后不得残留旧瀑布流/Todo/等待面板）
+    _TRANSIENT = {"run_todos", "session_requirements", "pending_requirement",
+                  "pending_mode", "pending_object_picker", "pending_node_run",
+                  "pending_workflow_run", "run_state", "plan_phase"}
+
     @classmethod
     def load(cls):
         if STATE_FILE.exists():
             try:
                 data = json.loads(STATE_FILE.read_text())
                 allowed = {f.name for f in cls.__dataclass_fields__.values()}
-                data = {k: v for k, v in data.items() if k in allowed}
-                return cls(**data)
+                data = {k: v for k, v in data.items()
+                        if k in allowed and k not in cls._TRANSIENT}
+                inst = cls(**data)
+                inst.run_state = "idle"   # 重启回到干净空闲态
+                return inst
             except Exception:
                 pass
         return cls()

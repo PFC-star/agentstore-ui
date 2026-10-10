@@ -1,3 +1,9 @@
-city,nights,avg_hotel_usd
-Tokyo,3,220
-Kyoto,3,190
+city,nights,avg_hotel_usd,avg_hotel_cny,flight_cny_per_person,local_transport_cny_per_day,meals_cny_per_day,activities_cny_per_day,season_peak_surcharge_pct
+Tokyo,3,220,1540,4500,300,500,600,30
+Tokyo,5,220,1540,4500,300,500,600,30
+Kyoto,2,190,1330,0,200,400,500,0
+Kyoto,3,190,1330,0,200,400,500,15
+Osaka,2,180,1260,0,250,450,550,10
+Hakone,1,280,1960,0,150,600,800,20
+Nikko,1,200,1400,0,200,400,600,0
+Kamakura,1,160,1120,0,150,350,400,0

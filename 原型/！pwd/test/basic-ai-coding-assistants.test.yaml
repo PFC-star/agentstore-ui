@@ -1,5 +1,0 @@
-id: basic-ai-coding-assistants
-prompt: Build an AI coding assistants market report.
-assertions:
-  - type: file_exists
-    path: workspace/output/reports/ai-coding-assistants.md

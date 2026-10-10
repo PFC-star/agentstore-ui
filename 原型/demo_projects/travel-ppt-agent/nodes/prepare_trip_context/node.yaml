@@ -11,6 +11,8 @@ skills:
   - ref: source_aware_writing
 tools:
   - ref: web_search
+  - ref: research_planner
+  - ref: market_research_exporter
   - source: tools/parse_documents/tool.py
 knowledge:
   - ref: travel_proposal_method

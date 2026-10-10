@@ -1,5 +1,0 @@
-id: pricing-csv
-assertions:
-  - type: csv_has_columns
-    path: workspace/output/data/pricing.csv
-    columns: [vendor, plan, price]

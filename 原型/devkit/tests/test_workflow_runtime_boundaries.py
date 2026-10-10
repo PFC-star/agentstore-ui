@@ -280,11 +280,29 @@ def test_debug_stop_records_cancelled_turn_and_handoff():
     )
 
 
+def test_bundled_demo_exposes_workflow_mode():
+    print("\n[TEST] 打开 bundled demo（travel-ppt-agent）恢复专项处理 workflow 模式")
+    import io, contextlib
+    from devkit.app import DevKitApp
+    if STATE_FILE.exists():
+        STATE_FILE.unlink()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        app = DevKitApp()
+        app.dispatch("/open travel-ppt-agent")
+    ids = app.handler._specialized_workflow_ids()
+    cycle = app.handler._mode_cycle()
+    check(cycle[0] == "auto", "模式循环以 auto 打头")
+    check(len(ids) >= 1, "至少有一个专项 workflow（专项处理模式回归）")
+    check("deck_production" in ids, "deck_production 专项 workflow 可切入")
+
+
 def main():
     print("=" * 72)
     print("Workflow runtime boundary checks")
     print("=" * 72)
     test_specialized_registry_filters_invalid_and_stale_sources()
+    test_bundled_demo_exposes_workflow_mode()
     test_duplicate_agent_steps_keep_step_identity()
     test_readonly_workspace_blocks_before_invocation()
     test_debug_stop_records_cancelled_turn_and_handoff()

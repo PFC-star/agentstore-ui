@@ -131,13 +131,18 @@ def test_app_render_uses_run_only_footer():
 
     app.state.run_state = "waiting_prompt"
     app.state.current_session = "sess_01"
+    app.state.current_scope = "run"
     with patch("devkit.app.shutil.get_terminal_size", return_value=os.terminal_size((50, 12))):
         with contextlib.redirect_stdout(io.StringIO()):
             app.render()
     inside = plain(app.last_frame.lines)
     check(any("-- INSERT --" in line for line in inside[-4:-1]) is False,
           "doc 14：Run 内不再常驻 secondary statusbar")
-    check(inside[-1].startswith("run:sess_01"), "Run input remains on the final row with mode chip")
+    # I1：底部三行角标区——输入行在倒数第 2 行，最后一行是 mode chip
+    check(any(line.startswith("run:sess_01") for line in inside[-3:]),
+          "Run input 出现在底部三行角标区")
+    check("Shift+Tab" in inside[-1] or "auto" in inside[-1],
+          "最后一行是 mode chip（模式/切换提示）")
 
 
 def test_app_page_scroll_changes_only_viewport():

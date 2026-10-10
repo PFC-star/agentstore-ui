@@ -1,9 +1,0 @@
-version: 1
-default: auto_permissions
-capability_permissions:
-  workspace.read: auto_permissions
-  workspace.write: user_confirm
-  web.read: auto_permissions
-  external.delete: deny
-network:
-  default: auto_permissions

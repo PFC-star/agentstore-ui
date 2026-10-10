@@ -52,7 +52,8 @@ def test_skill_call_collapsed():
     out = strip_ansi(render_op(op))
     show("skill_call collapsed", render_op(op))
 
-    check("✓ skill_call" in out, "折叠态符号位显示状态符号 ✓")
+    check("▸ skill_call" in out, "行首统一展开箭头 ▸（J5）")
+    check("✓" in out and out.rstrip().endswith("s"), "状态符号 ✓ 与耗时放行末（J5）")
     check("research_planner" not in out, "折叠态不显示 summary 参数（doc 14）")
     check("1.8s" in out, "显示 duration 1.8s")
     check("├─" not in out, "折叠态不显示树状内容")
@@ -79,7 +80,7 @@ def test_mcp_tool_call_error():
     out = strip_ansi(render_op(op))
     show("mcp tool_call error collapsed", render_op(op))
 
-    check("✗ tool.mcp.github.create_issue" in out, "显示 ✗ 失败符号")
+    check("tool.mcp.github.create_issue" in out and "✗" in out, "显示 ✗ 失败符号（行末）")
     check("CONNECTION_REQUIRED" in out, "折叠态显示 fix_hint 根因")
     check("/tool mcp auth github" in out, "折叠态显示修复建议")
 
@@ -114,7 +115,7 @@ def test_approval_required():
     op = op_builders.build_approval_required()
     out = strip_ansi(render_op(op))
     show("approval.required collapsed", render_op(op))
-    check("⏸ approval.required" in out, "显示 ⏸ 等待符号")
+    check("approval.required" in out and "⏸" in out, "显示 ⏸ 等待符号（行末）")
     check("Approval ▸" in out and "no default selection" in out, "折叠态显示选择面板提示")
 
     op.expanded = True

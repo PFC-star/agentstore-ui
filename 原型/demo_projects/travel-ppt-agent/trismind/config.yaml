@@ -1,26 +1,40 @@
-# 项目运行默认值（doc12 §9.1）
-version: 1
-variables:
-  project.name: travel-ppt-agent
-  project.display_name: Travel Proposal PPT Agent
-  report_language: zh
-model_tiers:
-  # Node model.capability 档位 → 具体模型（/sync 时解析）
-  fast:     {provider: anthropic, id: claude-haiku-4-5,  max_output_tokens: 4000}
-  normal:   {provider: anthropic, id: claude-sonnet-4-6, max_output_tokens: 8000}
-  advanced: {provider: anthropic, id: claude-opus-4-8,   max_output_tokens: 16000}
-main_agent:
-  model:
-    provider: anthropic
-    id: claude-opus-4-8
-    parameters:
-      temperature: 0.3
-automatic:
-  budget:
-    max_tokens: 240000
-    max_cost: 18.0
-  max_requirement_rounds: 2
-run:
+
+schema_version: 0.4
+
+metadata:
+  name: "travel-ppt-agent"
+  display_name: "旅游客户提案 PPT Agent"
+  description: "从客户材料与预算出发，自动生成 12 页可编辑旅游提案 PPT，含来源审核与品牌合规。"
+  long_description: 
+    "一站式旅游提案自动化 Agent：解析客户 PDF/Excel 材料，联网核验交通安全信息，
+    基于品牌模板生成 12 页中文可编辑 PPTX 提案，并完成布局/引用/预算/品牌四维审核。
+    支持全量生产、单页优化、资料预处理三种 Workflow 模式。"
+
+
+variables: # 一些全局变量，通过variables.xxx的方式引用，也可以自己新建一个这种，反正这个是个配置文件
+  default_market: AI coding assistants
+  default_region: US
+  default_competitors:
+    - Cursor
+    - GitHub Copilot
+    - Claude Code
+    - Windsurf
+  report_language: en
+  output_format: markdown_table_csv_evidence
+  citation_required: true
+  pricing_currency: USD
+  
+  GITHUB_TOKEN: skXXX
+  BING_API_KEY: APIXXXX
+
+run: # 有一些是必须的，有一些是可以缺省走默认值的
+  recommend_work_mode:
   default_plan_control: none
   default_capability_tier: auto
   default_workspace_mode: versioned
+  limits:
+    max_duration: 30m
+    max_tool_calls: 50
+    max_budget:1000
+
+ 

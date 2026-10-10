@@ -23,93 +23,30 @@ def _dim(s):
 
 
 def render_topbar(state, width: int = None) -> str:
+    """精简 Topbar（doc 14 I1）：单行身份 + 在线/账号；ctx%/cost/模式挪到底部三行角标区。"""
     w = width or _tw()
 
-    # ── Line 1: identity ──────────────────────────────────────────
-    p1 = f"{Color.cyan()}{Style.BOLD}TrisMind DevKit{Style.RESET}"
-
+    p1 = f"{Color.teal()}{Style.BOLD}TrisMind{Style.RESET} {Color.sky()}{Style.BOLD}DevKit{Style.RESET}"
     if state.current_project:
         p1 += f" {Color.gray()}·{Style.RESET} {Style.BOLD}{state.current_project}{Style.RESET}"
     else:
-        p1 += f" {Color.gray()}·{Style.RESET} {_dim('no project')}"
-
+        p1 += f" {Color.gray()}·{Style.RESET} {_dim('未打开项目')}"
     if state.current_session:
         p1 += f" {Color.gray()}·{Style.RESET} {_dim(state.current_session)}"
-
     if state.current_workspace:
-        p1 += f" {Color.gray()}·{Style.RESET} {_dim(state.current_workspace)}{_dim('(' + state.workspace_mode + ')')}"
+        p1 += f" {Color.gray()}·{Style.RESET} {_dim(state.current_workspace)}"
 
-    # ── Line 2: status ────────────────────────────────────────────
-    parts2 = []
-
-    # Online/Offline
+    # 右侧：在线状态 + 账号（精简，其余挪底部）
     if state.online:
-        parts2.append(f"{Color.green()}Online{Style.RESET}")
+        online = f"{Color.green()}在线{Style.RESET}"
     else:
-        parts2.append(f"{Color.red()}{Style.BOLD}Offline{Style.RESET}")
+        online = f"{Color.red()}{Style.BOLD}离线{Style.RESET}"
+    acct = state.account or "未登录"
+    right = f"{online}  {Color.gray()}·{Style.RESET}  {_dim(acct)}"
 
-    # Account
-    if state.account:
-        acct = state.account if state.online else f"{state.account} (cached)"
-        parts2.append(acct)
-    else:
-        parts2.append(_dim("not logged in"))
-
-    # IDE
-    if getattr(state, 'ide_name', None):
-        parts2.append(f"{Color.cyan()}IDE: {state.ide_name} ✓{Style.RESET}")
-    else:
-        parts2.append(_dim("IDE: —"))
-
-    # ctx%
-    ctx = state.session_ctx
-    parts2.append(f"{ctx_color(ctx)}ctx {ctx}%{Style.RESET}")
-
-    # cost
-    cost = state.session_cost
-    parts2.append(f"{_dim('$')}{cost:.2f}")
-
-    # doc 14：模式（auto/specialized）不在 Topbar，只在 Inputbar 角标显示。
-    plan_colors = {
-        "none":     Color.gray(),
-        "locked":   Color.blue(),
-        "editable": Color.yellow(),
-    }
-    pc_color = plan_colors.get(state.plan_control, Color.gray())
-    parts2.append(f"{pc_color}plan:{state.plan_control}{Style.RESET}")
-
-    approval = getattr(state, "approval_behavior", "confirm")
-    approval_colors = {
-        "auto": Color.green(),
-        "confirm": Color.yellow(),
-        "all": Color.magenta(),
-    }
-    approval_color = approval_colors.get(approval, Color.gray())
-    parts2.append(f"{approval_color}approval:{approval}{Style.RESET}")
-
-    capability = getattr(state, "capability_tier", "auto") or "auto"
-    capability_colors = {
-        "basic": Color.green(),
-        "advanced": Color.magenta(),
-        "auto": Color.cyan(),
-    }
-    capability_color = capability_colors.get(capability, Color.gray())
-    parts2.append(f"{capability_color}capability:{capability}{Style.RESET}")
-
-    # review badge (if any)
-    if getattr(state, 'review_status', None):
-        badge_colors = {
-            "pending_review": Color.yellow(),
-            "pending":        Color.yellow(),
-            "in_queue":       Color.yellow(),
-            "in_review":      Color.cyan(),
-            "changes_requested": Color.red(),
-            "approved":       Color.green(),
-        }
-        bc = badge_colors.get(state.review_status, Color.gray())
-        parts2.append(f"{bc}review:{state.review_status}{Style.RESET}")
-
-    p2 = f"  {Color.gray()}·{Style.RESET}  ".join(parts2)
-
+    from ..style import visible_width
+    gap = max(1, w - visible_width(p1) - visible_width(right))
+    line = f"{p1}{' ' * gap}{right}"
     sep = f"{Color.gray()}{'─' * w}{Style.RESET}"
-    return f"{p1}\n{p2}\n{sep}"
+    return f"{line}\n{sep}"
+

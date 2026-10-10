@@ -104,6 +104,31 @@ class Color:
     def magenta() -> str:
         return _truecolor(0xc0, 0x84, 0xfc) or Style.MAGENTA
 
+    # ---- 更丰富的点缀色（参考 Claude Code / Codex CLI 调色板）----
+    @staticmethod
+    def teal() -> str:          # 青绿：node / 次要强调
+        return _truecolor(0x2d, 0xd4, 0xbf) or Style.CYAN
+
+    @staticmethod
+    def pink() -> str:          # 粉：交互面板标题
+        return _truecolor(0xf4, 0x72, 0xb6) or Style.MAGENTA
+
+    @staticmethod
+    def lavender() -> str:      # 淡紫：workflow / 专项
+        return _truecolor(0xa7, 0x8b, 0xfa) or Style.MAGENTA
+
+    @staticmethod
+    def amber() -> str:         # 琥珀：进行中 / 高亮
+        return _truecolor(0xf5, 0x9e, 0x0b) or Style.YELLOW
+
+    @staticmethod
+    def sky() -> str:           # 天蓝：step 标题
+        return _truecolor(0x38, 0xbd, 0xf8) or Style.BLUE
+
+    @staticmethod
+    def mint() -> str:          # 薄荷：成功强调
+        return _truecolor(0x6e, 0xe7, 0xb7) or Style.GREEN
+
 
 def ctx_color(pct: int) -> str:
     """ctx% 色彩阈值（§2.1 精确定义）。"""
