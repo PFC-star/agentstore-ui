@@ -1,0 +1,40 @@
+TrisMind DevKit · 未打开项目                                                                  在线  ·  alice@example.com
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[13:31:33] ✗  Already logged in
+  account=alice@example.com
+
+  Try:
+    /logout  sign out
+
+devkit ▸ help
+
+TrisMind DevKit Help · devkit scope
+
+Command    Usage                         Description
+────────────────────────────────────────────────────────────────
+login      login                         Sign in to developer account
+logout     logout                        Clear local account session
+new        new                           Create a local Agent project through the wizard
+open       open [project|path]           Open a recent project or project path
+delete     delete project <name>         Remove project from DevKit recent/current context
+workspace  workspace list|init|show|delete Manage global workspace records
+version    version                       Show DevKit and Agent Core versions
+upgrade    upgrade devkit|agent-core     Check and install updates
+help       help                          Show commands for current scope
+exit       exit                          Exit DevKit
+
+Examples:
+  /new
+  /open market-research-agent-demo
+  /delete project market-research-agent-demo
+  /workspace init versioned
+  /upgrade devkit
+
+Run /help in a project to see project commands.
+
+devkit ▸ version
+
+DevKit v0.4.0
+Agent Core v0.8.4
+
+devkit ▸

@@ -112,7 +112,7 @@ def test_error_diagnosis():
     check("context" in exp, "有 context")
     check("├─ auth_event" in exp, "有 auth_event section")
     check("├─ suggested_fix" in exp, "有 suggested_fix section")
-    check("immediate" in exp and "/tool mcp auth" in exp, "有立即修复")
+    check("immediate" in exp and "/tool mcp connect" in exp, "有立即修复")
     check("alternative" in exp, "有备用方案")
     check("docs" in exp and "http" in exp, "有文档链接")
 

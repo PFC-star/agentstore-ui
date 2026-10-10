@@ -1,0 +1,99 @@
+{
+  "area": "DevKit 开发者端到端生命周期 + 两个 demo 实证（init → 配 prompt/tool/skill/knowledge/policy → test → run 调试 → build 打包 → 交付；sync/build 产物；Prompt+Workflow 混合编排）",
+  "summary": "DevKit 是一个文档+原型仓库，核心是一个 REPL 式 CLI（原型在 原型/devkit/，命令集中在 commands/handlers.py，13878 行）。开发者旅程是作用域化的：devkit ▸（项目外）→ 项目层 ▸ → 资源页（Prompt/Knowledge/Skill/Tool/MCP/Workspace/Node/Workflow）→ run:<session> ▸ → Editor ▸。规范主线是《devkit产品交互设计.md》§23（从零跑通 market-research-agent，6047-10292 行）：/new 选模板落盘源文件 → /edit 各源 → /skill /tool /knowledge /mcp /policy 配装配 → /sync 把开发者源编译成只读 trismind/generated/** → /build 校验+同步+发现测试+打 zip 和 manifest.yaml → /test（回归）→ /run（Waterfall 调试）→ /submit 发布。关键语义边界：开发者只编辑「源」（metadata.yaml、trismind/config.yaml、trismind/policy.yaml、prompts/、knowledge/、skills/、tools/、tools/mcp/、nodes/、workflows/），trismind/generated/** 一律只读由 /sync 或 /build 生成。两个 demo 分别演示「单 Agent 全配置面」（market-research）与「多 Node + 固定 Workflow 混合编排」（travel-ppt）。Prompt+Workflow 混合编排（doc 12/13）：唯一可编排单元是 Node（子 Agent），主 Agent 负责编排；两种运行模式=自动协作（主 Agent 现场生成线性 Plan）与专项处理（引擎执行固定 Workflow 的 Node 链，无 Plan）。",
+  "concepts": [
+    {
+      "name": "作用域（Scope）REPL",
+      "meaning": "CLI 按上下文分层：devkit ▸（项目外：账号/新建/打开/版本/升级）→ <project> ▸（项目层：编辑源、资源页、build/test/submit）→ 资源页 Prompt▸/Knowledge▸/Skill▸/Tool▸/MCP▸/Workspace▸/Node▸/Workflow▸ → run:<session_id> ▸（审批/计划/artifact/结束）→ Editor ▸（内置编辑器，保存先校验再回来源页）。见交互设计 §23.1 行6057-6069"
+    },
+    {
+      "name": "源文件 vs generated",
+      "meaning": "资产二分：开发者可编辑「源」= metadata.yaml、trismind/config.yaml、trismind/policy.yaml、prompts/system.md、knowledge/、skills/、tools/、tools/mcp/*.yaml、nodes/、workflows/、test/*.test.yaml；DevKit 生成的「只读」= trismind/generated/**（agent.yaml、effective_policy.yaml、mcp/<server>.yaml、tools/<name>/tool.yaml、knowledge/index.yaml、nodes/<id>.yaml、workflows/<id>.yaml）。手改 generated 会被下次 sync/build 覆盖。资产边界表见 §23.1 行6073-6087"
+    },
+    {
+      "name": "metadata.yaml",
+      "meaning": "开发者主编辑入口，只放最小产品身份（name/display_name/description/long_description/owner/license/homepage）+ assembly 指针指向 trismind/generated/agent.yaml。刻意不放 version（提交时 bump）、repository、tags/categories（SaaS 上架页维护）、inputs/outputs（随 run 变化）。demo: market-research-agent-demo/metadata.yaml"
+    },
+    {
+      "name": "trismind/config.yaml",
+      "meaning": "项目级运行配置：variables（{{variables.xxx}} 引用）、model 默认/model_tiers（fast/normal/advanced 三档解析到具体 provider+id+max_output_tokens）、auto.budget（自动协作总预算）、interaction 轮次、run 默认值、env 引用（${local_secure_store:KEY}，不放明文 secret）"
+    },
+    {
+      "name": "trismind/policy.yaml",
+      "meaning": "开发者可编辑权限策略：capability_permissions（每能力 = allow/user_confirm/deny/auto_permissions）+ network（default/allow_hosts/deny_hosts/methods/per_capability）。只控能力与网络，不控工具启用（那在 agent.yaml tools）、不控 workspace 挂载路径（run 时决定）。编译成 generated/effective_policy.yaml"
+    },
+    {
+      "name": "Node（执行 Agent / 子 Agent）",
+      "meaning": "doc12/13 的唯一可编排执行单元。源目录 nodes/<id>/node.yaml（+prompts/system|requirements|dod.md、policy、私有 skills/tools/knowledge）。独立 subagent：自带模型档、Prompt、DoD、Tool allowlist、收窄的 Policy。只能跑自身模型循环+调自身 Tool，不能调度别的 Node/Workflow。CLI 入口 /node（doc 里旧称 Agent/agent_ref，代码已统一为 Node/node_ref）"
+    },
+    {
+      "name": "Workflow",
+      "meaning": "开发者定义的 Node 标准线性串联：workflows/<id>.yaml，字段 id/name/description/budget(max_tokens+max_cost)/steps[]/specialized.enabled。每个 step 只有 name+node_ref。禁止分支/并行/join/循环/回边/递归/嵌套 workflow/step 级资源覆盖（验证器 handlers.py:11554 强制）。集合任务（如 12 页 PPT）压进 Node 的一次批量 Tool 调用，不展开成多 step"
+    },
+    {
+      "name": "主 Agent",
+      "meaning": "根级 prompts/system.md 定义，无开发者可编辑的 agent.yaml。职责：理解目标、读 generated Workflow/Node 摘要、收集需求、选自动协作或专项处理。平台固定给它装 Workflow/Plan 控制接口 + user_interaction Tool；它不直接拿文件/网络/渲染/发布 Tool（必须由执行 Node 用）"
+    },
+    {
+      "name": "自动协作 vs 专项处理",
+      "meaning": "两��� /run 模式。自动协作：主 Agent 从 generated registry 里所有被 Workflow 引用过的 Node 中选，语义合并 Requirements，生成完整线性 Plan，用户对话确认后冻结到 .trismind/sessions/<sid>/plan.yaml，切 Todo+Waterfall，可生成不可变 Revision。专项处理：选一个 specialized.enabled 的固定 Workflow，无 Plan，直接展示固定 Todo，串行执行 Node 链到完成/失败。doc12 §2 行37-45"
+    },
+    {
+      "name": "code-as-schema（Custom Tool）",
+      "meaning": "tools/<name>/tool.py 用 @tool 装饰器 + 函数签名类型注解 + TypedDict/Literal/Annotated + docstring（Args/Returns）声明契约；/sync tool 从源码解析生成 trismind/generated/tools/<name>/tool.yaml（对齐 MCP inputSchema 风格）。开发者只维护源码，不手写 schema。capabilities 只是声明，权限决策留给 policy.yaml。完整范例 market_research_exporter/tool.py"
+    },
+    {
+      "name": "manifest.yaml + build zip",
+      "meaning": "/build 的两个交付产物，落在 .trismind/builds/：manifest.yaml（version/project/inputs 源清单/generated 生成清单/tests_discovered 计数）+ <project>.zip（打包 metadata/config/policy/generated/prompts/knowledge/skills/tools/nodes/workflows/test，排除 .trismind/builds 自身）。handlers.py cmd_build:6995、_write_build_package:7099"
+    },
+    {
+      "name": "Waterfall + 分层调试",
+      "meaning": "Run 期的 Trace 可展开投影。主 Run 层级 Session→Turn→OP；Workflow 多出 Workflow Invocation→Step→Attempt→Node Invocation（doc12 §14.9 行890-919）。Step debug 在每个 Node 前暂停（Continue/Run-to-end/Re-run/Stop）。原型里 workflow 调试用地铁图 footer（_sync_debug_metro:6181，F9 toggle/F10 step/F5 continue/Shift+F5 stop）"
+    }
+  ],
+  "key_facts": [
+    "开发者旅程规范主线在 项目管理/devkit产品交互设计.md §23（6047-10292 行），子节：23.2 启动/账号/项目入口、23.3 项目源/init/config/doctor、23.4 Prompt、23.5 Knowledge、23.6 Policy、23.7 Skill、23.8 Tool、23.9 MCP、23.10 Workspace、23.11 Sync/Build/Validate、23.12 Test、23.13 Run/Waterfall、23.15 Submit/Review/恢复、23.16 收尾",
+    "init 有两条路径：项目外 devkit ▸ /new（向导：先 Project name → Template picker minimal/full/empty → Project path，落盘全部源文件，见 §23.2 行6284-6348）；项目内 /init 是交互式修复向导（handlers.py cmd_init:1327，template picker + 覆盖确认 y/n，_run_project_init:1440 按模板建目录+种子文件，已存在文件默认 keep 不覆盖）",
+    "/init full 模板建的目录：skills/ tools/ tools/mcp/ prompts/ knowledge/ knowledge/vendor-notes/ test/ workspace/output/{reports,data,evidence} .trismind/index/ trismind/generated/{tools,mcp}（handlers.py:1419-1428）；minimal 只建 test/workspace/.trismind/trismind/generated；empty 只建 .trismind/trismind/generated",
+    "/sync（handlers.py cmd_sync:7126 → _sync_generated:7180）把源编译成 generated：target=all|agent|tool|mcp|policy|knowledge。agent.yaml 汇总 name/system_prompt/knowledge.sources/skills/tools/mcp/tests/subagents/workflows/policy 指针；effective_policy.yaml 从 policy.yaml 解析 network（allow_hosts/deny_hosts/default）但 capability_permissions 是硬编码模板（7337 行，未真正从源编译）；tools/<name>/tool.yaml 从 tool.py 的 @tool+签名+docstring 生成",
+    "/sync all 额外做对象装配（cmd_sync 7155-7160）：对每个 nodes/<id> 调 _sync_node_assembly（11424，生成 generated/nodes/<id>.yaml，含 definition 原文 + resolved 解析后的 prompt/requirements/dod/policy/model档/skills/tools/knowledge），对每个 workflows/<id> 调 _sync_workflow_assembly（11576），再 _prune_generated_objects 清理残留",
+    "/build（handlers.py cmd_build:6995）五阶段：①validate source files（_build_blockers:7065 检查 metadata/config/policy/prompts 必需文件、tool.py 有无 @tool 与可运行函数、test schema 有无 name/prompt/variables、mcp config 有无 tools 块）②sync generated configs（调 _sync_generated('all', quiet=True)，再断言 agent.yaml/effective_policy.yaml/knowledge/index.yaml 存在）③test discovery（只计数不运行）④package。输出 manifest + zip",
+    "build 产物写盘：manifest = .trismind/builds/manifest.yaml（静态模板 version:1 + project + inputs 源清单 + generated 生成文件列表 + tests_discovered 计数，handlers.py:7034-7049）；package = .trismind/builds/<project>.zip（_write_build_package:7099，include_roots 含 nodes/workflows/test，排除 .trismind/builds）。实证：market-research-agent-demo/.trismind/builds/manifest.yaml 列 10 个 generated + tests_discovered:11，同目录有 market-research-agent-demo.zip",
+    "/test（handlers.py cmd_test:6751）是 UI 原型：结果全部 mock（永远 ✓ green、passed=total、failed 0、写死 1.2s）。子命令 /test list、/test --failed（_test_failed_candidates:6878 返回预设失败集）、/test --case <id>、/test new [name]（_create_test_case:6945 从模板建 test/<id>.test.yaml 并进 Editor）。测试文件只含 name/prompt/variables，无 assertions（断言由 runner+generated contract 解析，§23.12 行8834）",
+    "Custom Tool 完整范例 market_research_exporter/tool.py（206 行）：@tool(name/description/capabilities=[workspace.write,data.export]/timeout/audit_level/retryable/errors[]/params{})；export_report(records:list[ResearchRecord], output_dir, basename, format) -> ExportResult；用 TypedDict+Annotated+Literal 声明嵌套 schema，docstring Args/Returns 供解析；_safe_output_dir 强制只能写 workspace/output 下（路径逃逸校验）。生成的 generated/tools/market_research_exporter/tool.yaml 把 records 映射成 type:array/required:true 等",
+    "market-research demo 全貌（单 Agent 全配置面）：prompts/system.md（唯一 L5 system）；knowledge/ 4 文件 + ai-coding-assistants.retrieval.yaml（top_k:10/score_threshold:0.75/retrieval_mode:hybrid/rerank）；skills/ 3 个（research-planner、table-composer、full-market-research-workflow 完整范例含 agents/references/scripts/templates/assets）；tools/ 5 个 custom + tools/mcp/ 6 个 server（github/fs/weather/local_stdio/local_docs/custom_http）；test/ 11 个；workspace/output/{reports/ai-coding-assistants.md,data/pricing.csv,evidence/sources.jsonl}",
+    "travel-ppt demo 全貌（多 Node + Workflow 混合编排）：5 个 nodes（prepare_trip_context、create_deck_proposal、build_and_review_deck、optimize_target_slides、deliver_deck），每个含 node.yaml+prompts/{system,requirements,dod}.md+私有 tools/；3 个 workflows（material_prepare 1 步、deck_production 4 步、single_slide_optimize 3 步）；node.yaml 用 model.capability 三档 + skills/tools/knowledge 的 ref(共享)/source(私有) 引用",
+    "主 Agent 批量继承项目级 Tool 不复制文件：nodes/<id>/tools/main_tools.yaml，mode: whitelist|blacklist + tools 名单（实证 create_deck_proposal/tools/main_tools.yaml 白名单引 web_search/image_search/research_planner/market_research_exporter）。/sync 时展开成 ref 并入该 Node 工具集，名单里出现未注册工具会阻断校验（doc12 §14.4 行746-755）",
+    "Prompt+Workflow 混合编排 9 条核心边界（doc12 §1 行23-33）：①开发者只定义 Node+固定 Workflow ②主 Agent 身份/编排原则写根级 prompts/system.md ③自动协作可增删/替换/换序/重复已注册 Node 但不改源 ④专项首轮无 Plan 严格执行固定 Workflow ⑤Node 不能调度别的 Node/Workflow ⑥同一 Workflow Invocation 内 Node 共享累积 Context，但 Prompt/Skill/Tool/Knowledge/Policy/模型都不传递 ⑦确定性代码=Tool，Tool 前后校验/拦截/审计=Hook ⑧Requirements/DoD 是自然语言 Prompt 不是字段 Schema ⑨Node 返回普通 assistant 消息，状态/用量/Artifact 由平台记录",
+    "Node 模型三档解析：nodes/<id>/policy.yaml 或 node.yaml 用 model.capability=fast|normal|advanced，trismind/config.yaml 的 model_tiers 把每档解析成具体 provider+id+max_output_tokens（doc12 §9.3 行415-434）。实证 generated/nodes/create_deck_proposal.yaml resolved.model = {capability:advanced, provider:anthropic, id:claude-opus-4-8, max_output_tokens:16000}",
+    "Workflow Run 分层调试（doc12 §14.9）：Continuous 串行到完成/失败；Step debug 每 Node 前暂停面板 Continue step/Run to end/Re-run current step/Stop invocation（不提供 Skip）。Waterfall 层级比主 Run 多 Workflow Invocation→Step→Attempt→Node Invocation。改了源必须退出 Invocation、对象页 validate+sync 后再新建 Continuous 做整链回归",
+    "Agent/Node 隔离试跑（doc12 §14.5 行763-786）：Node ▸ run \"<prompt>\" 单次 tmp Invocation，无 Session/Workspace picker、无持久 Session、Prompt 必须作 run 参数一次性提交（模拟主 Agent 传的累积 Context）；返回普通最终消息后立即结束回 Node 页",
+    "开发者完整路径 13 步（doc12 §14.2 行665-679）：/node new → edit 源 → 配 skill/tool/knowledge → Node validate → Node sync → Node run 隔离试跑 → /workflow new+edit → Workflow agent 跳关联 Node → Workflow validate/sync → Workflow run 逐步调试 → 项目 /sync+/validate → 项目 /run 联调 → 项目 /test 固化回归"
+  ],
+  "flows": [
+    "开发者端到端旅程（§23 规范 + 代码）：[devkit ▸] /login → /new（Project name → Template picker minimal/full/empty → Project path → 落盘源文件） → /open <project> → [<project> ▸] /edit metadata|config|policy 配基础 → Prompt ▸ edit system 写 L5 系统提示 → Knowledge ▸ add/edit + retrieval.yaml → Skill ▸ new/edit/import → Tool ▸ new（@tool code-as-schema）/import → MCP ▸ edit（tools/mcp/<server>.yaml） → /policy edit 能力+网络治理 → /sync（源→generated） → /build（校验+sync+发现测试+打 zip/manifest） → /validate → /test（回归） → /run（Waterfall 调试自动协作/专项） → /submit 发布 → 收尾",
+    "sync/build 产物流：开发者源（metadata.yaml/config.yaml/policy.yaml/prompts/knowledge/skills/tools/tools/mcp/nodes/workflows/test）── /sync ──▶ trismind/generated/{agent.yaml(装配汇总), effective_policy.yaml(network 解析+capability 硬编码), mcp/<server>.yaml(仅 enabled:true 的工具暴露), tools/<name>/tool.yaml(code-as-schema), knowledge/index.yaml, nodes/<id>.yaml(definition+resolved), workflows/<id>.yaml} ── /build ──▶ .trismind/builds/{manifest.yaml(inputs+generated 清单+tests_discovered), <project>.zip(源+generated 全打包)}",
+    "自动协作运行流（doc12 §2.1/§6）：用户目标 → 主 Agent 读 generated Workflow+Node 摘要 → 选候选 Node → 语义合并根级+候选 Requirements → 一次性收集需求（默认≤2 轮，硬上限 3）→ 生成完整线性 Plan（用 config auto.budget，不累加 Workflow 预算）→ 用户对话修改+重新校验 → 确认后冻结 .trismind/sessions/<sid>/plan.yaml、切 Todo+Waterfall → 执行中按需生成不可变 Revision（supersedes 旧步，不改写历史）",
+    "专项处理运行流（doc12 §2.2）：/run 选专项 → 选 specialized.enabled 的 Workflow → 确认版本/预算/入参/固定步骤 → 建独立 Workflow Invocation → 直接展示固定 Todo（无 Plan）→ 串行执行 Node 链（每 Node 按需调 user_interaction Tool）→ 到完成或任一 Node failed/cancelled 即停 → 完成后回主 Agent（只交摘要+Artifact 引用，不自动重放、不续聊末步 Node）",
+    "Node/Workflow 校验阻断规则（doc12 §9.7 + handlers.py _validate_workflow:11481）：ID 冲突 / Prompt|Requirements|DoD|Policy|私有 source 缺失 / 私有 source 越出 Node 目录 / Node Policy 扩大项目 Policy / node_ref 不可解析（nodes/<ref>/node.yaml 不存在）/ step name 重复 / 出现 branch|parallel|join|loop|workflow_ref 禁止结构 / budget 非正 / generated 缺失或比源旧——任一命中阻断 sync 或 run",
+    "Custom Tool 生成流（code-as-schema）：开发者写 tools/<n>/tool.py（@tool 装饰器声明 name/description/capabilities/timeout/audit/retryable/errors + 函数签名类型注解 + TypedDict/Literal/Annotated + docstring Args/Returns）── /sync tool <n> ──▶ handlers 解析签名+docstring（_tool_signature_schema/_tool_docstring_meta/_tool_params_schema）──▶ 生成 trismind/generated/tools/<n>/tool.yaml（每入参 type/required/description，输出 description，顶层 description 取 docstring 摘要）"
+  ],
+  "diagram_hints": [
+    "开发者旅程泳道图（时间轴）：横向阶段 init→configure→sync→build→test→run→submit；每阶段标命令、作用域（devkit▸/项目▸/资源页▸/run▸）、产出物、下一步。可用 §23 各子节的 next 字段串成有向链",
+    "build 产物流图（数据流 DFD）：左列开发者源文件盒子（metadata/config/policy/prompts/knowledge/skills/tools/mcp/nodes/workflows/test）→ 中间 /sync 处理节点 → trismind/generated/** 只读盒子（agent.yaml/effective_policy/mcp/tools/knowledge/nodes/workflows）→ /build 处理节点 → .trismind/builds/{manifest.yaml, <project>.zip} 交付盒子。标注哪些是硬编码/仅计数（effective_policy 的 capability、build 的 test discovery）",
+    "Workflow 编排结构图：主 Agent 在顶（不进 steps[]）；下面并列 3 个 Workflow（material_prepare 1 步 / deck_production 4 步 / single_slide_optimize 3 步）；每个 Workflow 是线性箭头串联 Node 方块；5 个 Node 作为可复用池被多个 Workflow 引用（prepare_trip_context、create_deck_proposal、build_and_review_deck、optimize_target_slides、deliver_deck），标出 build_and_review_deck 和 deliver_deck 被 2 个 workflow 复用",
+    "两模式对比图：左「自动协作」= 主 Agent → 现场 Plan（可增删换序）→ Todo+Waterfall；右「专项处理」= 固定 Workflow → 固定 Todo（无 Plan）→ 串行 Node 链。中间标模式切换只能发生在无 Node/Tool 执行的安全边界",
+    "Waterfall 分层树图：Session→Turn→[主 Run: OP] 或 [Workflow: Workflow Invocation→Step→Attempt→Node Invocation→(prompt_rendered/model turns/Tool call→Pre/PostHook/Artifact/Final response/usage)]，突出 Node 的 Prompt/Skill/Tool/模型不混入后续 Step",
+    "资产二分层图：上层「开发者可编辑源」+ 下层「DevKit 只读 generated」，中间 /sync·/build 作为唯一合法转换箭头，标注手改 generated 会被覆盖"
+  ],
+  "open_questions": [
+    "命名不一致（doc vs 代码，以代码为准）：doc12 §9.2、doc13 用 agents/<id>/agent.yaml + agent_ref + steps[].agent_ref；但实际 demo 和验证器用 nodes/<id>/node.yaml + node_ref（handlers.py:11544 检查 nodes/<node_ref>/node.yaml）。doc12 §9.3 行402 有注解承认统一改叫 Node、CLI 入口 /node。旅游 demo 的 node.yaml 头注释还残留『agents/<id>/agent.yaml』旧路径",
+    "Workflow schema 字段已变更但文档未同步：doc12 §9.5 行450/456、doc13 把 input_description 列为必填、outputs 列为可选；但代码验证器 handlers.py:11550-11553 明确把 input_description 和 outputs 标为『removed』字段，出现即报 unsupported。当前真源必填字段=id/name/description/budget/steps/specialized（11488 行）",
+    "effective_policy.yaml 的 capability_permissions 未真正从源编译：_sync_generated:7336-7337 无条件硬编码 workspace.read:auto_permissions / workspace.write:user_confirm / web.read:auto_permissions / ticket.create:user_confirm，忽略 policy.yaml 里开发者写的 capability_permissions（只有 network 的 allow_hosts/deny_hosts/default 真解析）。原型简化，非最终编译语义",
+    "/build 不刷新 generated/nodes 和 generated/workflows：cmd_build:7014 调 _sync_generated('all')，但该函数只处理 agent/mcp/policy/knowledge/tool，nodes/workflows 装配只在 cmd_sync 的 all 分支单独调（7156-7160）。因此纯 /build 不会重生成 Node/Workflow generated，多 Node 项目交付前必须先跑 /sync。build 的 required_generated 断言也只查 agent/effective_policy/knowledge，不查 nodes/workflows",
+    "/test 是纯 UI mock：cmd_test:6751 结果全部写死 ✓ passed、1.2s，没有真正的测试执行引擎；『artifacts .trismind/test-runs/...』路径是展示性的。build 的 test discovery 也只 len() 计数不运行",
+    "plan.yaml schema 与 doc 不一致：demo sess_024/plan.yaml 用 steps[].{id,type(retrieve/tool/write/validate),target,note} 的工具级计划；而 doc12 §6.2 描述的自动 Plan 是 agent_ref/node_ref 级（每步一个 Node）。demo 的 plan.yaml 疑似旧版或不同层级的计划快照",
+    "market-research demo 里 nodes/mm、nodes/nnn 是无意义占位（node.yaml + 空 prompts），且该 demo 无 workflows/ 目录，其 generated/agent.yaml（2026-07-07 生成）也不含 subagents/workflows 段——说明该 demo 定位是单 Agent，nodes/mm|nnn 是测试脚手架残留，不是真实编排",
+    "doc12 §9.8 行583 自陈 CLI 命名兼容问题：交互设计文档里现存的 /agent page 外部页面快捷方式是『待单独同步的旧命名』，doc12 不使用该旧入口，跨文档未统一修改"
+  ]
+}

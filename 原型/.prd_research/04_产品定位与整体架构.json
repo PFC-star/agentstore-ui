@@ -1,0 +1,97 @@
+{
+  "area": "产品定位与整体架构",
+  "summary": "DevKit 是 TrisMind Agent Store 的开发者侧本地终端工具（纯 TUI），面向内部/受邀内测开发者，把 Agent 从\"本地能跑的 prompt/脚本\"工程化为可初始化、配置、运行、测试、复现、提交、迭代的标准 Agent Package。它解决\"从个人有效到他人可用\"的规范化生产缺口，并把权限/鉴权/TDC 治理前置到开发态。在 Agent Store 全局中，DevKit 只负责本地开发到生成 submission bundle（审核用），正式 build/sign/scan/publish 由平台 pipeline 完成。代码架构为无框架的单进程事件循环：readchar 逐字符输入 + 手动 ANSI 帧渲染，围绕 devkit→project→page→run 四层作用域栈组织命令。注意：代码实现已显著超出总纲，引入了总纲完全没有的 Node/Workflow 主-子 Agent 组合模型与 source→generated 装配流水线；README 与部分总纲字段（agent.yaml/.trismind/config.toml/AI 辅助）已过时，一律以代码为准。",
+  "key_facts": [
+    "产品自我定义（运行版 banner 原话）：'DevKit 是 TrisMind Agent Store 的本地开发台——在这里定义、运行、测试、提交你的 Agent。' 见 原型/devkit/app.py:904",
+    "入口为向后兼容 shim：原型/devkit_v04.py 只做 sys.path 注入后 from devkit.app import main，真正实现在模块化包 devkit/（devkit_v04.py:35, main() 在 app.py:3255）",
+    "版本冲突：devkit/__init__.py:6 VERSION='0.4.0'，但 原型/README.md:1 写 'v0.5.1'；README 描述的 devkit_prototype.py 单文件已不存在（现为 devkit/ 包，28124 行 Python）",
+    "技术栈冲突（以代码为准）：README.md:143 声称用 Textual 0.47 + Rich TUI 框架；实际 app.py 用 readchar 逐字符读键（input/terminal.py raw 模式）+ 自绘 ANSI 帧（compose_frame/frame_to_ansi），无任何 TUI 框架依赖",
+    "四层作用域栈是核心心智：state.current_scope ∈ {project, page, run}（state.py:76），叠加未登录/未开项目的 devkit 层，实际为 devkit→project→page（资源页）→run；命令可用性按 scope 收窄，见 app.py:134 _cmd_available（devkit_cmds/project_cmds/page_cmds/run_cmds）",
+    "运行心智='三入口一个 run + 两种模式'（banner app.py:913-915）：自动协作 auto（主 Agent 生成 Plan：需求收集→计划→确认→执行）与 专项处理 workflow（执行固定 node 链，可 Shift+Tab / /switch 切换）",
+    "核心对象（banner app.py:907-911）：Agent=可被调用的智能体；Node=职责隔离的执行单元，主 Agent 自由组合；Workflow=固定的 node 串联顺序（专项）；Session=可恢复的对话上下文；Workspace=一次运行的产物目录",
+    "总纲无 Node/Workflow 概念（重大代码-文档偏离）：总纲V2 §5.1 的 Agent Package 是扁平的 skills/tools/prompts；实际 demo 有 nodes/<id>/node.yaml + workflows/<name>.yaml（demo_projects/travel-ppt-agent/ 有 5 个 node + 4 个 workflow）",
+    "源清单文件冲突：总纲 §5.2 规定工程入口是 agent.yaml；实际源清单是 metadata.yaml + trismind/config.yaml（handlers.py:7209），agent.yaml 反而是 /sync 生成的装配产物 trismind/generated/agent.yaml（handlers.py:7223, 7207 用 _generated_header 标 'DO NOT EDIT BY HAND'）",
+    "配置目录名冲突：总纲用 .trismind/（带点）承载全部状态与治理配置；代码/demo 拆成两个——trismind/（无点）=开发者可编辑源配置（config.yaml, policy.yaml, generated/），.trismind/（带点）=运行时产物（runs/, index/, tdc.yaml, builds/）。demo 用 trismind/config.yaml（无点）",
+    "配置文件扩展名冲突：总纲 §5.3 写 .trismind/config.toml；实际是 trismind/config.yaml（YAML，见 demo travel-ppt-agent/trismind/config.yaml，schema_version: 0.4）",
+    "source→generated 装配流水线（总纲未描述的核心架构）：cmd_sync/cmd_build（handlers.py:7126/6995）把可编辑源（metadata.yaml/config.yaml/policy.yaml/prompts/nodes/workflows/knowledge/skills/tools）装配为 trismind/generated/ 下的 agent.yaml、effective_policy.yaml、nodes/*.yaml、workflows/*.yaml，运行时只信任 generated 产物",
+    "AI 辅助开发已移除（以代码为准）：总纲 §1.3/§14.2 明确一期不做 AI 辅助开发；旧 README.md:38-64 的 /ai /apply /discard 命令在现版 handler 中不存在，裸文本输入改为路由到 run 的追加 prompt（app.py:1386 append_run_prompt）",
+    "DevKit 与 Agent Store 平台的边界（PRD2 R7, overall-pdr:416-421）：DevKit/CLI 负责本地登录/建模板/运行/调试/validate/test/生成 submission bundle/提交审核；正式 package/build/sign/scan/publish 由平台 pipeline 承担；本地 build 只产 submission bundle，不产线上 Agent Package",
+    "目标用户（总纲 §2.2 + PRD2）：内部开发者、受邀内测开发者、（后续开放）社区开发者；一期为单开发者本地工程工具链，不做多人协作/角色分层（总纲 §1.3）",
+    "产品经理归属（overall-pdr:1053-1054）：用户侧李楠，开发者侧潘福长；DevKit 属开发者侧，团队 TrisMind，Owner 曲思博",
+    "状态持久化到 ~/.devkit_v04_state.json（state.py:9），run_state/pending_* 等瞬态字段重启清空（state.py:117-130 _TRANSIENT）；默认联机 online=True（app.py:40）",
+    "两个 demo 项目：demo_projects/travel-ppt-agent（旅游提案 PPT，5 node/4 workflow）与 demo_projects/market-research-agent-demo（竞品研究）",
+    "测试基线：16 个 headless 测试模块位于 devkit/tests/，9 通过/7 失败（7 个为历史 fixture 破损，非回归；见 DevKit已实现功能变更记录.md:12, 256）"
+  ],
+  "concepts": [
+    {
+      "name": "DevKit",
+      "meaning": "TrisMind Agent Store 的开发者侧本地终端工具（纯 TUI，无 IDE 依赖）。用于 Agent Package 的初始化、配置、运行验证、测试、提交审核与按反馈迭代。CLI 名 trismind，交互提示符 devkit ▸。"
+    },
+    {
+      "name": "Agent Package",
+      "meaning": "一个 Agent 的工程化项目目录，聚合 prompts/knowledge/skills/tools/nodes/workflows/test 与治理配置。总纲称入口是 agent.yaml，实际源清单是 metadata.yaml + trismind/config.yaml，agent.yaml 是生成物。"
+    },
+    {
+      "name": "Node（子 Agent）",
+      "meaning": "主 Agent 下职责隔离的执行单元，源定义在 nodes/<id>/node.yaml（含 model/execution/interaction/permissions/skills/tools/knowledge 内联四块）。总纲无此概念，是代码实现引入的组合模型。"
+    },
+    {
+      "name": "Workflow",
+      "meaning": "固定的 node 串联顺序（专项处理链），源定义在 workflows/<name>.yaml（扁平单文件，含 steps.node_ref）。对应 run 的 workflow 专项模式。总纲无此概念。"
+    },
+    {
+      "name": "Scope 作用域栈",
+      "meaning": "devkit→project→page→run 四层导航栈（state.current_scope=project/page/run）。命令可用性、输入路由、瀑布流呈现都随 scope 变化；run 内裸文本=追加 prompt，page 内裸词=页命令。"
+    },
+    {
+      "name": "Mode 运行模式",
+      "meaning": "一次 run 的两种主体：auto 自动协作（主 Agent 生成 Plan，需求→计划→确认→执行）与 workflow 专项（执行固定 node 链）。Shift+Tab / /switch 在安全边界切换，保留 session。"
+    },
+    {
+      "name": "Session / Workspace",
+      "meaning": "Session=一次可恢复的连续对话上下文；Workspace=一次运行的产物目录（versioned/direct/readonly 三模式，state.py:27）。二者是运行的承载单元。"
+    },
+    {
+      "name": "source→generated 装配",
+      "meaning": "DevKit 的构建心智：开发者只编辑源文件；/sync /build 把源装配为 trismind/generated/ 下的 agent.yaml、effective_policy.yaml、node/workflow 装配，运行时只信任 generated 产物（handlers.py:7207-7223）。"
+    },
+    {
+      "name": "submission bundle",
+      "meaning": "/submit 打包上传的审核提交物，非正式线上包。正式 build/sign/scan/publish 由平台 pipeline 完成（PRD2 R7, overall-pdr:421）。"
+    },
+    {
+      "name": "TDC 约束",
+      "meaning": "四维治理：目标一致性(DoD)、角色一致性、事实与引用约束、红线语义约束（总纲 §6.7）。源在 .trismind/tdc.yaml，交付前仿真检查并在 trace 记 tdc_decision。"
+    },
+    {
+      "name": "Waterfall 瀑布流",
+      "meaning": "run 期间的结构化运行记录（turn→step→node→op），INSERT 看用户流、NORMAL 全屏看开发者轨迹；F12 可导出 web inspector 看板（app.py:1885）。"
+    }
+  ],
+  "flows": [
+    "产品定位一句话：DevKit 一期是面向 Agent 开发者的单人本地工程化开发与提交工具链（总纲 §2.1），把 Agent 开发变成有软件工程属性的活动——可初始化、配置、运行、测试、复现、提交、迭代。",
+    "解决的问题（PRD2 Problem Statement + Journey 3）：优质 Agent 资产从'个人本地能跑'到'他人可用'缺少规范化生产链路，质量参差、污染上下文。DevKit 提供骨架模板+运行+测试+提交+Trace+治理，建立一致开发范式与质量基线。",
+    "开发者主工作流（总纲 §4.1）：login → new/open → edit(手写 metadata/config/prompt/node/workflow) → doctor/validate → run(多轮 prompt) → test → submit(预检+打包上传) → review → edit + submit --bump 迭代。",
+    "运行心智：三个入口都用 run 进入，两种模式——auto 自动协作（主 Agent 收集需求→生成 Plan→用户确认→按 plan_control 档位 none/locked/editable 执行）；workflow 专项（跑固定 node 链，可调试单步 F10/F5）。",
+    "作用域路由（app.py dispatch/_dispatch_text）：devkit 层与 project 层裸词即命令；page 资源页裸词路由到该页命令（Node/Workflow/Skill/Tool/Knowledge/Policy/Prompt/MCP/Workspace）；run 层部分命令需 /，裸文本作追加 prompt。",
+    "source→generated 构建：开发者编辑 metadata.yaml/trismind/config.yaml/policy.yaml/prompts/nodes/workflows/skills/tools → /sync 或 /build → 生成 trismind/generated/{agent.yaml, effective_policy.yaml, nodes/*.yaml, workflows/*.yaml} → 运行时/提交只用 generated 装配。",
+    "DevKit 与平台协同（总纲 §3 + PRD2 R7）：开发者中心 SaaS 管身份/授权/反馈/轻量编辑；DevKit 管本地工程/调试/预检/打包上传；平台 pipeline 管 rebuild/scan/审核/sign/publish 生成正式 Agent Asset。DevKit 本地边界止于 submission bundle。"
+  ],
+  "diagram_hints": [
+    "整体架构分层（自顶向下）：① 入口层 devkit_v04.py 兼容 shim → ② 应用/事件循环层 DevKitApp(app.py，INSERT/NORMAL 双 loop + _TickingInput 定时 pump) → ③ 命令分发层 commands/handlers.py(Handler) + interactive.py → ④ 状态层 state.py(AppState dataclass, 持久化) → ⑤ UI 渲染层 ui/{stream瀑布流,topbar,statusbar,layout,panels,completion,waterfall} → ⑥ 输入层 input/{line_editor,prefixes(/ @ ! #),terminal(raw)} → ⑦ 模型/构建层 models.py+op_builders.py，旁挂 inspector.py(web看板)",
+    "四层作用域栈（横向流水）：devkit（未开项目：login/open/new）→ project（validate/edit/run/test/submit/node/workflow/skill/tool...）→ page（资源页：Node/Workflow/Skill/Tool/Knowledge/Policy/Prompt/MCP/Workspace）→ run（help/mode/artifacts/diff/exit/switch/inspect）；箭头标注进入(open/进页/run)与返回(back/exit)",
+    "Agent Package 磁盘布局二分：源(开发者可编辑) metadata.yaml + trismind/{config.yaml,policy.yaml} + prompts/ + knowledge/ + skills/<name>/SKILL.md + tools/<name>/{tool.py,tool.yaml} + tools/mcp/ + nodes/<id>/node.yaml + workflows/<name>.yaml + test/  ——/sync|/build——>  产物 trismind/generated/{agent.yaml, effective_policy.yaml, nodes/*.yaml, workflows/*.yaml}；运行时 .trismind/{runs/<id>/,index/,tdc.yaml,builds/}",
+    "主-子 Agent 组合模型：主 Agent(agent) ──组合──> 多个 Node(职责隔离执行单元)；Workflow ──固定串联──> Node 序列(steps.node_ref)；两种 run 模式 auto(主Agent+Plan) / workflow(固定链) 映射到此结构",
+    "DevKit↔Agent Store 平台边界图：本地[DevKit/CLI: dev/debug/validate/test/submission bundle] → 开发者中心 SaaS[身份/授权/反馈/轻量编辑] → 平台 pipeline[rebuild/scan/review/sign/publish → Agent Asset]；标注 DevKit 只产 submission bundle 不产正式包"
+  ],
+  "open_questions": [
+    "源清单命名：总纲V2 §5.2 规定工程入口为 agent.yaml；代码以 metadata.yaml + trismind/config.yaml 为源，agent.yaml 是 /sync 生成的装配产物（handlers.py:7207-7223）。以代码为准：agent.yaml 是生成物不是源。",
+    "配置目录点号：总纲用 .trismind/（带点）装全部；代码拆为 trismind/（无点=源配置）与 .trismind/（带点=运行时产物）。demo 用 trismind/config.yaml（无点）。",
+    "配置文件格式：总纲 §5.3 写 config.toml；实际是 config.yaml（YAML）。",
+    "Node/Workflow 模型缺失：总纲全篇（Agent Package 能力模型、目录结构、能力关系图）无 Node/Workflow 概念，仍是扁平 skills/tools/prompts；代码与两个 demo 已全面采用 nodes/ + workflows/ 主-子 Agent 组合。这是最大的文档-代码结构性偏离，撰写 PRD 须以代码补齐。",
+    "skill/tool 承载形式：总纲 §5.1 用扁平 tools/<name>.tool.yaml、skills/<name>/<name>.skill.yaml；代码/demo 用目录化 tools/<name>/tool.py(+tool.yaml)、skills/<name>/SKILL.md（Claude Code 风格）。",
+    "AI 辅助命令：旧 README.md 仍列 /ai /apply /discard 及 J1 演示流程；总纲明确一期不做 AI 辅助开发，现版代码也已无这些命令。README 整体过时（技术栈 Textual、devkit_prototype.py、NORMAL 模式禁用等描述均不符现状）。",
+    "版本号不一致：__init__.py VERSION=0.4.0 vs README 标题 v0.5.1 vs demo config schema_version 0.4；对外口径需统一。",
+    "node.yaml 内联 policy 与 version 移除：DevKit已实现功能变更记录.md §4/§6 记录节点级 policy.yaml 已内联进 node.yaml、version 字段改为非必填，总纲未反映；以变更记录+代码为准。"
+  ]
+}

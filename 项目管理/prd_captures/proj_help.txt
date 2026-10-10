@@ -1,0 +1,40 @@
+TrisMind DevKit · travel-ppt-agent                                                                      在线  ·  alice@example.com
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+travel-ppt-agent ▸ help
+
+TrisMind DevKit Help · project scope
+
+Command        Usage                         Description
+────────────────────────────────────────────────────────────────
+help           help                          Show project commands
+init           init                          Initialize or repair project assets through picker
+validate       validate [--all|target]       Validate project, source assets and generated state
+edit           edit <alias|path>             Open DevKit editor or set existing fields
+ide            ide <file>                    Open a file in the external IDE ($EDITOR/code)
+config         config list|get|set           Manage trismind/config.yaml
+tool           tool                          Open Tool page
+tool mcp       tool mcp                      Open MCP page
+skill          skill                         Open Skill page
+prompt         prompt                        Open Prompt page
+knowledge      knowledge                     Open Knowledge page
+policy         policy                        Open Policy page
+agent          agent                         Open the Subagent developer picker
+workflow       workflow                      Open the Workflow developer picker
+sync           sync [agent|tool|mcp|knowledge|policy] Regenerate platform-managed configs
+build          build                         Build package after validation
+test           test [--failed|--case|new]    Manage and run project tests
+exit           exit                          Exit DevKit
+submit         submit ...                    Submit current project version
+review         review [submission_id]        Review latest or selected submission
+workspace      workspace                     Open Workspace page
+session        session list|show|delete      List and delete project sessions
+run            run ...                       Enter project run setup
+
+Examples:
+  /validate
+  /tool mcp
+  /workspace
+  /run --plan editable
+
+travel-ppt-agent ▸

@@ -124,12 +124,13 @@ def test_agent_developer_flow():
     agent_root = root / "nodes" / "create_deck_proposal"
     for rel in (
         "node.yaml",
-        "policy.yaml",
         "prompts/system.md",
         "prompts/requirements.md",
         "prompts/dod.md",
     ):
         check((agent_root / rel).exists(), f"Agent scaffold writes {rel}")
+    check(not (agent_root / "policy.yaml").exists(),
+          "Agent scaffold no longer writes a separate policy.yaml (inlined into node.yaml)")
     check(app._prompt_label() == "Node(create_deck_proposal)", "Agent detail has an object prompt label")
 
     before = len(app.stream.messages)
@@ -229,7 +230,7 @@ def test_workflow_developer_and_run_flow():
         app.dispatch("back")
 
     select_new_workflow(app, "deck_production")
-    workflow_file = root / "workflows" / "deck_production" / "workflow.yaml"
+    workflow_file = root / "workflows" / "deck_production.yaml"
     scaffold = workflow_file.read_text(encoding="utf-8")
     check("input_description:" not in scaffold and "outputs:" not in scaffold,
           "Workflow scaffold omits the removed input_description and outputs fields")
@@ -464,7 +465,7 @@ def test_workflow_developer_and_run_flow():
         names = set(archive.namelist())
     check("nodes/create_deck_proposal/node.yaml" in names,
           "project package includes Subagent source trees")
-    check("workflows/deck_production/workflow.yaml" in names,
+    check("workflows/deck_production.yaml" in names,
           "project package includes Workflow source trees")
 
 
@@ -474,7 +475,7 @@ def test_reference_safe_remove():
     select_new_agent(app, "prepare_trip_context")
     app.dispatch("back")
     select_new_workflow(app, "material_prepare")
-    workflow_file = root / "workflows" / "material_prepare" / "workflow.yaml"
+    workflow_file = root / "workflows" / "material_prepare.yaml"
     workflow_file.write_text(
         "id: material_prepare\nname: Material prepare\ndescription: Prepare sources.\nversion: 0.1.0\n"
         "budget:\n  max_tokens: 10000\n  max_cost: 1.00\n"
@@ -559,7 +560,7 @@ def test_object_picker_switch_and_duplicate_resolution():
     select_new_workflow(app, "deck_production")
     # Workflow object-page `list` shows this Workflow's ordered Agent nodes (read-only),
     # it does not open a switch Picker. Switching Workflows goes through /workflow.
-    workflow_file = root / "workflows" / "deck_production" / "workflow.yaml"
+    workflow_file = root / "workflows" / "deck_production.yaml"
     workflow_file.write_text(
         "id: deck_production\nname: Deck production\ndescription: d\nversion: 0.1.0\n"
         "budget:\n  max_tokens: 50000\n  max_cost: 4.00\n"
@@ -588,14 +589,14 @@ def test_object_picker_switch_and_duplicate_resolution():
           and "Cancel" in conflict and "Replace" not in conflict,
           "duplicate Workflow new offers Open existing, Rename and Cancel without Replace")
     app.dispatch("cancel")
-    check((root / "workflows" / "deck_production" / "workflow.yaml").exists(),
+    check((root / "workflows" / "deck_production.yaml").exists(),
           "duplicate Workflow Cancel keeps the existing source")
     app.dispatch("/workflow")
     app.dispatch("New Workflow")
     app.dispatch("deck_production")
     app.dispatch("rename")
     check(app.state.current_workflow == "deck_production_2"
-          and (root / "workflows" / "deck_production_2" / "workflow.yaml").exists(),
+          and (root / "workflows" / "deck_production_2.yaml").exists(),
           "duplicate Workflow Rename creates the next available source and selects it")
     app.dispatch("back")
     app.dispatch("/workflow")
@@ -620,7 +621,7 @@ def test_workflow_schema_contract():
         select_new_agent(app, agent_id)
         app.dispatch("back")
     select_new_workflow(app, "schema_contract")
-    workflow_file = root / "workflows" / "schema_contract" / "workflow.yaml"
+    workflow_file = root / "workflows" / "schema_contract.yaml"
 
     def write_contract(*, second_name="Deliver deck", specialized="true",
                         extra=""):

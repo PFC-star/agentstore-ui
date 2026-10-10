@@ -15,6 +15,14 @@ from typing import List, Dict, Optional
         ],
         "methods": ["GET"],
     },
+    params={
+        "query": {"type": "str", "required": True, "description": "搜索关键词（建议用英文获取更多结果）"},
+        "style": {"type": "str", "required": False, "description": "图片风格（photography/illustration/minimal）"},
+        "orientation": {"type": "str", "required": False, "description": "方向（landscape/portrait/square）"},
+        "min_width": {"type": "int", "required": False, "description": "最小宽度（像素），PPT 建议 ≥1920"},
+        "limit": {"type": "int", "required": False, "description": "最大返回条数"},
+        "color_tone": {"type": "str", "required": False, "description": "色调偏好（warm/cool/neutral），可选"},
+    },
 )
 def run(
     query: str,

@@ -1,0 +1,40 @@
+TrisMind DevKit · travel-ppt-agent                                                                      在线  ·  alice@example.com
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+✓ Detected project: travel-ppt-agent
+  Session: None  ·  ctx 0%  ·  Workspace: (none)
+
+  run            开始或继续一次运行
+  validate       检查项目状态
+  test           运行项目测试
+
+travel-ppt-agent ▸ open travel-ppt-agent
+
+[13:33:02] ✗ open 属 devkit 层  当前在项目内  → 先 exit 回到 devkit，再 open
+
+travel-ppt-agent ▸ config list
+
+Configuration
+  source  trismind/config.yaml
+
+  run.default_capability_tier auto
+  run.default_plan_control none
+  run.default_workspace_mode versioned
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+travel-ppt-agent ▸

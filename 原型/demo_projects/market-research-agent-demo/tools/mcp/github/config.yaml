@@ -13,6 +13,21 @@ permissions:
   github.search_repos: auto_permissions
   github.create_issue: user_confirm
 tools:
+  github.search:
+    enabled: false          # discover 写入，改 true 启用
+    capabilities: [web.read]
+    control: user_confirm
+    methods: [GET]
+  github.fetch:
+    enabled: false          # discover 写入，改 true 启用
+    capabilities: [web.read]
+    control: user_confirm
+    methods: [GET]
+  github.create:
+    enabled: false          # discover 写入，改 true 启用
+    capabilities: [ticket.create]
+    control: user_confirm
+    methods: [POST]
   github.search_repos:
     enabled: true
     capabilities: [web.read]

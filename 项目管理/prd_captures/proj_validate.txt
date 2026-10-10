@@ -1,0 +1,40 @@
+TrisMind DevKit · travel-ppt-agent                                                                      在线  ·  alice@example.com
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  validate       检查项目状态
+  test           运行项目测试
+
+travel-ppt-agent ▸ open travel-ppt-agent
+
+[13:32:48] ✗ open 属 devkit 层  当前在项目内  → 先 exit 回到 devkit，再 open
+
+travel-ppt-agent ▸ validate
+
+[13:32:49] ▸  validate.run  target=--all
+
+
+  ⚠  runtime                   python 3.9.21
+  ✓  devkit                    v0.4.0
+  ✗  metadata.yaml             missing — run /init
+  ✓  trismind/config.yaml      exists
+  ✓  trismind/policy.yaml      exists
+  ✓  skills                    4 found
+  ✓  tools                     5 found
+  ✓  prompts                   2 found
+  ✗  subagents                 build_and_review_deck: agent.prompt is required
+  ✗  workflows                 deck_production: missing workflow.specialized
+  ⚠  object_assemblies         Workflow snake_case stale — run /sync
+  ⚠  test                      0 cases — run /test new after first /run
+  ⚠  mcp                       no MCP servers configured (optional)
+  ✓  generated_config          trismind/generated up to date
+  ✓  effective_policy          composed from trismind/policy.yaml + tools/mcp/*.yaml + workspace mode
+  ✓  secret_scan               no plaintext secrets found
+  ✓  registry_refs             generated agent.yaml references checked
+
+  3 errors · 4 warnings
+
+  Fix:
+    /init                           fix metadata.yaml
+    /sync                           fix object_assemblies
+    /test new after first /run      fix test
+
+travel-ppt-agent ▸

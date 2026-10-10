@@ -1,0 +1,40 @@
+TrisMind DevKit · 未打开项目                                                                  在线  ·  alice@example.com
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+✳ 已登录 · alice@example.com
+
+打开一个项目开始开发：
+  open travel-ppt-agent    打开旅游 PPT 示例（含完整 run 演示）
+  open <项目名|路径>       打开其它项目
+  new                       新建 Agent 项目
+  help                      查看完整命令
+
+devkit ▸ login
+
+[13:31:33] ✗  Already logged in
+  account=alice@example.com
+
+  Try:
+    /logout  sign out
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+devkit ▸

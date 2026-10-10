@@ -1,0 +1,40 @@
+TrisMind DevKit · travel-ppt-agent                                                                      在线  ·  alice@example.com
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+✓ Detected project: travel-ppt-agent
+  Session: None  ·  ctx 0%  ·  Workspace: (none)
+
+  run            开始或继续一次运行
+  validate       检查项目状态
+  test           运行项目测试
+
+travel-ppt-agent ▸ open travel-ppt-agent
+
+[13:32:53] ✗ open 属 devkit 层  当前在项目内  → 先 exit 回到 devkit，再 open
+
+travel-ppt-agent ▸ sync
+
+[13:32:54] ✗  sync.blocked
+  reason     Agent/Workflow source validation failed
+  detail     Agent build_and_review_deck: agent.prompt is required
+  fix        open the object, validate, edit, then retry /sync
+
+            detail     Agent prepare_trip_context: agent.prompt is required
+            detail     Workflow deck_production: missing workflow.specialized
+            detail     Workflow snake_case: steps must be a non-empty ordered list
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+travel-ppt-agent ▸

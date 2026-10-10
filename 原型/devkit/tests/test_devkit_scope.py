@@ -279,10 +279,10 @@ def main():
           "Prompt render-preview --var renders default_market in the full preview")
     prompt_file.write_text(original_prompt, encoding="utf-8")
     before = len(app.stream.messages)
-    app.dispatch("edit system")
+    app.dispatch("system")
     prompt_edit = strip_ansi("\n".join(m.text or "" for m in app.stream.messages[before:]))
     check("纯文本仅在 /run" not in prompt_edit and "editor.opened" in prompt_edit and "Editor ▸ prompts/system.md" in prompt_edit,
-          "Prompt page edit opens built-in editor")
+          "Prompt page system opens built-in editor")
     check(app._prompt_label() == "Editor", "Editor page becomes active after edit")
     app.dispatch("i")
     app.dispatch("Inserted from editor insert mode")
@@ -301,7 +301,7 @@ def main():
     check("edit.validation" in all_text(app) and "synced" in all_text(app) and app._prompt_label() == "Prompt",
           "Editor q saves, validates, syncs, and exits ONE level back to Prompt page")
     app.dispatch("/prompt")
-    app.dispatch("edit system")
+    app.dispatch("system")
     check(app._prompt_label() == "Editor", "Editor can reopen after clean q")
     app.handler.cmd_ex("wq")
     check("edit.validation" in all_text(app) and app._prompt_label() == "Prompt",
@@ -310,10 +310,12 @@ def main():
     app.dispatch("remove system")
     check("prompt.removed" in all_text(app) and not (other / "prompts" / "system.md").exists(),
           "Prompt page remove system deletes prompts/system.md")
-    app.dispatch("init system")
-    check((other / "prompts" / "system.md").exists(), "Prompt init recreates system prompt")
+    app.dispatch("system")
+    check((other / "prompts" / "system.md").exists(), "Prompt system recreates system prompt when missing")
+    check(app._prompt_label() == "Editor", "Prompt system opens the editor after recreating")
+    app.dispatch("q")
     app.dispatch("validate system")
-    check("prompt.valid" in all_text(app), "Prompt validate reports structured success after init")
+    check("prompt.valid" in all_text(app), "Prompt validate reports structured success after recreate")
     app.dispatch("back")
     check(app._prompt_label() == "market-research-agent-demo", "Prompt back returns to project")
     app.dispatch("/policy")
@@ -365,18 +367,26 @@ def main():
     check("tool.scaffold" in all_text(app), "Tool page new without kind works")
     app.dispatch("list")
     check("Tools" in all_text(app), "Tool page list routes inside page")
+    before = len(app.stream.messages)
     app.dispatch("test market_research_exporter")
-    check("tool.test.example" in all_text(app) and "--input" in all_text(app),
-          "Tool test without input shows function input example")
-    check("export_report(" in all_text(app) and '"records"' in all_text(app) and '"output_dir"' in all_text(app),
-          "Tool test example follows the actual @tool function signature")
+    tool_test_out = strip_ansi("\n".join(m.text or "" for m in app.stream.messages[before:]))
+    check("Usage: new|import|list|edit|validate|remove" in tool_test_out,
+          "Tool test is removed; falls through to the tool usage error")
+    before = len(app.stream.messages)
+    app.dispatch("validate market_research_exporter")
+    tool_validate_out = strip_ansi("\n".join(m.text or "" for m in app.stream.messages[before:]))
+    check("Parameters" in tool_validate_out and "records" in tool_validate_out,
+          "Tool validate renders the params= parameter table with descriptions")
     app.dispatch("new legacy_http --kind http")
     check("tool.kind.removed" in all_text(app), "Tool new rejects removed --kind flow")
     app.dispatch("schema market_research_exporter")
     check("tool.schema.removed" in all_text(app), "Tool schema command is removed")
-    app.dispatch("import tools/local_exporter")
+    app.dispatch("import a/b.py")
+    check("tool.import.invalid" in all_text(app),
+          "Tool import rejects file-path forms; only <agent>.<tool> coordinates are accepted")
+    app.dispatch("import shared.local_exporter")
     check(app._prompt_label() == "Tool import" and "Tool import conflict" in all_text(app),
-          "Tool import duplicate enters conflict picker")
+          "Tool import duplicate <agent>.<tool> enters conflict picker")
     press(app, "j")
     press(app, "\r")
     check((other / "tools" / "local_exporter_2" / "tool.py").exists(),
@@ -411,8 +421,8 @@ def main():
     mcp_help = strip_ansi("\n".join(m.text or "" for m in app.stream.messages[before:]))
     check("discovered <name>" not in mcp_help and "exports <name>" not in mcp_help and "reload <name> --refresh-schema" not in mcp_help,
           "MCP page help removes discovered/exports/refresh-schema commands")
-    check("add" in mcp_help and "discover" in mcp_help and "test" in mcp_help,
-          "MCP help includes the unified discover/test demo flow")
+    check("add" in mcp_help and "discover" in mcp_help and "connect" in mcp_help,
+          "MCP help includes the unified add/discover/connect demo flow")
     mcp_completions = [c.text for c in app.registry.suggest("/tool mcp ")]
     check("mcp enable <name>" not in mcp_completions and "mcp disable <name>" not in mcp_completions,
           "MCP completion hides removed enable/disable commands")
@@ -450,37 +460,32 @@ def main():
     check("tools:" in mcp_config_text and "exports:" not in mcp_config_text
           and "type:" in mcp_config_text and "permissions:" in mcp_config_text,
           "MCP config uses unified type + tools + permissions block")
-    app.dispatch("show github")
-    check("tools/mcp/github/config.yaml" in all_text(app) and "github.create_issue" in all_text(app),
-          "MCP show displays editable config and tool permissions")
     check(app.state.online is True, "Prototype starts online by default")
     before = len(app.stream.messages)
     app.dispatch("discover github")
     discover_out = strip_ansi("\n".join(m.text or "" for m in app.stream.messages[before:]))
     check("mcp.discovered" in discover_out, "MCP discover probes tools into the config")
+    before = len(app.stream.messages)
+    app.dispatch("connect github")
+    connect_out = strip_ansi("\n".join(m.text or "" for m in app.stream.messages[before:]))
+    check("mcp.connected" in connect_out and "authenticated true" in connect_out,
+          "MCP connect authenticates and connects the server")
+    gh = next((m for m in app.state.mcps if m.get("name") == "github"), None)
+    check(gh is not None and gh.get("authenticated") is True and gh.get("status") == "ready",
+          "MCP connect persists authenticated/status onto the server record")
+    before = len(app.stream.messages)
     app.dispatch("exports github")
     check("mcp.command.moved" in all_text(app) and "discover github" in all_text(app),
           "MCP exports command is superseded by discover")
-    before = len(app.stream.messages)
-    app.dispatch("ide github")
-    ide_out = strip_ansi("\n".join(m.text or "" for m in app.stream.messages[before:]))
-    check("ide.open" in ide_out and "tools/mcp/github/config.yaml" in ide_out,
-          "MCP ide opens the config in the external IDE")
-    app.dispatch("/tool mcp")
-    mcp_file = other / "tools" / "mcp" / "github" / "config.yaml"
-    mcp_file.write_text("version: 1\nname: github\ntype: remote\nurl: https://x\n", encoding="utf-8")
-    before = len(app.stream.messages)
-    app.dispatch("test github")
-    test_out = strip_ansi("\n".join(m.text or "" for m in app.stream.messages[before:]))
-    check("mcp.test.config_invalid" in test_out and "missing tools" in test_out,
-          "mcp test catches an MCP config missing the tools block")
+    for removed in ("perm github", "show github", "ide github", "test github", "reload github"):
+        before = len(app.stream.messages)
+        app.dispatch(removed)
+        out = strip_ansi("\n".join(m.text or "" for m in app.stream.messages[before:]))
+        check("mcp.command.removed" in out and "connect" in out,
+              f"MCP '{removed.split()[0]}' is removed and points to connect")
     app.dispatch("/tool mcp")
     app.dispatch("list")
     check("No MCP services installed" in all_text(app) or "Installed MCPs" in all_text(app), "MCP page list routes inside page")
-    app.dispatch("reload github")
-    check("schema unchanged" in all_text(app), "MCP reload without refresh-schema reconnects only")
-    app.dispatch("reload github --refresh-schema")
-    check("mcp.reload.arg.unexpected" in all_text(app), "MCP reload rejects removed refresh-schema argument")
     app.dispatch("back")
     app.dispatch("/edit trismind/generated/agent.yaml")
     check("edit.read_only" in all_text(app), "Generated files are read-only for edit")

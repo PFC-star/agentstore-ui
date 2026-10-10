@@ -1,0 +1,18 @@
+# 统一 MCP 配置（doc12 §9.6A）：type: local|remote 一份文件
+name: weather
+type: remote
+version: 1.0.0
+registry: weather-mcp             # 远程：传入名称自动下载
+url: https://mcp.weather.example.com/mcp
+auth:
+  token_env: WEATHER_MCP_TOKEN
+  env:                           # --env 写入 + 默认 token（运行时注入）
+    WEATHER_TOKEN: ${local_secure_store:WEATHER_TOKEN}
+permissions:
+  weather.search: auto_permissions
+tools:                           # discover 写入；enabled: true 才暴露给运行时
+  weather.search:
+    enabled: true
+    capabilities: [web.read]
+    control: auto_permissions
+    methods: [GET]

@@ -85,6 +85,12 @@ class ExportResult(TypedDict):
             "message": "Output file already exists and overwrite is disabled.",
         },
     ],
+    params={
+        "records": {"type": "list", "required": True, "description": "待导出的规范化市场调研记录，每条需含 competitor、dimension、claim、source_url、confidence"},
+        "output_dir": {"type": "str", "required": False, "description": "工作区相对输出目录，仅允许 workspace/output 下的路径"},
+        "basename": {"type": "str", "required": False, "description": "输出文件名前缀（不含扩展名）"},
+        "format": {"type": "str", "required": False, "description": "导出格式，本 demo 仅支持 markdown_and_json"},
+    },
 )
 def export_report(
     records: Annotated[list[ResearchRecord], "Normalized market research records to export."],

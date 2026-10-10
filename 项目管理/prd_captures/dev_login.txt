@@ -1,0 +1,40 @@
+TrisMind DevKit · travel-ppt-agent                                                                      在线  ·  alice@example.com
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+✓ Detected project: travel-ppt-agent
+  Session: None  ·  ctx 0%  ·  Workspace: (none)
+
+  run            开始或继续一次运行
+  validate       检查项目状态
+  test           运行项目测试
+
+travel-ppt-agent ▸ logout
+
+[13:32:17] ✗ logout 在当前层不可用  (project scope) · help 查看可用命令
+
+travel-ppt-agent ▸ login
+
+[13:32:18] ✗ login 在当前层不可用  (project scope) · help 查看可用命令
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+travel-ppt-agent ▸

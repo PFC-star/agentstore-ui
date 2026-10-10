@@ -233,8 +233,8 @@ def test_j3_mcp_approval_auth():
     app.dispatch("/sync mcp")
     check(os.path.exists(os.path.join(app.state.project_path, "trismind", "generated", "mcp", "github.yaml")),
           "/sync mcp 从 tools/mcp 生成 generated mcp")
-    app.dispatch("/tool mcp reload github")
-    check("mcp.reloaded" in all_text(app), "/tool mcp reload 可用")
+    app.dispatch("/tool mcp connect github")
+    check("mcp.connected" in all_text(app), "/tool mcp connect 可用")
 
     app.dispatch('/run --plan none "生成竞品对照表"')
     app.dispatch("需要发布到 GitHub issue")
@@ -249,10 +249,10 @@ def test_j3_mcp_approval_auth():
           "R4 approval 拒绝 session scope")
     app.dispatch("y")
     txt = all_text(app)
-    check("CONNECTION_REQUIRED" in txt and "/tool mcp auth github" in txt, "未鉴权时给 auth 修复路径")
-    check(app.state.run_state == "waiting_prompt", "未鉴权失败后等待下一轮")
+    check("CONNECTION_REQUIRED" in txt and "/tool mcp connect github" in txt, "未连接时给 connect 修复路径")
+    check(app.state.run_state == "waiting_prompt", "未连接失败后等待下一轮")
 
-    app.dispatch("/tool mcp auth github")
+    app.dispatch("/tool mcp connect github")
     app.dispatch("需要发布到 GitHub issue")
     app.dispatch("y")
     txt = all_text(app)

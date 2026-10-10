@@ -109,16 +109,17 @@ def test_canonical_scaffold_and_optional_requirements():
     app, _ = fresh_app("scaffold")
     agent_root = create_agent(app)
     definition = load_yaml(agent_root / "node.yaml")
-    policy = load_yaml(agent_root / "policy.yaml")
 
     check(definition["prompt"] == "prompts/system.md", "prompt is a relative path string")
     check(definition["requirements"] == "prompts/requirements.md", "requirements is a path string")
-    check(definition["dod"] == "prompts/dod.md" and definition["policy"] == "policy.yaml",
-          "DoD and Policy are relative path strings")
+    check(definition["dod"] == "prompts/dod.md" and "policy" not in definition,
+          "DoD is a path string; policy is inlined into node.yaml, not a separate file")
     check(all(isinstance(definition[key], list) for key in ("skills", "tools", "knowledge")),
           "resource fields are canonical lists")
-    check(policy.get("version") == 1 and "execution" in policy and "parameters" in policy["model"],
-          "Policy uses the documented model/execution shape")
+    check("execution" in definition and "parameters" in definition["model"],
+          "Policy fields (model/execution) are inlined at node.yaml top level")
+    check(not (agent_root / "policy.yaml").exists(),
+          "scaffold no longer writes a separate policy.yaml")
     valid, errors = app.handler._validate_node("proposal_writer", emit=False)
     check(valid, f"fresh canonical Agent validates: {errors}")
 
@@ -185,45 +186,41 @@ def test_policy_ceiling_and_legacy_fixture_compatibility():
     print("\n[TEST] Agent Policy ceiling and narrow legacy compatibility")
     app, _ = fresh_app("policy")
     agent_root = create_agent(app)
-    policy_path = agent_root / "policy.yaml"
-    policy = load_yaml(policy_path)
-    policy["permissions"] = {
+    definition_path = agent_root / "node.yaml"
+    definition = load_yaml(definition_path)
+    definition["permissions"] = {
         "capability_permissions": {
             "content.publish": "allow",
             "workspace.delete": "allow",
         },
         "network": {"default": "allow"},
     }
-    write_yaml(policy_path, policy)
+    write_yaml(definition_path, definition)
     valid, errors = app.handler._validate_node("proposal_writer", emit=False)
     check(not valid and sum("widens project policy" in item for item in errors) >= 3,
           "Agent Policy cannot relax approval, deny, or network restrictions")
 
-    policy["permissions"] = {
+    definition["permissions"] = {
         "capability_permissions": {
             "content.publish": "deny",
             "workspace.write": "user_confirm",
         },
         "network": {"default": "deny", "allow_hosts": ["docs.example.test"]},
     }
-    write_yaml(policy_path, policy)
+    write_yaml(definition_path, definition)
     valid, errors = app.handler._validate_node("proposal_writer", emit=False)
     check(valid, f"Agent Policy may narrow project permissions: {errors}")
 
-    definition_path = agent_root / "node.yaml"
     definition = load_yaml(definition_path)
-    for field in ("prompt", "requirements", "dod", "policy"):
+    for field in ("prompt", "requirements", "dod"):
         definition[field] = {"source": definition[field]}
     definition["skills"] = {"shared_refs": [], "private_source": "skills/"}
     definition["tools"] = {"shared_refs": [], "private_source": "tools/"}
     definition["knowledge"] = {"shared_refs": [], "private_source": "knowledge/"}
+    definition["model"] = {"capability": "fast"}
+    definition["limits"] = {"max_turns": 4, "timeout": "60s"}
+    definition["permissions"] = {"inherit_project": True, "network": "inherit", "workspace_write": True}
     write_yaml(definition_path, definition)
-    policy_path.write_text(
-        "model:\n  capability: fast\n"
-        "limits:\n  max_turns: 4\n  timeout: 60s\n"
-        "permissions:\n  inherit_project: true\n  network: inherit\n  workspace_write: true\n",
-        encoding="utf-8",
-    )
     valid, errors = app.handler._validate_node("proposal_writer", emit=False)
     check(valid, f"previous scaffold shape remains readable for existing fixtures: {errors}")
 

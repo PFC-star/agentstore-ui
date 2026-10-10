@@ -2,7 +2,6 @@
 id: material_prepare
 name: 旅游提案资料准备
 description: 解析客户材料并补充可核验的当前交通与安全信息，产出带来源登记的结构化材料包，不生成 PPT。
-version: 1.0.0
 
 trigger:
   intent_keywords: ["准备材料", "解析资料", "核验信息", "材料预处理"]

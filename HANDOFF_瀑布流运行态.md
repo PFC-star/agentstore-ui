@@ -153,3 +153,31 @@ auto 模式早有富运行态，workflow 模式一直是旧静态瀑布流（一
 改动文件：ui/stream.py（navigable_ops developer_only）、app.py（_normal_loop nav + to_normal 光标 + _in_dev_trajectory + 角色徽章通过 waterfall + 时间线泳道）、ui/waterfall.py（_role_badge）、tests。
 
 看效果：`.venv/bin/python3 原型/devkit_v04.py` → 跑 auto/workflow → **Esc 进开发者轨迹 → j/k 移动、Enter 折叠、1-3 深度都能用**；顶部时间线泳道 + op 行角色徽章，逼近网页 viewer。
+
+## 15. 内容丰富化 + 完成态措辞（2026-08-24，/goal 自主）
+用户反馈"内容丰富度不够、逻辑有些错乱、要更精美"。确认：**保持审批位置与 plan_adjust 不动**（用户明确"保持现状/不用改"），只做**加厚+精美**。10/10 测试绿（run_state 195 断言）。
+
+- **understand 加厚**：thinking done_label（"思考中…"完成后→"拆解需求"，去掉"思考中…✓"别扭态，新 `done_label` 字段接入 stream tick）；knowledge.search 提前点明"Claude Code plan-based 无月度价"；scope 加叙述句 + 更细口径（币种/周期/单列）。
+- **并行差异化**：3 家子代理从 3 子步扩到 4 子步、各自不同（Cursor 解析套餐表 / Copilot 比 Individual-Business-Enterprise / Claude Code 查订阅口径），detail_lines 更具体（套餐/能力/来源行）。
+- **新增"构建对照表"阶段**：`skill.build_table` 把并行结果合并成对照表（月度价一栏 + Claude Code 单列），ctrl+o 看完整表。
+- **完成摘要加厚**：Final answer 加"关键结论"三条 + plan-based 口径 ⚠ 提示；Next 建议更贴合（"补充 Windsurf 和 Qodo"追加 prompt）。`_finish_run` 是 auto+flat 共用，只加不改 gate 断言的产物路径。
+- **workflow(deck_production)加厚**：node2 加 `skill.make_outline`（12 页大纲）+ 并行页组差异化（封面+概览/日程1-3/日程4-6+预算/供应商+致谢）；node3 加 `skill.review_deck` 四维审核（布局/引用/预算/品牌）。
+- 总 op 数 ~40→59。测试：test_run_state 更新阶段断言 + 加构建对照表/完成摘要/workflow 加厚断言；user_view 窗口 90→300 覆盖全阶段。
+
+改动文件：commands/handlers.py（_build_understand_timeline / _launch_alive_timeline 加 merge 阶段+子代理差异化 / _finish_run 摘要 / _build_alive_workflow_timeline 加 outline+review+页组差异化 / stream tick done_label）、tests/test_run_state.py。
+
+看效果：`.venv/bin/python3 原型/devkit_v04.py` → auto run："拆解需求"完成态、并行 4 子步差异化、构建对照表、完成摘要关键结论；workflow run：生成大纲、页组差异化、四维审核。Ctrl+O/Esc 轨迹照常。
+
+## 16. workflow node 级调试（Python debug 式 + 地铁图）（2026-08-24，/goal 自主）
+用户要专项处理模式的调试交互：Python 调试式（next/continue）、地铁线路图步骤显示、F9 开关+标识、node 级单步。全部落地，10/10 测试绿（run_state 208 断言）。
+
+- **调试引擎**（复用 alive workflow）：`alive_run` 加 `debug/debug_paused/debug_release_i/debug_metro`。`tick()` 顶部：debug 开启且到 wfnode 边界(且未被放行) → 暂停返回 `debug_paused`。`_wants_auto_tick` 在 debug_paused 时返 False（冻结自动推进，等按键）。控制方法：`alive_debug_toggle`(F9)/`alive_debug_step`(F10 放行当前 node 边界→跑到下个 node 再断)/`alive_debug_continue`(F5 关调试转自动)/`alive_debug_stop`(Shift+F5)。`_sync_debug_metro` 从 wfnode 序列算当前进度。
+- **交互**（对齐 Python debug）：F9 开/关调试；F10=下一步(执行下一个 node)；F5=执行完(continue)；Shift+F5=停止。只能 node 级（node 内 tick 自动流，node 间断点）——符合用户"调试只能分 node"。
+- **地铁图 footer**（`_alive_debug_footer_lines`）：竖向 ✓(已完成)/◉ ← 当前/○(未来) + `node n/N` + F10/F5/Shift+F5/F9 控制提示。
+- **DEBUG 标识**（`_interaction_hint`）：运行中显 `专项运行中 · F9 开 node 调试`；开启后显 `[DEBUG] node 级调试中 · F10 下一步 · F5 执行完 · F9 关`（输入框上方）。
+- 键位：line_editor 加 `KEY_F9`(`\x1b[20~`)。
+- 测试：test_run_state 加 test_workflow_debug_stepping（F9 开关/断点暂停/地铁图 4 node/F10 逐 node/F5 continue 到完成）。
+
+改动文件：commands/handlers.py(debug 引擎 + 控制方法 + tick 断点)、app.py(F9/F10/F5 键 + _alive_debug_footer_lines 地铁图 + DEBUG 标识 + _wants_auto_tick)、input/line_editor.py(KEY_F9)、tests。
+
+看效果：`.venv/bin/python3 原型/devkit_v04.py` → open travel-ppt-agent → /run → Shift+Tab 切 deck_production → 提交 → **F9 开调试**(显 DEBUG 标识+地铁图) → **F10 逐 node 单步**(◉ 沿地铁图前进) → **F5 执行完** / Shift+F5 停止。

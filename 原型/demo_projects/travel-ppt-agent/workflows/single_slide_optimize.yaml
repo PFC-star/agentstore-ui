@@ -2,7 +2,6 @@
 id: single_slide_optimize
 name: 优化指定 PPT 页面
 description: 对已有提案的指定页面进行定向优化（内容/布局/数据/视觉），重新渲染并验收。
-version: 1.0.0
 
 trigger:
   intent_keywords: ["优化第X页", "修改页面", "调整这一页", "单页优化"]

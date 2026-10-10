@@ -404,7 +404,7 @@ def test_completion_and_help_spec():
     check("/plan" not in cmds and "/mcp" not in cmds and "/register" not in cmds, "顶层命令不含 /plan /mcp /register")
     check("/workspace" in cmds, "顶层命令包含 /workspace")
     check("/sync" in cmds and "sync" in PARAM_SPECS, "/sync 命令与参数提示存在")
-    check("tool" in PARAM_SPECS and any("mcp reload" in x[0] for x in PARAM_SPECS["tool"]), "/tool mcp reload 参数提示存在")
+    check("tool" in PARAM_SPECS and any("mcp connect" in x[0] for x in PARAM_SPECS["tool"]), "/tool mcp connect 参数提示存在")
     check(any(x[0] == "mcp add" for x in PARAM_SPECS["tool"]), "/tool mcp 作为参数候选可发现")
     check("workspace" in PARAM_SPECS, "/workspace 参数提示存在")
     check("/policy" in cmds and "policy" in PARAM_SPECS, "/policy 命令与参数提示存在")
@@ -416,9 +416,9 @@ def test_completion_and_help_spec():
     check("help.schema" in all_text(app) and "tool.yaml" in all_text(app), "/help schema tool 可用")
 
 
-def test_mcp_reload_and_run_prompt_label():
-    print("\n[TEST] MCP reload + run prompt label")
-    app = fresh("_mcp_reload")
+def test_mcp_connect_and_run_prompt_label():
+    print("\n[TEST] MCP connect + run prompt label")
+    app = fresh("_mcp_connect")
     check(app._prompt_label() == "p", "项目层角标使用项目名")
     app.dispatch("/tool mcp")
     check("MCP Control Page" in all_text(app) and "remote HTTP" in all_text(app) and "local stdio" in all_text(app),
@@ -426,10 +426,10 @@ def test_mcp_reload_and_run_prompt_label():
     app.dispatch("/exit")
     check(app._prompt_label() == "p", "退出页面后角标恢复项目名")
     app.dispatch("/tool mcp add")
-    app.dispatch("/tool mcp reload github")
+    app.dispatch("/tool mcp connect github")
     txt = all_text(app)
-    check("mcp.reloaded" in txt and "schema refreshed" in txt and "server package unchanged" in txt,
-          "/tool mcp reload 刷新 schema 且不升级 server 包")
+    check("mcp.connected" in txt and "authenticated true" in txt,
+          "/tool mcp connect 认证并连接 server")
     app.dispatch("/run")
     check(app._prompt_label().startswith("run:sess_"), "进入 Run 后角标使用 run:<session>")
     app.dispatch("追加一轮 prompt")
@@ -462,7 +462,7 @@ def main():
     test_alias()
     test_command_matrix_and_common_handlers()
     test_completion_and_help_spec()
-    test_mcp_reload_and_run_prompt_label()
+    test_mcp_connect_and_run_prompt_label()
 
     print("\n" + "=" * 60)
     if _fails:

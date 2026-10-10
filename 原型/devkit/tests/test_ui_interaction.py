@@ -190,7 +190,7 @@ def test_editor_headless_fallback_and_one_level_exit():
         app.dispatch("prompt")            # Prompt page
     page_before = app.state.current_page
     with _hush():
-        app.dispatch("edit system")       # headless → built-in fallback
+        app.dispatch("system")            # headless → built-in fallback
     check(app.state.current_page == "Editor", "headless 无 TTY 回退内置编辑器")
     check("no TTY" in all_text(app) or "built-in" in all_text(app), "标注 built-in (no TTY)")
     with _hush():

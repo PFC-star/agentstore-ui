@@ -108,6 +108,64 @@ def _human_size(n: int) -> str:
     return f"{n:.1f} TB"
 
 
+def complete_fs_path(text: str, only_dirs: bool = True) -> List[str]:
+    """cd 式文件系统路径补全：返回匹配 text 前缀的候选完整路径串。
+
+    交互面板的路径输入用（不同于 @file 的项目内补全）。规则贴近 shell 的 cd：
+      - 空串 → 补全当前工作目录下的条目
+      - ~ / ~/... → 展开到 home
+      - 绝对/相对路径都支持
+      - 目录候选带结尾 '/'，方便继续深入
+    返回的字符串保留用户输入的书写形态（~ 前缀、相对/绝对），只替换尾段。
+    """
+    raw = text or ""
+    # 拆出"已确定的目录部分"与"正在输入的尾段"
+    if raw.endswith("/"):
+        head, frag = raw, ""
+    else:
+        head, _, frag = raw.rpartition("/")
+        if raw and "/" not in raw:
+            head, frag = "", raw
+        elif head == "" and raw.startswith("/"):
+            head = "/"
+    # 展开 head 为真实目录
+    if head.startswith("~"):
+        base_dir = Path(head).expanduser()
+    elif head.startswith("/"):
+        base_dir = Path(head)
+    elif head == "":
+        base_dir = Path.cwd()
+    else:
+        base_dir = Path.cwd() / head
+    try:
+        entries = sorted(base_dir.iterdir(), key=lambda p: p.name.lower())
+    except (OSError, ValueError):
+        return []
+    out = []
+    for p in entries:
+        if not p.name.startswith(frag):
+            continue
+        is_dir = p.is_dir()
+        if only_dirs and not is_dir:
+            continue
+        # 重建为用户书写形态：head 原样 + 名称（目录补 /）
+        prefix = head if head in ("", "/") or head.endswith("/") else head + "/"
+        cand = f"{prefix}{p.name}" + ("/" if is_dir else "")
+        out.append(cand)
+    return out
+
+
+def longest_common_prefix(items: List[str]) -> str:
+    """候选串的最长公共前缀（Tab 一次补到公共段，shell 行为）。"""
+    if not items:
+        return ""
+    s1, s2 = min(items), max(items)
+    n = 0
+    while n < len(s1) and n < len(s2) and s1[n] == s2[n]:
+        n += 1
+    return s1[:n]
+
+
 def extract_at_references(text: str) -> List[str]:
     """从 prompt 文本中提取所有 @file 引用。"""
     refs = []

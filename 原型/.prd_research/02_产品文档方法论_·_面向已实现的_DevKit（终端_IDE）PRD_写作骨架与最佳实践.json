@@ -1,0 +1,116 @@
+{
+  "area": "产品文档方法论 · 面向已实现的 DevKit（终端 IDE）PRD 写作骨架与最佳实践",
+  "summary": "这是一份\"复杂开发者工具类产品 + 已有大量代码实现 + 双读者\"三重约束下的 PRD 写作指南。骨架采用\"前半理解、后半开发\"的双读者分层：前半（问题/目标/用户旅程/概念模型）服务想理解产品的人，后半（架构/交互契约/数据 schema/实现索引/NFR/权限治理）服务照着开发的人。因为产品已经有运行代码，PRD 必须\"以现状为准\"——描述已实现的当前实际行为而非愿景，每条需求带实现状态标注，并用\"实现索引\"表把需求锚定到 file:symbol（这是本仓库 15/16 号 N 系列 PRD 已在用的成熟范式）。全篇沿用本仓库既有排版惯例：`>` 引用块声明文档状态与上位文档优先级、R 编号 + Priority、矩阵用表格、schema 用 fenced yaml/python、图用 mermaid（当前仓库仍是 ASCII 树，PRD 应升级为 diagrams-as-code）。骨架直接可裁剪自 PRD2（agent-store-overall-pdr(2).md）的章节顺序，并补齐开发者工具特有的架构/状态机/命令矩阵/权限治理四类章节。",
+  "concepts": [
+    {
+      "name": "双读者分层原则 (dual-audience layering)",
+      "meaning": "一篇 PRD 同时服务'想理解产品的人'与'照着开发的人'。做法：前半章（问题/目标/用户旅程/概念模型/架构总览）用自然语言讲清 what 与 why，任何非技术读者可读；后半章（功能需求/交互契约/数据 schema/NFR/实现索引）下沉到可开发粒度。每章开头一句'本章读者'指引，避免开发者被迫读营销、也避免 PM 被 schema 劝退。"
+    },
+    {
+      "name": "以现状为准 / 反向 PRD (current-state-first)",
+      "meaning": "产品已有运行代码时，PRD 描述的是'已实现的当前实际行为，不是提案，每条可在运行版复现'（本仓库 DevKit已实现功能变更记录.md 开篇原话）。写法：先读代码归纳真实行为→再落 PRD；与文档冲突时以运行版 MAIN 代码 + git 为准（对齐项目记忆'运行版=MAIN，改动必须落到 MAIN 才算交付'）。"
+    },
+    {
+      "name": "实现状态标注 (implementation status tag)",
+      "meaning": "每条需求/能力后挂一个状态标签，区分已建成与愿景：✅已实现 / 🚧部分实现 / 📋规划中 / ⚠️与文档不一致(需校准)。让读者一眼分清'现在就是这样'和'我们想做成这样'，这是已实现产品 PRD 与从零 PRD 的最大区别。"
+    },
+    {
+      "name": "实现索引 (implementation index)",
+      "meaning": "把需求/交互契约反向锚定到代码位置的映射表（本仓库 15_PRD §8、16_PRD §11 已在用）。形如'契约点 → devkit/models.py:OP.tier / devkit/ui/stream.py:render_rows'。作用：给开发者可追溯落点，给维护者防止 PRD 与代码脱节。"
+    },
+    {
+      "name": "文档边界与优先级裁决 (document boundary)",
+      "meaning": "每篇 PRD 头部显式声明：本文管什么/不管什么、上位文档是谁、冲突时以谁为准。本仓库惯例是 `> 上位文档：… 以本文为准` 引用块 + CLAUDE.md 的 P0-P3 优先级链（PRD2 最高）。避免多文档并存时的口径漂移。"
+    },
+    {
+      "name": "Priority 分级 (P0/P1/P2)",
+      "meaning": "每条功能需求标 Priority：P0(必须/MVP) / P1(重要) / P2(锦上添花)，PRD2 每个 R 块顶部即 `Priority：P0`。配合 RICE(Reach×Impact×Confidence÷Effort) 做取舍依据，让'砍范围'有据可依。"
+    },
+    {
+      "name": "可验收需求 (testable requirement)",
+      "meaning": "需求写成可被非开发者勾验的判定，优先 Given-When-Then + 具体阈值（'p95 < 500ms'而非'快'）。覆盖 happy path 与至少一条错误路径。每条可验收项对应一个测试用例，接上实现索引形成需求→代码→测试的追溯链。"
+    },
+    {
+      "name": "NFR / ISO 25010 清单",
+      "meaning": "非功能需求最常被漏写。用 ISO/IEC 25010 八维当 checklist 逐项一句话：性能效率/可靠性/易用性/安全性/兼容性/可维护性/可移植性/功能适宜性。开发者工具尤其要写：启动与响应时延、崩溃恢复、跨平台终端兼容、状态文件持久化。"
+    },
+    {
+      "name": "命令可用性矩阵 (command availability matrix)",
+      "meaning": "终端 IDE 的核心契约不是按钮而是'某状态下有哪些命令/键位可用'。用二维表（状态×可用交互）表达，如 15_PRD §7 的 run 期矩阵。这是 CLI/TUI 类 PRD 独有、且开发者最需要的一章。"
+    },
+    {
+      "name": "状态机契约 (state-machine contract)",
+      "meaning": "运行态用显式状态机描述，如 DevKit 的 run_state：waiting_prompt→plan_review→waiting_approval→running→debug…（16_PRD §2）。状态机既是需求也是实现约束，配 mermaid stateDiagram-v2 表达迁移条件。"
+    },
+    {
+      "name": "作用域栈 (scope stack)",
+      "meaning": "DevKit 的导航模型是分层作用域：devkit → project → 资源页(node/workflow/tool/mcp/skill/prompt/knowledge/policy) → run（已实现变更记录 §0）。PRD 需把它当一等公民画出来，命令的可用性、back 语义都挂在这条栈上。"
+    },
+    {
+      "name": "TDC 四维约束 (Trust/DoD/Constraint)",
+      "meaning": "本产品的红线治理语义：DoD(完成定义)、角色约束、事实一致性、红线语义约束（CLAUDE.md §3）。加上工作区/网络/HTTP/系统调用/文件读写/高风险工具的权限治理，需单独成章并配决策流程图，禁止在正文里一笔带过。"
+    },
+    {
+      "name": "diagrams-as-code (mermaid)",
+      "meaning": "图用 mermaid 文本而非截图，随代码进 git、可 diff、可评审、抗腐化。本仓库当前仍用 ```text ASCII 树（grep 全仓库 0 处 mermaid），PRD 应作为引入点升级；mermaid 不追求像素级美观，复杂拓扑再退回专业工具。"
+    }
+  ],
+  "key_facts": [
+    "PRD2（项目管理/agent-store-overall-pdr(2).md）提供了可直接复用的成熟骨架顺序：Title→Summary→Document Boundary→Problem Statement→Goals→Target Users→User Needs/Use Cases/Key Journeys→Requirements(R1–R17)→Scope→Non-Goals→Assumptions→Constraints/Dependencies→Design References→Open Questions→Owners（见其 3–1051 行标题）。开发者工具 PRD 在此基础上补齐架构/状态机/命令矩阵/权限治理/实现索引五章。",
+    "PRD2 的需求块统一写法：每个 R 块顶部一行 `Priority：P0`，随后'核心能力：'加要点列表，末尾常有一句'普通用户看到的体验是：…'白话复述（见 agent-store-overall-pdr(2).md §R2/R3，294–360 行）。这是本仓库需求块的 house style，新 PRD 应对齐。",
+    "N 系列 PRD（15_Run瀑布流双模式与交互契约PRD.md、16_Run瀑布流运行态与并行内容设计PRD.md）是'功能级 PRD'样板：头部 `> 文档状态：当前方案（PRD）` + `> 上位文档：… 以本文为准` 引用块声明边界与冲突裁决；正文大量用表格表达矩阵；末章固定是'实现索引（原型代码）'把契约映射到 file:symbol（15_PRD 89–95 行、16_PRD §11）。",
+    "15_PRD §7 '命令可用性矩阵'是终端 IDE PRD 的关键范式：二维表按运行态列出可用交互（waiting_prompt / plan_review / waiting_approval / waiting_user / debug / NORMAL 各自的键位与命令）。新 PRD 的交互契约章应照此结构。",
+    "16_PRD §2 用运行态状态机 OP.run_state 组织运行章；15_PRD §5 用 Python debugger 键位（F5/F10/F11/Shift+F5）+ 地铁式进度条描述调试模式——说明本产品的交互契约天然适合 stateDiagram + 键位表两种表达并存。",
+    "'以现状为准'已有权威范本：DevKit已实现功能变更记录.md 开篇明确'描述的是已实现的当前实际行为，不是提案。每条都可在运行版代码/demo 中复现'，且用'变更前/变更后/设计原则(可提炼进 PRD)/实现要点(PRD 可忽略)'四段式，天然分离'给理解者'与'给开发者'的信息。新 PRD 的现状章应继承这套四段式。",
+    "现状章需带'校验基线'事实：DevKit已实现功能变更记录.md §0 记录 headless 测试基线 9 通过/7 失败（7 个失败是历史 fixture 破损，与改动无关），并规定'回归判据看签名而非绝对数'。PRD 描述质量现状时应引用这类可复现基线而非模糊形容。",
+    "核心对象清单以 CLAUDE.md §3 为准：Agent / Session / Thread / Mode / Workspace / TDC；概念模型章必须把这六个对象及关系画全。注意总纲V2 §1.5 的对象关系图（```text 树）当前只画到 Agent Package→资源→Session→Workspace→Trace→Submission，未显式含 Thread/Mode，PRD 需补齐。",
+    "作用域栈是导航契约的事实来源：devkit → project → 资源页(node/workflow/tool/mcp/skill/prompt/knowledge/policy) → run（DevKit已实现功能变更记录.md §0 原文）。命令矩阵、back 语义、`switch` 选择器都挂在这条栈上。",
+    "配置契约章的字段事实可直接取自变更记录 §6 的'期望的 node.yaml/workflow.yaml 顶层结构'（含 model/execution/interaction/permissions 四块内联、无 version 行、无 policy: 引用行）——这是 schema 章 fenced yaml 的现成来源，且已是收敛后的现状口径。",
+    "权限治理章的红线来自 CLAUDE.md §3：工作区/网络/HTTP/系统调用/文件读写/高风险工具均需治理；TDC 四维=DoD/角色约束/事实一致性/红线语义。变更记录 §4 还给出项目级→节点级 policy 的 ceiling 校验（子节点权限不得放宽于项目 policy）这一具体治理规则，可入决策流程图。",
+    "排版惯例（全仓库一致，新 PRD 必须遵守）：① 文档头用 `>` 引用块写'文档状态/上位文档/冲突以本文为准'；② 矩阵与枚举一律 markdown 表格；③ 配置/代码用 fenced ```yaml / ```python；④ 章内'实现要点'可显式标注'(PRD 可忽略，供工程参考)'做信息分层；⑤ 设计原则用 `>` 引用块高亮（如变更记录 §1 '单一隐含对象场景下收敛为裸动词'）。",
+    "术语表与附录是双读者刚需：本产品术语密集（Agent/Session/Thread/Mode/Workspace/TDC/Trace/Submission/op/tier/node/workflow/plan_control）。附录应放：命令地图全表（总纲V2 §11 已有）、配置样例全文、demo 运行 log 脚本（16_PRD §7/§8）、与'已实现功能变更记录'的交叉引用、参考资料。",
+    "CLAUDE.md 冲突优先级链（P0 PRD2 > P1 总纲V2/09修订策略 > P2 组件Spec/技术架构 > P3 历史草案）应写进 PRD 的'文档边界'章，作为本篇在文档体系中的定位声明，避免读者拿旧草案覆盖 PRD2。",
+    "当前仓库图形表达现状：grep '```mermaid' 项目管理/ 命中 0 处，现有图均为 ```text ASCII 树（如总纲V2 §1.5/§1.6）。这既是事实基线，也是 PRD 可改进点——建议新 PRD 统一改用 mermaid，并在附录留一句'图为 diagrams-as-code，随文本进 git'。"
+  ],
+  "flows": [
+    "第0章 · 文档元信息与阅读指引 —— 【写什么】文档状态(当前方案/草案/已冻结)、版本与更新日期、Owner、本篇在文档体系中的定位与上位文档优先级(引 CLAUDE.md P0-P3 链)、'本篇读者与怎么读'(理解者读 1-7 章，开发者读 8 章后)、术语表指针。【要点】用 `>` 引用块，一屏内讲清'这是什么/以谁为准/怎么读'。【坑】漏写冲突裁决→多文档口径漂移。【图】无(纯声明)。",
+    "第1章 · 概述 / Summary —— 【写什么】一句话定义(参总纲V2 §2.1 '面向 Agent 开发者的单人本地工程化开发与提交工具链')、电梯陈述、以及'现状快照'一段(已实现到什么程度/校验基线)。【要点】现状快照是已实现产品 PRD 的特色，先给读者定位'产品已跑起来，本文是收敛口径'。【坑】写成愿景 slogan 而不敢说现状。【图】可选一张能力全景 flowchart。",
+    "第2章 · 问题陈述与背景 (Problem Statement) —— 【写什么】要解决的用户/业务痛点、为什么现在做、机会。参 PRD2 §Problem Statement(23-36 行)。【要点】别把问题写成'缺某功能'，要挖到痛点(开发者手工拼 Agent 工程易错、缺标准化提交链路)。【坑】问题与解决方案混写。【图】可选：现状痛点→期望状态对比图(flowchart LR)。",
+    "第3章 · 目标与非目标 (Goals / Non-Goals) —— 【写什么】可量化目标 + 明确不做什么(PRD2 §Goals 37-71、§Non-Goals 815-911 是现成范本，含11条 Non-Goal)。【要点】Non-Goals 是防范围蔓延最有力的一章，要具体到'不做图形化低代码编排/不做开放 MCP 市场'。【坑】只写目标不写非目标。【图】无。",
+    "第4章 · 目标用户与角色 (Personas) —— 【写什么】开发者画像与场景(总纲V2 §2.2 表：内部开发者/受邀内测/社区开发者)。【要点】开发者工具用'开发者 persona + 技术场景'替代消费级 user story；写清各角色用 DevKit 的目的与技术水位。【坑】把 persona 写成人口统计而非'他要完成什么工程任务'。【图】可选角色-能力矩阵表。",
+    "第5章 · 用户需求 / 核心用例 / 关键旅程 —— 【写什么】跨切需求 + 核心用例 + 端到端关键旅程(PRD2 §User Needs/Use Cases/Key Journeys 105-273 是范本)。DevKit 主旅程：init→配置(prompt/tool/skill/mcp/knowledge/policy)→run 验证→test→/submit→按审核迭代(总纲V2 §4.1)。【要点】旅程要贯穿作用域栈。【坑】旅程停在 happy path。【图】★用户旅程图 journey(见 diagram_hints)。",
+    "第6章 · 产品概念模型与核心对象关系 —— 【写什么】六大对象 Agent/Session/Thread/Mode/Workspace/TDC 的定义与关系、Agent Package 内部能力结构(总纲V2 §1.5/§1.6)。【要点】这是双读者的枢纽章，理解者靠它建立心智，开发者靠它对齐数据边界；务必补齐 Thread/Mode(现有 §1.5 树缺)。【坑】只文字不画关系。【图】★对象关系图 erDiagram 或 classDiagram(见 diagram_hints)。",
+    "第7章 · 系统架构与组件 (Architecture) —— 【写什么】分层架构(TUI 层/命令派发层/领域模型层/运行时/持久化)、组件职责与边界、与开发者中心 SaaS / 平台 pipeline 的协同(总纲V2 §3)。【要点】主要服务'照着开发的人'；标出可扩展点与外部依赖边界。【坑】把架构写成实现细节堆砌，缺整体图。【图】★分层架构图 flowchart TB + subgraph(见 diagram_hints)。",
+    "第8章 · 功能需求 / 核心能力 (Functional Requirements) —— 【写什么】按能力域拆 R 编号需求，每条挂 Priority(P0/P1/P2) + 实现状态标签(✅🚧📋⚠️) + 可验收判定。沿用 PRD2 R1-R17 的 `Priority：` + '核心能力：'要点 + 白话复述三段式。【要点】按用户旅程而非模块组织；每条可验收(Given-When-Then)并接实现索引。【坑】罗列穷举导致臃肿、缺 Priority、缺现状标注。【图】按需在复杂能力下嵌流程图。",
+    "第9章 · 关键交互契约与状态机 (Interaction Contract) —— 【写什么】命令可用性矩阵(状态×可用交互，参 15_PRD §7)、键位规范、运行态状态机(run_state)、关键链路时序(如审批真实暂停、mode 切换执行链)。【要点】终端 IDE PRD 的灵魂章；矩阵+状态机+时序三图并用。【坑】用散文描述交互→开发者无法照做。【图】★状态机 stateDiagram-v2 + ★时序图 sequenceDiagram + 命令矩阵表(见 diagram_hints)。",
+    "第10章 · 数据模型与配置契约 (Data / Config Schema) —— 【写什么】agent.yaml/node.yaml/workflow.yaml/policy 等的字段 schema 与约束，直接取变更记录 §6 '期望的顶层结构'为现状口径(四块内联、无 version、无 policy 引用)。【要点】每个字段给'类型/必填/枚举/默认/校验规则'表；schema 用 fenced yaml。【坑】schema 与代码真实校验不一致(如 version 必填已废)。【图】可选配置对象关系 flowchart。",
+    "第11章 · 非功能需求 (NFR) —— 【写什么】按 ISO 25010 八维逐项一句话：性能(启动/响应时延)、可靠性(崩溃恢复、状态文件 ~/.devkit_state 持久化)、易用性、安全、跨终端兼容、可维护性、可移植性、功能适宜性。【要点】给具体阈值而非形容词。【坑】整章缺失或只写'高性能'。【图】无(用指标表)。",
+    "第12章 · 权限治理与 TDC 约束 (Trust Layer) —— 【写什么】权限矩阵(工作区/网络/HTTP/系统调用/文件读写/高风险工具)、TDC 四维(DoD/角色/事实一致/红线)、项目级→节点级 policy ceiling 校验(变更记录 §4)。【要点】本产品红线，必须独立成章 + 决策流程图。【坑】把治理揉进功能需求一笔带过。【图】★权限决策流程图 flowchart(见 diagram_hints)。",
+    "第13章 · 边界情况与错误处理 (Edge Cases / Error-as-Observation) —— 【写什么】异常路径、失败降级(如审批拒绝→工具降级为警告并本地兜底，15_PRD §4)、Error as Observation 语义(总纲V2 §8.3)。【要点】每个核心能力至少一条错误路径。【坑】只写 happy path。【图】可选错误分支 flowchart。",
+    "第14章 · 现状与实现索引 (Current State & Implementation Index) ★已实现产品核心章 —— 【写什么】需求↔代码 file:symbol 映射表(参 15_PRD §8/16_PRD §11)、已实现/部分/规划/与文档不一致四态清单、可复现校验基线(9 通过/7 失败签名口径)。【要点】用'变更前/变更后/设计原则(入 PRD)/实现要点(PRD 可忽略)'四段式描述已落地行为；以 MAIN 运行树 + git 为事实源。【坑】写成愿景而非'当前就是这样、可复现'。【图】需求→代码追溯可选表格即可。",
+    "第15章 · 范围、分期与里程碑 (Scope / Phasing / Roadmap) —— 【写什么】一期边界(总纲V2 §1.3)、分期计划(参 16_PRD §10 实现分期)、里程碑与交付物。【要点】区分'已交付/进行中/规划'，与第14章实现状态呼应。【坑】里程碑与现状脱节。【图】可选 gantt 或分期 flowchart。",
+    "第16章 · 风险、假设与依赖 (Risks / Assumptions / Dependencies) —— 【写什么】技术风险与回滚策略、关键假设(PRD2 §Assumptions 911-961)、跨团队/第三方依赖与约束(PRD2 §Constraints/Dependencies)。【要点】每条风险给缓解与回滚。【坑】假设不写→后期返工。【图】无。",
+    "第17章 · 开放问题与决策记录 (Open Questions / Decision Log) —— 【写什么】待定问题(PRD2 §Open Questions 1039)、已决决策及理由(ADR 风格)。【要点】决策记录让'为什么这么定'可追溯，尤其记文档与代码冲突的裁决(如节点级 policy 移除、workflow 扁平化)。【坑】只留问题不留决策。【图】无。",
+    "第18章 · 术语表 (Glossary) —— 【写什么】Agent/Session/Thread/Mode/Workspace/TDC/Trace/Submission/op/tier/node/workflow/plan_control/scope stack 逐条定义。【要点】双读者刚需，术语首次出现处链接到此。【坑】术语在正文各处各说各话。【图】无(定义表)。",
+    "第19章 · 附录 (Appendix) —— 【写什么】命令地图全表(总纲V2 §11)、完整配置样例、demo 运行 log 脚本(16_PRD §7/§8)、与'DevKit已实现功能变更记录.md'的交叉引用、外部参考(PRD 最佳实践/mermaid 指南)。【要点】把会打断正文节奏的长表/长样例下沉到此。【坑】正文塞满长代码块。【图】命令全表用大表格。"
+  ],
+  "diagram_hints": [
+    "对象关系图(第6章) —— mermaid erDiagram：实体 Agent、Session、Thread、Mode、Workspace、TDC、AgentPackage、Prompt/Knowledge/Tool/Skill/MCP/Policy、Trace、Submission。关键关系：Agent ||--o{ Session（一个 Agent 多 Session）、Session ||--o{ Thread、Session }o--|| Mode（选一种模式）、Session }o--o{ Workspace（多对多复用）、Agent ||--|| AgentPackage、AgentPackage ||--o{ 各资源、AgentPackage ||--|| Policy(TDC)、Session ||--o{ Trace、AgentPackage ||--o{ Submission。若关系语义复杂可退化为 classDiagram/flowchart。",
+    "Agent Package 内部结构图(第6章) —— mermaid flowchart TB + subgraph：AgentPackage 下分 prompts/、knowledge/、tools/(builtin/MCP/custom)、skills/、workflows/(扁平单文件 <name>.yaml)、nodes/<id>/node.yaml(内联 model/execution/interaction/permissions)、.trismind/(mcp.yaml+keychain、policy.yaml、config、tdc.yaml)、test/。对齐总纲V2 §1.6 但用现状口径(节点级 policy 已内联、workflow 已扁平)。",
+    "用户旅程图(第5章) —— mermaid journey：title DevKit 开发者主旅程；section 初始化(/init、脚手架)；section 配置(prompt/tool/skill/mcp/knowledge/policy 各资源页)；section 运行验证(/run、瀑布流、审批、调试)；section 测试(test cases、回归)；section 提交(/submit 预检+上传、审核迭代)。每步给情绪分与角色，暴露痛点步骤。",
+    "分层架构图(第7章) —— mermaid flowchart TB，subgraph 分四层：TUI 层(app.py 渲染/键位/瀑布流双层 user|developer)、命令派发层(commands/handlers.py、scope stack: devkit→project→资源页→run)、领域模型层(models.py：OP/ExecutionPlan/Session/Workspace)、运行时与持久化(harness 兼容运行、session.jsonl trace、~/.devkit_state)。右侧外部依赖：开发者中心 SaaS、平台 build/review/sign pipeline、OS keychain。含至少一条错误/降级边。",
+    "运行态状态机(第9章) —— mermaid stateDiagram-v2：[*]→waiting_prompt；waiting_prompt→plan_review(auto 出 Plan)；plan_review→running(接受)/waiting_prompt(对话修改)；running→waiting_approval(命中受控工具)；waiting_approval→running(允许)/warning-degrade(拒绝)；running→waiting_user(需求收集)→running；specialized 分支：waiting_prompt→debug(F5 继续/F10 单步/F11 进入/Shift+F5 停)；running→done→[*]。迁移标注触发条件。对齐 16_PRD §2 与 15_PRD §7 矩阵。",
+    "审批真实暂停时序图(第9章) —— mermaid sequenceDiagram：participant User、TUI(app)、Handlers、Harness、Tool。流程：Harness 执行到网络工具→发 approval.required→TUI 弹审批面板(允许一次/本会话允许/拒绝)→真实阻塞等待→User 应答→Handlers resolve→分支：允许则 _resume 继续剩余段 / 拒绝则工具降级为 ⚠ 并本地兜底。体现'必须真的暂停等待，不是回放'(15_PRD §4)。可再画一条 mode 切换执行链时序(auto Shift+Tab→append_run_prompt specialized 分支→_run_workflow(debug))。",
+    "权限决策流程图(第12章) —— mermaid flowchart TD：工具调用请求→查 effective_policy(项目级 policy ∩ 节点内联 permissions，取更严)→命中受控能力？→否:直接放行；是→需审批？→暂停等 approval→允许一次/本会话/拒绝→记录 trace。旁挂 ceiling 校验(子节点权限不得放宽于项目 policy，变更记录 §4)与 TDC 四维红线检查节点。",
+    "命令可用性矩阵(第9章，表非图) —— 二维 markdown 表：行=运行态(waiting_prompt/plan_review/waiting_approval/waiting_user/debug/NORMAL全屏)，列=可用交互与键位。直接沿用 15_PRD §7 结构。作用域栈可另配一张 flowchart LR：devkit→project→资源页(node|workflow|tool|mcp|skill|prompt|knowledge|policy)→run，标注各层 back 语义与 switch 选择器。"
+  ],
+  "open_questions": [
+    "文档与现状不一致(需在 PRD 校准并标 ⚠️)：总纲V2 §6.5 仍把 policy 描述为项目级 .trismind/policy.yaml + 节点级 policy.yaml，但 DevKit已实现功能变更记录.md §4 显示节点级 policy 已移除、四块(model/execution/interaction/permissions)内联进 node.yaml。PRD 应以现状为准，仅保留项目级 policy。",
+    "文档与现状不一致：总纲V2 §5.1 workflow 目录结构为 workflows/<name>/workflow.yaml，但变更记录 §3 已扁平化为单文件 workflows/<name>.yaml。schema 章须采用扁平化现状。",
+    "文档与现状不一致：node.yaml/workflow.yaml 的 version 字段在总纲/旧模板中曾必填，变更记录 §6 已改为非必填并从脚手架移除。PRD 校验规则表需更新为'version 可选、向后兼容'。",
+    "对象模型缺口：CLAUDE.md §3 核心对象含 Thread 与 Mode，但总纲V2 §1.5 的对象关系树未显式画出 Thread/Mode 及其与 Session 的关系。概念模型章需补齐这两个对象的定义与关系(尤其 Session↔Mode 的选择语义、Session↔Thread 的从属语义)。",
+    "编号体系待统一：PRD2 用 R1-R17 + Priority：P0；N 系列 PRD 用 N1-N13 迭代编号；变更记录用 §1-§9。新总 PRD 需确立统一的需求编号与交叉引用规范(建议主 PRD 用 R 编号，功能级 PRD 用子编号并回链)。",
+    "图形表达升级决策：全仓库当前 0 处 mermaid，均为 ```text ASCII 树(总纲V2 §1.5/§1.6)。是否在新 PRD 统一改用 mermaid diagrams-as-code？建议是(可 diff、抗腐化)，但需确认目标渲染环境(GitHub/JoySpace/本地 md 预览)是否都支持 mermaid，否则附 ASCII 兜底。",
+    "现状口径的事实源边界：变更记录 §附 指出 DevKit 曾多 worktree 并行、'修复只提交在隔离 worktree 未同步到运行树'导致用户看到旧行为。PRD 写现状前应先确认待描述行为确实在 MAIN 运行树 原型/devkit/ 生效(以 git + 可复现 demo 为准)，避免把未合并分支的行为写成现状。"
+  ]
+}

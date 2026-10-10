@@ -1,0 +1,20 @@
+# 统一 MCP 配置（doc12 §9.6A）：type: local|remote 一份文件
+name: fs
+type: local
+version: 1.0.0
+command: npx
+args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
+docker_id:             # 可选：以容器方式启动时填镜像/容器 ID
+cwd: .
+auth:
+  token_env: FS_MCP_TOKEN
+  env:                           # --env 写入 + 默认（运行时注入）
+    FS_TOKEN: ${local_secure_store:FS_TOKEN}
+permissions:
+  fs.search: auto_permissions
+tools:                           # discover 写入；enabled: true 才暴露给运行时
+  fs.search:
+    enabled: true
+    capabilities: [web.read]
+    control: auto_permissions
+    methods: [GET]

@@ -331,8 +331,8 @@ def build_mcp_tool_call(ts="09:42:01.058", failed=True) -> OP:
         auth.leaf("bound_account", "(none)")
         auth.leaf("error", "CONNECTION_REQUIRED")
         fix = op.add_section("suggested_fix")
-        fix.leaf("immediate", "/tool mcp auth github")
-        fix.leaf("alternative", "/tool mcp add github (if not installed)")
+        fix.leaf("immediate", "tool mcp auth github")
+        fix.leaf("alternative", "tool mcp add github (if not installed)")
         fix.leaf("docs", "https://docs.trismind.com/mcp/github")
         op.inline_hint = ["CONNECTION_REQUIRED: github.default not bound",
                           "   → /tool mcp auth github"]
@@ -405,7 +405,7 @@ def build_auth_event(ts="09:42:08.420", failed=True) -> OP:
     op.add_section("required_scopes", "issues:read, issues:write")
     if failed:
         op.add_section("error", "CONNECTION_REQUIRED")
-        op.add_section("fix", "/tool mcp auth github")
+        op.add_section("fix", "tool mcp auth github")
         op.inline_hint = ["CONNECTION_REQUIRED: github.default not bound",
                           "   → /tool mcp auth github"]
     else:

@@ -1,0 +1,105 @@
+{
+  "area": "Run 瀑布流运行态与双模式（DevKit 核心运行体验）",
+  "summary": "Run 瀑布流是 DevKit 运行期的核心界面：一棵「活的」可折叠钻取树，逐状态流式推进（先思考→执行→边执行边出字→交互暂停→终态），由无阻塞定时 tick() 模拟推进（无真实模型）。两种运行模式复用同一套 op 渲染：auto 自动协作（默认，主 Agent 生成纯文字 TODO Plan、经审批门后 step→node→op 编排）与 specialized 专项处理（固定 workflow，node 为第一层级、可 node 级调试）。运行态用 OP.run_state 状态机（queued/thinking/streaming/waiting/done/error/warn）驱动符号与流式文本；并行子代理用 parent(kind=parallel)+N×subagent 模型，各自独立推进、父行实时显示 ▸done/total。workflow node 级调试是 Python-debugger 式的 F9 开关 / F10 单步 / F5 跑完 / Shift+F5 停止，配竖向地铁图定位当前 node。代码里 auto 富流程（P1）完整可跑且 123 条断言全绿，但 workflow 富流程（P3）当前因 demo fixture `deck_production.yaml` 缺 `specialized` 块而 19 条断言全红——是 fixture 破损而非功能代码回归。",
+  "concepts": [
+    {
+      "name": "Run 瀑布流（Waterfall）",
+      "meaning": "运行期主界面的一棵 op 树，是 trace 的可折叠投影。折叠态只有 SYM｜NAME｜DUR 三段；展开态才显参数/请求/响应。渲染入口 ui/stream.py render_rows() + ui/waterfall.py render_op()。"
+    },
+    {
+      "name": "OP.run_state（运行态状态机）",
+      "meaning": "models.py:95 新增字段，默认 done（旧 op 逐字节兼容）。取值 queued○/thinking✻✳✱/streaming▸·/waiting⏸/done✓/error✗/warn⚠。thinking/streaming 携 partial_text(已流出)+full_text(完整目标)，每 tick 追加若干字符。"
+    },
+    {
+      "name": "auto 自动协作模式",
+      "meaning": "默认模式。主 Agent 生成纯文字 TODO Plan（不带 node），经 plan_gate 审批门确认后编排 step→node→op。角标 run:<sess> · auto ▸。无 node 级调试。"
+    },
+    {
+      "name": "specialized 专项处理模式",
+      "meaning": "执行固定 workflow。首层就是 node（node→tool/final_response），无 Plan、无需求问卷（需求由执行 node 自己按需收集）。角标 run:<sess> · <workflow名> ▸。可 node 级调试。Shift+Tab 或 /mode / /switch 切入。"
+    },
+    {
+      "name": "tick()（推进器）",
+      "meaning": "handlers.py:6472 状态机推进器。按 timeline[i] 的 kind 分派：stream 逐字符追加、parallel 各 subagent 独立推进、approval 真实暂停、plan_gate 弹计划面板、wfnode node 边界、final 收尾。paused/无流时 no-op。返回本次动作类型字符串。"
+    },
+    {
+      "name": "timeline / alive_run",
+      "meaning": "app.alive_run = {timeline:[entry...], i, ptick, paused, phase, ...}。每个 entry 是 {kind, op, ...}。i 是当前游标，_alive_activate() 在 i 前移时 reveal 该 entry 的 op 进 stream（按时间逐个揭示）。"
+    },
+    {
+      "name": "并行子代理模型",
+      "meaning": "父 op kind=parallel(lane_total/lane_done) + N 条 kind=subagent(各自 parent_id 指父、独立 run_state/partial_text/sub_steps)。用户模式=父行 ▸n/N + N 子行折叠内部；开发者模式=每 subagent 挂完整子树。"
+    },
+    {
+      "name": "wfnode（workflow node 地铁头）",
+      "meaning": "kind=wfnode 的 op，workflow 专项的第一层级。渲染为地铁行 ◉当前(青加粗)/✓完成/○未来。node 内部段（thinking/tool/parallel）挂在其后的 timeline entry。"
+    },
+    {
+      "name": "两层瀑布流 tier（user/developer）",
+      "meaning": "OP.tier 控制可见性。用户瀑布流(INSERT)只显 tier=user；开发者瀑布流(ESC，developer_only=True)显结构化 turn→step→node→op 轨迹。运行态 alive op 属 user 层，两视图都可见（但 ESC 走独立的 developer 结构树，不混入扁平 user op）。"
+    },
+    {
+      "name": "node 级调试（F9/F10/F5）",
+      "meaning": "specialized workflow 的 Python-debugger 式调试。F9 开/关调试(alive_debug_toggle)、F10 单步下一 node(alive_debug_step)、F5 跑到结束(alive_debug_continue)、Shift+F5 停止(alive_debug_stop)。debug 开启时 tick 在每个 wfnode 边界断（debug_paused），配 debug_metro 竖向地铁图。"
+    },
+    {
+      "name": "plan_gate（审批门）",
+      "meaning": "auto 富流程 understand 段播完后停在此处：生成 6 步 Plan、挂 Plan 面板、真实暂停等 Approve/Request-changes。Accept 后才 _launch_alive_timeline 跑执行段。真·plan mode（先确认再执行）。"
+    },
+    {
+      "name": "reveal 时序（_pending_reveal）",
+      "meaning": "op 用 reveal=False 建时先不进 stream，tick 激活(轮到它)时才 add_op 揭示——用户瀑布流按时间逐个流出，避免 write 等未到阶段的 op 提前显示。"
+    },
+    {
+      "name": "stream_mode（auto/step）",
+      "meaning": "app.py:126。auto=定时 tick 自动推进(~120ms select 超时 pump)；step=按推进键单步(F5，演示/截图)。headless 测试直接调 tick() N 次确定性推进。"
+    }
+  ],
+  "key_facts": [
+    "OP 运行态字段纯附加、默认 done 保证旧 op 逐字节兼容：models.py:93-106（run_state/partial_text/full_text/lane_total/lane_done/sub_steps/sub_step_done/tool/tool_args/detail_lines/collapse_summary/_pending_reveal）；kind 扩展 action|parallel|subagent|wfnode。",
+    "run_state 符号映射在 waterfall.py:225-244 run_state_glyph()：queued→○灰 / thinking→✻✳✱三帧(magenta,按frame轮换) / streaming→▸·两帧(blue) / waiting→⏸黄 / error→✗红 / warn→⚠黄 / done→统一✓绿（注释明确『去掉 ⏺ 实心圆歧义』）。",
+    "render_op(op,is_cursor,frame) 按 kind 分派：waterfall.py:363-377——action/parallel/subagent/wfnode 走 render_alive_op() 运行态单行渲染；step/node/op 走旧分层树(render_expanded/render_collapsed)。",
+    "render_alive_op（waterfall.py:259-360）：wfnode 渲染地铁行◉/✓/○；subagent 渲染 ⎿名称+符号+partial + 内部子步(○/▸/✓ 随 sub_step_done 点亮) + detail_lines(折叠+N lines/展开)；parallel 父行右侧对齐 ▸lane_done/lane_total(全done转✓绿)；action 工具行渲染 tool(args) + 流式 partial_text + ⎿结果行(inline_hint)。",
+    "tick() 状态机核心在 handlers.py:6472-6653，按 entry['kind'] 分派：stream(6496 逐字符 pos+=chunk，流完转 done+done_label/done_symbol/hints) / parallel(6516 各 sub 按 delay→thinking→streaming 独立推进，父 lane_done 实时，全done父转done) / plan_adjust(6563 插 Todo+改 plan 快照) / approval(6591 真实暂停 paused+run_state=waiting_approval+pending_wait_block) / wfnode(6616 揭示后立即推进内部段) / plan_gate(6624 弹 Plan 面板暂停) / final(6639 收尾调 _finish_run)。",
+    "auto 富流程入口：_execute_run 路由 handlers.py:4360-4396——① _is_ppt_demo_prompt(东京+提案)走静态 _run_ppt_demo；② _is_alive_demo_prompt('调研' in prompt, line 5687)走 _run_alive_demo；③ 兜底(4392)：任何非空 prompt + plan_control=none + 非 flat-market-research 也走 _run_alive_demo。",
+    "_run_alive_demo(handlers.py:5713)先播 understand 段(_build_understand_timeline:5730)：assistant 文本流 + bash(ls)/read(dod.md)/knowledge.search 真实工具行(各带折叠 detail_lines)，末尾 plan_gate 停下。auto tick 自动播完 understand。",
+    "_make_alive_plan(handlers.py:5816)生成 6 步 TODO 型 Plan(think/retrieve/parallel/approval/write/validate，style=todo,control=locked)；Accept 经 _resolve_locked_plan_action(3229,含模糊自然语言接受判定 _is_alive_accept)→_launch_alive_timeline(5831)。",
+    "_launch_alive_timeline(handlers.py:5831)构造执行段 timeline：计划已批准→并行调研3子代理(Cursor/Copilot/Claude Code,各含 sub_steps+detail)→合并对照表→plan_adjust(发现 Claude Code plan-based 假设不成立,动态插 Todo)→approval(联网核验真实暂停)→write×3产物→TDC验证→gap→final；同步 seed run_todos 5项。",
+    "并行推进：parallel entry 的 subs 各带 delay/chunk/think/steps/hint/detail；tick 里 ptick 计数，sd.delay 前显 thinking，之后 streaming 逐字符，sub_step_done=int(nsteps*pos/len)随进度点亮，父 lane_done=sum(done)。测试断言 mid-flight 出现 thinking/streaming/done 混合态(test_parallel_subagents_stream)。",
+    "specialized 路由：append_run_prompt(handlers.py:2916)的 specialized 分支(2929)——仅 selected_workflow=='deck_production' 且 project_path 含 'demo_projects' 时(2947)走 _run_alive_workflow 富运行态；其余 workflow 走旧静态 _run_workflow(execution=debug)。",
+    "_build_alive_workflow_timeline(handlers.py:6253)：4 个 wfnode(准备客户资料/生成提案方案/构建并审核PPT/确认并发布交付)，node2 含并行渲染大纲页(parallel lane_total=4,4页组)、node3 含 render_deck 失败重试+link_checker 降级warn、node4 含 approval 暂停。",
+    "node 级调试键位：app.py:2131-2152——F5(step模式单步,仅 stream_mode==step) / 然后 ar.phase=='workflow' 下 F9 toggle、debug 开时 F10 step / F5 continue / Shift+F5 stop。调试断点在 tick() handlers.py:6490-6494：debug 且 kind==wfnode 且未放行→debug_paused，_sync_debug_metro 更新地铁图。",
+    "alive_debug_* 方法 handlers.py:6201-6243：toggle(6201 置 debug 并 debug_release_i=None)、step(6215 debug_release_i=ar['i'] 放行当前边界)、continue(6225 关 debug 转自动)、stop(6234 清 alive_run 回 waiting_prompt)。",
+    "地铁图 footer：app.py:373-401 _alive_debug_footer_lines——竖向 ✓已完成/◉当前(← 当前)/○未来 + 『F10 下一步 · F5 执行完 · Shift+F5 停止 · F9 关调试』。debug_metro={current,total,step_name,step_names} 由 _sync_debug_metro(handlers.py:6181)算。",
+    "tick 推进驱动：app.py _TickingInput(3231)包装 readkey——auto 模式有活跃 alive_run 时 select 超时 tick_interval(0.12s) pump tick()+动画帧；暂停/详情页/debug_paused 时 _wants_auto_tick()=False(3214)退化为纯阻塞读零轮询。",
+    "tier 可见性：stream.py:49-75 is_visible——developer_mode=False 隐藏 tier=developer op；render_rows(developer_only=True, stream.py:152-157)只渲染 developer 层结构化轨迹(turn→step→node→op)，与扁平 user alive op 彻底分开(_build_developer_subtree handlers.py:6027 挂完整开发者子树)。",
+    "当前分支 deck_production.yaml 缺 `specialized:` 块(demo_projects/travel-ppt-agent/workflows/deck_production.yaml，仅 id/name/description/budget/steps)，_specialized_workflow_ids(handlers.py:2394,要求 specialized.enabled==true)不返回它→Shift+Tab 切不到→_run_alive_workflow 永不触发→test_run_state 19 条 workflow-alive 断言全红(auto P1 的 123 条全绿)。"
+  ],
+  "flows": [
+    "【auto 富流程全链】用户输入含『调研』的 prompt → _run_alive_demo 建 understand timeline(phase=understand) → auto tick 逐帧播：assistant 开场流字 → thinking『拆解需求』→ bash(ls workspace) → read(dod.md) → knowledge.search → 归纳范围 → 到 plan_gate 暂停 → 弹 6 步 Plan 面板(交互区 footer) → 用户空 Enter/『可以开始』Accept → _launch_alive_timeline 建执行段 timeline(seed 5 Todo) → tick 播：计划已批准 → parallel 3 子代理各自流(Cursor先done/Copilot中/Claude Code后) → 合并对照表 → plan_adjust 动态插步 → approval 真实暂停 → 用户 allow once/deny → write×3 → TDC → gap → final 调 _finish_run 回 waiting_prompt。",
+    "【tick 单帧-stream】tick() 取 timeline[i]，kind==stream：full=op.full_text，newpos=min(len,pos+chunk)，op.partial_text=full[:newpos]，entry.pos=newpos；若 newpos>=len 则 op.run_state=done、换 done_symbol/done_label、挂 hints、i+=1、_alive_activate 揭示下一 entry。返回 'stream'。",
+    "【tick 单帧-parallel】kind==parallel：父 queued→streaming；遍历 subs，ptick<delay 显 thinking，否则 streaming 逐字符 pos+=chunk，sub_step_done 按 pos 比例点亮，流完转 done+hint+detail；父 lane_done=Σdone，ptick+=1；全 done→父 done、i+=1、_alive_activate。返回 'parallel'。",
+    "【审批真实暂停】tick 到 kind==approval：op.run_state=waiting、symbol=⏸、wait_panel=Approval、ar.paused=True、state.run_state=waiting_approval、注册 pending_wait_block(kind=alive_demo_approval,3选项)。暂停期 tick no-op。resolve_wait_block→_resume_alive_demo(handlers.py:6655)：allow→op done+hint『已允许』；deny→op warn+hint『网络访问被拒绝→降级本地知识』；ar.paused=False、i+=1、继续 tick。",
+    "【workflow node 调试】Shift+Tab 切到 deck_production → 输入 prompt → _run_alive_workflow(phase=workflow) → 用户 F9 alive_debug_toggle 开调试 → tick 到第一个 wfnode 边界 debug_paused(地铁图 node 1/4) → F10 alive_debug_step 放行当前 node、pump 跑完内部段、到下个 wfnode 再断(node 2) → F10→node3 → F5 alive_debug_continue 关调试转自动 → 遇 node4 approval allow once → final 完成回 waiting_prompt。",
+    "【模式切换】auto run 安全边界 Shift+Tab → _shift_tab_switch_mode(app.py:1509) 循环 _mode_cycle()=['auto']+_switchable_workflows() → apply_mode_switch(handlers.py:4579) 设 run_structure=specialized/selected_workflow，只换角标不打瀑布流；下一 prompt 走 append_run_prompt specialized 分支。",
+    "【reveal 逐个揭示】op 建时 reveal=False 只置 _pending_reveal=True 不进 stream；_alive_activate(handlers.py:6438)在 i 前移到新 entry 时 _reveal_op 把该 entry 的 op(parallel 则父+N子同批)add_op 进 stream 并设初始 run_state——保证用户瀑布流按时间逐个流出。"
+  ],
+  "diagram_hints": [
+    "运行态状态机(state machine)：queued○ →(tick激活)→ thinking✻ →(流完)→ streaming▸ →(可选)→ waiting⏸ →(应答)→ done✓ / error✗ / warn⚠。标注 thinking/streaming 携 partial_text 每 tick 追加 chunk 字符。",
+    "auto 富流程时序图(sequence)：泳道=用户/tick引擎/stream/交互区footer。消息：prompt→understand timeline→tick逐op揭示→plan_gate暂停→Plan面板→Accept→执行timeline→parallel(3子代理并发条)→approval暂停→resolve→write×3→final。突出 plan_gate 与 approval 两处真实暂停(paused=True)。",
+    "并行子代理结构图(tree/gantt)：父 parallel(▸2/3) 下挂 3 条 subagent 各带独立进度条 + 内部 sub_steps(○/▸/✓)；可画成甘特图体现 delay 错峰(Cursor delay=0/Copilot delay=2/Claude delay=4)时间重叠。",
+    "瀑布流双层视图对照图：左=用户瀑布流(INSERT,扁平 Claude-Code 风:⏺动作+⎿结果+并行父子行)；右=开发者瀑布流(ESC,developer_only,结构化 Turn1→step(understand/plan/research/approval/synthesize/validate)→node→op(prompt_rendered/tool/tdc/final_response))。",
+    "workflow node 调试地铁图(vertical metro)：4 节点竖排 ✓准备客户资料 │ ◉生成提案方案←当前 │ ○构建并审核PPT │ ○确认并发布交付；底部键位条 F10下一步 F5执行完 Shift+F5停止 F9关调试。",
+    "三条 demo 运行路径分流图：_execute_run 路由 → 静态PPT分层(doc14,_run_ppt_demo,触发东京+提案) / 富auto(doc16 P1,_run_alive_demo,触发调研或兜底) / 富workflow(doc16 P3,_run_alive_workflow,specialized deck_production)。",
+    "双 workflow 调试系统对照：NEW alive 路径(F9 toggle 开、tick wfnode 断点、deck_production@demo) vs OLD M7 静态路径(pending_workflow_run stage=debug、Execution control 面板 Continuous/Step debug、F5/F10/F11/Shift+F5 via resolve_pending_workflow_run、其余 workflow)。"
+  ],
+  "open_questions": [
+    "【文档 vs 代码：调试进入方式】doc 15 §5 称 specialized workflow『运行后默认进入调试模式(stage=debug)』且键位『F5继续/F10单步/F11进入当前node/Shift+F5停止』——但代码的富 workflow(deck_production alive 路径)默认 auto 自动流、调试是 F9 opt-in(alive_debug_toggle)，且无 F11。doc 15 缺 F9、多出 alive 路径没有的 F11。doc 15 描述的 F5/F10/F11/Shift+F5+『默认debug』其实对应 OLD M7 静态路径(app.py:2179-2201 resolve_pending_workflow_run + Execution control 面板)，与实际 demo 走的 alive 路径不是同一套。",
+    "【双调试系统并存】代码同时存在两套 workflow 调试：① NEW alive(F9/F10/F5/Shift+F5，handlers.py:6201-6243，tick wfnode 断点)；② OLD M7 静态(app.py:403-431 _workflow_debug_footer_lines + handlers.py:12428 resolve_pending_workflow_run，Execution control Continuous/Step debug 面板 + F11 重跑本步)。PRD 应明确二者关系/是否收敛到一套。",
+    "【触发词并非唯一���口】doc16 §11.6/HANDOFF 强调 auto 富流程触发词是『调研』(_is_alive_demo_prompt=`'调研' in prompt`)，但代码兜底(handlers.py:4392)：任何非空 prompt + plan_control=none + 非 flat-market-research 也走 _run_alive_demo。即普通一句话默认就进富运行态，『调研』只是显式触发之一——文档口径偏窄。",
+    "【done 符号 ⏺ vs ✓ 残留】doc16 §2 与 HANDOFF 提『done⏺✓』，脚本里多处仍设 done_symbol='⏺'(如 write ops)，但 run_state_glyph(waterfall.py:240)对 done 一律返回 ✓(注释『去掉 ⏺ 歧义』)，故 alive op 的 ⏺ done_symbol 实际被 glyph 覆盖为 ✓——done_symbol='⏺' 是死配置，文档符号表应统一为 ✓。",
+    "【当前分支 fixture 破损(需修复)】demo_projects/travel-ppt-agent/workflows/deck_production.yaml 缺 `specialized: enabled: true` 块(git 状态 AM，与 material_prepare/single_slide_optimize 有该块不同)，导致 _specialized_workflow_ids 不含它→Shift+Tab 切不到 deck_production→_run_alive_workflow 永不触发→test_run_state 19 条 workflow-alive 断言全红。这是 fixture 破损(非 P3 功能代码回归)，补上 specialized 块即恢复。auto P1 路径 123 条断言全绿不受影响。",
+    "【doc16 分期 P2/P3 状态】doc16 §10 分 P1(auto 运行态)/P2(开发者并行子树+F12看板 timeline)/P3(workflow node 内运行态)。代码已落 P1(全绿)与 P3 主体(_run_alive_workflow，因 fixture 暂红)+开发者结构化轨迹(developer_only+_build_developer_subtree)；但 doc16 §10『P2 F12看板 timeline 泳道并行色块』在 test 里只见 _trajectory_timeline_lane(tools/model 泳道文字，test_dev_trajectory_navigation)，未见独立 F12 看板 timeline 重叠色块实现——P2 完成度待确认。",
+    "【doc14 静态线稿 vs doc16 alive 的共存边界】doc14 描述的是静态分层瀑布流(step→node→op 折叠钻取、Plan metro/todo、三入口三模式)，doc16 是其上叠加的 alive 运行态(tick)。代码里静态路径(_run_ppt_demo,op_builders 树)与 alive 路径(_run_alive_demo/tick)并存且触发词不同——PRD 需说明生产实现中二者是否合一，还是 alive 最终取代静态。"
+  ]
+}

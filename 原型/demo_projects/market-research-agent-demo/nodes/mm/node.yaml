@@ -1,0 +1,20 @@
+id: mm
+name: Mm
+description: TODO describe this Subagent's bounded responsibility.
+prompt: prompts/system.md
+requirements: prompts/requirements.md
+dod: prompts/dod.md
+model:
+  capability: normal      # fast | normal | advanced（在 config.yaml model_tiers 解析为具体模型）
+  parameters:
+    temperature: 0.2
+execution:
+  max_turns: 8
+  timeout: 300s
+interaction:
+  max_requirement_rounds: 2
+  max_confirmation_rounds: 2
+permissions: {}
+skills: []
+tools: []
+knowledge: []

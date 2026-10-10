@@ -1,0 +1,74 @@
+{
+  "area": "DevKit 命令面与 scope 分层",
+  "summary": "DevKit 是一个四层 scope 的 TUI：devkit（全局/未开项目）→ project（项目内）→ page（对象/资源子页）→ run（运行态）。当前 scope 由 state.current_scope（\"project\"/\"page\"/\"run\"，另加隐式 \"devkit\"=无 current_project）与 run_state 共同决定。唯一的可用性真相是 app.py 的 _cmd_available() 门（app.py:134-183）：它按 scope 给出一组白名单命令集，再叠加登录/在线/是否开项目��二次门控。命令输入分四种前缀（/cmd、@file、!bash、#memo）；关键规则是——devkit/project 层裸词即命令（等价 /cmd），run 层只有 6 个 RUN_COMMANDS 需带 /、其余纯文本作为追加 prompt，page 层的子命令是裸词、slash 层仅剩 help/exit/ide。scope 切换由 /open（进 project）、页面命令如 /tool//skill（进 page）、/run（进 run）、/exit 与 back（逐层回退）驱动。发现多处 help/补全表与实际可执行命令不一致（/agent、/switch、/inspect、mcp schema 等）。",
+  "concepts": [
+    {
+      "name": "scope（作用域）",
+      "meaning": "命令可用性的分层维度，共四层：devkit（无 current_project 的全局层）、project（项目已打开）、page（进入某对象/资源子页，如 Tool/Skill/Policy）、run（运行态，run_state ∈ RUN_STATES）。存于 state.current_scope（值域 project/page/run）+ 是否有 current_project 推导出 devkit + run_state 推导出 run。见 state.py:75-76、app.py:151-173"
+    },
+    {
+      "name": "_cmd_available(cmd)",
+      "meaning": "命令可用性的唯一裁决函数（app.py:134-183）。先按 scope 选定 allowed 集合，返回 (available, reason)。同时被执行分发、/help、补全下拉、拼写纠错四处复用——所以补全里灰掉的命令 = 真的不能执行"
+    },
+    {
+      "name": "RUN_COMMANDS / RUN_STATES",
+      "meaning": "app.py:30-34。RUN_STATES={waiting_prompt,running,executing,waiting,waiting_approval,waiting_user,plan_review,plan_paused,interrupt_choice}；只要 run_state 落在其中即 _in_run_scope()=True。RUN_COMMANDS={help,mode,artifacts,diff,exit,switch,inspect} 是 run 层唯一允许的 /命令集"
+    },
+    {
+      "name": "bareword（裸词命令）",
+      "meaning": "不带 / 的命令。devkit/project 层裸词经 _try_bareword_command（app.py:1303-1325）归一化后等价 /cmd；quit/q→exit。run 层裸词=追加 prompt（唯 exit 特判）；page 层裸词=该页子命令（list/edit/new/back/help/?…）"
+    },
+    {
+      "name": "page（子页）与 page_stack",
+      "meaning": "project 层下的资源/对象编辑页：Tool/MCP/Skill/Knowledge/Prompt/Policy/Workspace/Node/Workflow/Editor。经 _set_page()（handlers.py:232-235）置 scope=page；page_stack 支持多级嵌套（如 Node→其私有 Tool 页），navigate_back()（handlers.py:200-219）逐帧回退"
+    },
+    {
+      "name": "命令前缀分派",
+      "meaning": "detect_prefix 把输入分为 slash(/) / at(@file) / bang(!bash) / hash(#memo) / text。app.py:1184-1193。@ 提示在 /run 内引用文件；! 跑 bash；# 记 session memo"
+    },
+    {
+      "name": "登录/在线二次门控",
+      "meaning": "app.py:148-149。login_required={submit,review,usage,quota,cost}；online_required={submit,review}。即使 scope 允许，未登录/离线仍拒绝，reason=needs login/offline（app.py:177-180）"
+    }
+  ],
+  "key_facts": [
+    "scope 判定优先级（app.py:151-173）：run（_in_run_scope，看 run_state）> page（current_scope=='page'）> project（有 current_project）> devkit（兜底）。current_scope 字段值域仅 project/page/run，devkit 是‘无 current_project’的隐式态（state.py:76 注释也只写 project/page/run）",
+    "devkit 层可用命令集（app.py:136-137）：global_cmds={help,version,upgrade,login,logout,exit} | {new,open,delete,workspace}。实测 AVAILABLE：login logout upgrade version help exit new open delete workspace（登录与否不影响这 10 个）",
+    "project 层可用命令集（app.py:138-143）：{help,exit,init,validate,edit,ide,config,sync,build,knowledge,skill,tool,prompt,policy,workspace,session,sessions,test,run,submit,review,node,workflow}。实测一致（submit/review 需登录+在线）",
+    "page 层分两类（app.py:159-166）：narrowed_pages={Node,Workflow,Skill,Tool,Knowledge,Policy,Prompt,MCP,Workspace} 在 slash 层只剩 {help,exit,ide}（实测 Tool 页 AVAILABLE=ide help exit）；Editor 页是例外——保留整套 project_cmds（它是模态文件编辑器，不是命令页）",
+    "run 层可用命令集（app.py:145,1224）：只有 RUN_COMMANDS={help,mode,artifacts,diff,exit,switch,inspect}。实测 RUN AVAILABLE=help exit mode switch inspect artifacts diff。其余 /命令被 _dispatch_slash 拦为 command.blocked（app.py:1224-1236），纯文本走 append_run_prompt",
+    "裸词路由（app.py:1327-1401）：仅当 not _in_run_scope() 且 scope∈(devkit,project) 时裸词才映射到 cmd_*；page 层裸词交给 page_routes（app.py:1351-1360：Prompt/Knowledge/Policy/Skill/Tool/MCP(_tool_mcp)/Node/Workflow）；Workspace 页裸词直接喂 cmd_workspace（app.py:1334）；Editor 页裸词=editor_input",
+    "进入 project：/open <name|path>（cmd_open handlers.py:1026）→ _activate（handlers.py:1129-1137）置 current_scope='project'、current_page='Project'。/new（handlers.py:505）只建文件不自动打开，仍留在 devkit（scope 测试 line 151-153 断言）",
+    "进入 page：/tool /skill /knowledge /policy /prompt /workspace 直接开页；/agent /workflow /node 先开对象 picker 再进页。统一经 _set_page（handlers.py:234）或 _page_opened",
+    "进入 run：/run（cmd_run handlers.py:2583）解析 --plan/--session/--workspace/--approval/--capability 后置 current_scope='run'（多处，如 handlers.py:2799）。run 内 /run 被拒‘already in Run scope; type the prompt directly’（app.py:1227-1228）",
+    "逐层退出（cmd_exit handlers.py:13494-13519）：run 层 /exit→session 退出面板（保留项目）；page 层 /exit 或 back→navigate_back 回 project（不关项目）；project 层 /exit→关项目回 devkit（弹确认面板）；devkit 层 /exit→SystemExit 退出程序。/close（handlers.py:13601）直接关项目回 devkit",
+    "/help 是 scope 感知的（cmd_help handlers.py:13303-13446）：devkit/project/run 各有独立命令表；project 表刻意去掉 /（‘非 run 层 help 命令表不带 /，用户可裸词直接执行’，测试 line 95/175 注释）；page 层 /help 镜像该页自身的 help 输出",
+    "命令不可用时统一提示 _emit_cmd_unavailable（app.py:1199-1218）：no project→‘→ new · open’；needs login→‘→ login’；offline→NETWORK_OFFLINE；run in progress→‘→ exit’；project scope 下 new/open/delete→‘先 exit 回 devkit’；devkit scope 下项目命令→‘→ open <项目> 或 new’",
+    "MCP 已并入 Tool 体系：顶层 /mcp 仅留迁移提示（cmd_mcp handlers.py:9087-9094），真正入口是 /tool mcp（_tool_mcp handlers.py:9096）。MCP 流程 add→discover→connect→/sync mcp",
+    "补全引擎 completion.py：ALL_COMMANDS（73-120）是全量命令+描述表；PARAM_SPECS（123-235）是各命令的子命令/参数提示；suggest() 只对 / 开头输入生效（249行），且用 _cmd_available 过滤不可用项（271-273）",
+    "legacy/已删命令仍保留 cmd_ 方法但只吐迁移错误：/env（→/config，handlers.py:2039）、/plan（→/run --plan，handlers.py:6683）、/mcp（→/tool mcp）。实测 28 个 cmd_ 方法永不经 scope 门可达（alias/doctor/resume/compact/context/copy/export/fork/error/status/rewind/search/usage/quota/cost/register/update/env/plan/mcp/approve/reject/skip/clear/normal/ex/page/close）——它们靠键位/面板/ex命令/迁移提示触达，不走 scope 白名单"
+  ],
+  "flows": [
+    "【scope 判定流】dispatch(raw) → 若有 pending_* 面板（new/init/workspace/test/mcp/tool_import/knowledge_add/mode/wait_block/plan_action/node_run…）先被这些面板拦截作答（app.py:951-1175）→ 否则 detect_prefix → slash/at/bang/hash/text 分派（app.py:1184-1193）",
+    "【slash 执行流】_dispatch_slash（app.py:1220）：① run 层且非 RUN_COMMANDS→command.blocked ② 找 cmd_<name> 方法 ③ 调 _cmd_available 门控，不过→_emit_cmd_unavailable ④ 过→执行 ⑤ 无此方法→did_you_mean 拼写纠错",
+    "【裸词执行流】_dispatch_text（app.py:1327）：非 run 且非 page → _try_bareword_command（复用 slash 的门控与执行）；page 层 → page_routes 分派到对应 cmd_；run 层 → exit 特判 / plan 面板 / append_run_prompt / 报错‘纯文本仅在 /run 进行中作为追加 prompt’",
+    "【scope 升降迁移】devkit --/open--> project --/tool|/skill|/policy|/prompt|/knowledge|/workspace|/agent|/workflow|/node--> page --(嵌套 Node→私有 Tool 页 push page_stack)--> page；project --/run(setup)--> run。回退：run --/exit(session 面板)--> project；page --back|/exit(navigate_back 弹栈)--> project/上一页；project --/exit|/close--> devkit；devkit --/exit--> 退出程序",
+    "【page 内命令路由】进入 narrowed page 后，用户敲裸词子命令（如 list/edit <name>/new <name>/validate/remove/show/back/help/?），由 app._dispatch_text 的 page_routes 交回同一个 cmd_（如 cmd_tool('list')）在页内路由；slash 层此时只认 /help /exit /ide（+Editor 的 /normal）",
+    "【run setup 参数流】/run [--plan none|locked|editable] [--session new|<id>] [--workspace <id>|new] [--approval auto|confirm|all] [--capability basic|advanced|auto] [\"prompt\"]；缺值触发 picker 或报 _run_arg_invalid；已删子命令 /run plan-*//run step//run from//run --end 均吐 run.command.removed（handlers.py:2596-2671）"
+  ],
+  "open_questions": [
+    "/agent 名实不符：project /help（handlers.py:13397）与补全 ALL_COMMANDS（completion.py:117）都把 /agent 列为‘Open the Subagent developer picker’，但 Handler 无 cmd_agent 方法、且 'agent' 不在 project_cmds 白名单——实测 /agent 直接落到 Unknown command，bareword 'agent' 落到 append-prompt 报错。真正入口是 /node（cmd_node handlers.py:10274，内部 kind='agent' 开 Node 页）。help/补全与实现脱节",
+    "/switch 与 /inspect 隐藏但可用：二者在 RUN_COMMANDS 里、run 层实测可执行，但既不在 run /help 表（handlers.py:13335-13342 只列 help/mode/artifacts/diff/exit），也不在 ALL_COMMANDS 补全表——用户无从发现。cmd_switch 只在 scope=='run' 且有 session 时生效（handlers.py:4542）",
+    "completion.py 的 PARAM_SPECS 过时：仍列 tool 'test <name>'、'mcp schema <name> <tool>'、'mcp enable/disable'，但 scope 契约测试断言这些已删（test_devkit_scope.py:373 tool test removed、383 tool.schema.removed、427 mcp enable/disable hidden、480 mcp schema/reload/test/perm/show/ide removed）。补全提示会引导用户敲出已废弃命令",
+    "ALL_COMMANDS 含大量顶层不可达命令：/doctor /diff /resume /compact /context /copy /export /fork /error /search /alias /config /session /rewind /artifacts /mode 等虽在补全全量表，但多数被 scope 门挡在特定层或根本无对应入口（如 /doctor 在 project 被判‘在当前层不可用’，测试 line 245-248）。补全全量表 ≠ 任一 scope 的真实可用集",
+    "current_scope 字段只存 project/page/run 三值（state.py:76），devkit 层是靠 current_project is None 隐式推导——没有显式 'devkit' 枚举值，判定分散在 _cmd_available/cmd_help/navigate_back 各处的 if-else，易漂移",
+    "page 层‘Editor 例外’语义微妙：Editor 页保留整套 project_cmds slash 可用性（app.py:157-166 注释：模态文件编辑器非命令页），但其它 9 个 narrowed page 只剩 help/exit/ide。文档需明确 Editor 不算‘对象页’"
+  ],
+  "diagram_hints": [
+    "【scope 状态机图】四个状态节点 devkit / project / page / run，标注每层可用命令数（devkit:10, project:23, page-narrowed:3, page-Editor:23, run:7）。转移边：devkit --/open <name|path>--> project；devkit --/new--> devkit(建文件不进入，自环)；project --/tool //skill //policy //prompt //knowledge //workspace--> page；project --/agent //workflow //node--> (对象 picker)--> page；project --/run--> run；page --back//exit(navigate_back)--> project；page --(子页命令)--> page(自环+page_stack 压栈)；run --/exit--> project；project --/exit//close--> devkit；devkit --/exit--> [退出程序]。每条回退边标 navigate_back/cmd_exit/cmd_close",
+    "【命令面矩阵表】行=命令，列=四个 scope（devkit/project/page-narrowed/run），单元格标 ✓可执行 / ✗不可用 / ⚿需登录 / ⊘需在线 / →bareword。可直接由 _cmd_available 实测矩阵生成（devkit 10 项、project 23 项、run 7 项、page 3 项）",
+    "【前缀分派树】输入 → 首字符判定：'/'→slash(scope 门控执行)｜'@'→file reference 提示｜'!'→bash 执行｜'#'→session memo｜其它→text(devkit/project 裸词=命令 · run=append prompt · page=页内子命令)",
+    "【退出层级漏斗图】run --/exit(保留项目,弹 session Keep/Delete/Cancel 面板)--> project --/exit(弹 close/cancel 面板)--> devkit --/exit--> 退出。旁注 page 层 /exit=navigate_back 只退一级不关项目",
+    "【help/补全 一致性缺口图】三个圈：实际可执行集(_cmd_available) / help 展示集(cmd_help 各 scope 表) / 补全集(ALL_COMMANDS)。标注差集：/agent(help+补全有,可执��无)、/switch·/inspect(可执行有,help+补全无)、tool test·mcp schema(补全 PARAM_SPECS 有,实现已删)"
+  ]
+}

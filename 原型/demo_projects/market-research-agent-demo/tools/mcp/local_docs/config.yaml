@@ -9,6 +9,16 @@ env:
 env_allowlist:
   - DOCS_ROOT
 tools:
+  local_docs.fetch:
+    enabled: false          # discover 写入，改 true 启用
+    capabilities: [web.read]
+    control: user_confirm
+    methods: [GET]
+  local_docs.create:
+    enabled: false          # discover 写入，改 true 启用
+    capabilities: [ticket.create]
+    control: user_confirm
+    methods: [POST]
   local_docs.search:
     capabilities: [web.read]
     control: auto_permissions

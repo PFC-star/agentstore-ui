@@ -1,0 +1,95 @@
+{
+  "area": "治理：Policy 权限 / Tool / MCP / Knowledge / Skill",
+  "summary": "DevKit 的治理体系落在项目内的可编辑源文件上，经 /sync 合成为 trismind/generated/*（effective_policy.yaml、mcp/*.yaml、knowledge/index.yaml、agent.yaml）。权限采用「能力→模式→运行时强制校验」三层：capability_permissions 用四态（allow/auto_permissions/user_confirm/deny）先判「允许做哪类事」，network 用 host→method 做联网裁决，MCP 权限下沉到各 tools/mcp/<name>/config.yaml。Tool 走 code-as-schema（tool.py 的 @tool + 类型注解 + docstring 生成 tool.yaml，只声明 capabilities 不写权限）。MCP 命令面已收敛为 add/add-json/discover/connect/list/schema/remove 七个，启用与权限改配置后 /sync mcp 生效。以代码为准：effective_policy 的 capability_permissions 目前是硬编码四行，policy test 的裁决多为模拟，两个 demo 的 network schema 与 MCP type/transport 字段并不一致。",
+  "concepts": [
+    {
+      "name": "capability_permissions 四态",
+      "meaning": "能力级权限，先判「允许做哪类事」。allow=恒定允许不再叠加其他维度（user.ask/user.confirm/knowledge.read 等无副作用能力）；auto_permissions=允许但仍要叠加其他维度联合裁决（如 web.read 还要过 network 白名单）；user_confirm=允许但执行前必须用户确认；deny=红线禁止。源：travel policy.yaml:1-32"
+    },
+    {
+      "name": "network host→method",
+      "meaning": "联网裁决。deny_hosts（SSRF/内网红线：169.254.169.254/localhost/127.0.0.1/0.0.0.0，优先级最高不随白名单放宽）→ allow_hosts（每 host 直接挂 method 控制，只写要管控的 deny/user_confirm；未声明的 GET/HEAD 默认放行、写方法默认 deny，纯只读 host 留空）→ default 兜底。travel: github.com POST:user_confirm、api.github.com POST:deny"
+    },
+    {
+      "name": "mcp_policy_refs / mcp_sources",
+      "meaning": "外部 MCP server 的权限不在 policy.yaml 重复，各自在 tools/mcp/<name>/config.yaml 内声明校验；policy.yaml 只做引用登记（travel 用 mcp_policy_refs，生成物用 mcp_sources）"
+    },
+    {
+      "name": "TDC 四维约束",
+      "meaning": ".trismind/tdc.yaml constraints: dod/role/facts/redlines（demo 全为 []）。运行时映射（handlers.py:2823-2827）：tdc.dod=required_artifacts、tdc.role_constraints、tdc.fact_consistency=source_links_required、tdc.semantic_redlines=no_secret_leak,no_external_write_without_approval"
+    },
+    {
+      "name": "code-as-schema (@tool)",
+      "meaning": "tool.py 用 @tool(name/description/capabilities/timeout/audit_level/retryable/errors/params) + 函数签名 + Annotated/TypedDict/Literal + docstring 生成 tool.yaml 的输入输出 schema；capabilities 只声明能力不写 allow/deny，参数边界写死在工具内部函数"
+    },
+    {
+      "name": "control 权威字段",
+      "meaning": "MCP 权限双写：permissions: 映射是人读概览，tools.<tool>.control 是运行时权威字段。取值 auto_permissions/user_confirm/deny，编辑时两处须一致，/sync mcp 以 control 为源"
+    },
+    {
+      "name": "connect 状态机",
+      "meaning": "一条命令完成「连上并可用」：找 server→配置存在性→_validate_editor_file 校验→解析 token_env（缺失不阻断）→模拟握手统计 enabled 工具→落 authenticated=True/status=ready/last_connect。取代旧 test+reload+auth"
+    },
+    {
+      "name": "effective_policy",
+      "meaning": "trismind/generated/effective_policy.yaml，由 policy.yaml + tools/mcp/*.yaml + workspace_mode 合成。合成优先级（07文档§10.1）：平台安全底线 > 企业策略 > 用户模式 > 开发者模式 > 平台默认模式"
+    }
+  ],
+  "key_facts": [
+    "权限三层模型定义在 travel policy.yaml:1-16 的头注释：capability_permissions（四态）→ network（host 挂 method）→ mcp_policy_refs（外部 MCP 引用登记）",
+    "capability_permissions 四态取值域按上下文不同：能力行是 allow/auto_permissions/user_confirm/deny；method 规则行是 allow/deny/user_confirm（无 auto_permissions）——见 _policy_validate handlers.py:2136-2140",
+    "两个 demo 的 network schema 不一致：travel-ppt-agent 用新式（host 直接嵌 method，如 `github.com:\\n  POST: user_confirm`，policy.yaml:44-62）；market-research 用旧式（allow_hosts 为扁平列表 + 独立 methods.default/methods.hosts 块，policy.yaml:24-51）。代码 _yaml_host_method_map 优先读嵌套、回退扁平列表（handlers.py:7314-7316）",
+    "deny_hosts 四个红线地址在两个 demo 完全一致：169.254.169.254 / localhost / 127.0.0.1 / 0.0.0.0",
+    "运行时 9 步校验顺序在 07文档§10.2：能力→工具可用→自定义工具 control→能力范围（读写路径/域名/沙箱联网）→builtin 固定参数→自定义工具内部固定参数→user_confirm 触发 confirm_action→执行→记 trace；失败返回结构化错误（error_code: PERMISSION_DENIED, retryable）不崩线程",
+    "user_confirm 用户侧四选项（07文档§141-158）：仅本次允许 / 本次运行(run/thread)内允许同类 / 本 Session 内允许同类 / 拒绝；关键参数（收件人/金额/目标系统/写入路径）变化必须重新确认；高风险能力平台可强制只允许「仅本次」",
+    "tool.py 是 code-as-schema 唯一真相源：market_research_exporter/tool.py:62-94 的 @tool 声明 capabilities=[workspace.write,data.export]，注释明确「Capabilities are declarations, not permission decisions」，权限由 policy.yaml 合成",
+    "tool.yaml 分两区：开发者/CLI 编辑区（id/kind/interpreter{language,version,package_manager}/entry/export）+ 源码解析生成区（name/description/version/capabilities/schema/timeout/audit_level/errors），生成区手改会被 /tool sync 覆盖（market tool.yaml:14-36）",
+    "参数边界写死在工具内部：market_research_exporter/tool.py 的 _safe_output_dir 限定路径必须在 workspace/output 下（:146-153），_safe_basename 用正则限制文件名（:156-166），_validate_record 校验必填字段与 confidence 枚举",
+    "工具 network 可两处声明：@tool(network={allowed_hosts,methods}) 内联（image_search/tool.py:10-17）或 tool.yaml 的 network 块（web_search/tool.yaml:21-29，含 rate_limit.requests_per_minute）",
+    "代码解析器不 import 模块：_tool_params_schema 用 ast.literal_eval 解析 @tool(params={...})（handlers.py:7567-7613），_tool_signature_schema 正则解析 def run/export_report 签名（:7521），_tool_capabilities 正则抓 capabilities=[...]（:7649），_tool_docstring_meta 解析 docstring Args/Returns（:7655）",
+    "build 阶段工具门禁（handlers.py:7079-7082）：tool.py 必须含 @tool 装饰器 + `def run|export_report(`，否则 blocker",
+    "MCP 命令面七个（MCP_使用与设计.md §1 + handlers.py:9128-9161）：add / add-json / discover / connect / list / schema / remove。flag 放 name 前：--transport stdio|sse|http、--scope local|project|user、--env K=V、--header 'K: V'、-- 后为本地启动命令",
+    "已移除命令 perm/show/test/ide/reload/reset/logs 敲了报 mcp.command.removed；enable/disable/discovered/tools 报 mcp.command.moved，引导去 connect/schema/编辑配置+/sync mcp（handlers.py:9138-9153）",
+    "MCP 权限双写：permissions: 映射（概览）+ tools.<tool>.control（运行时权威）。三态 auto_permissions/user_confirm/deny，改配置后 /sync mcp 生效，以 control 为源（MCP_使用与设计.md §10）",
+    "MCP folder 布局：tools/mcp/<name>/config.yaml，一 MCP 一目录。resolver _mcp_config_file 优先 folder、回退旧扁平 tools/mcp/<name>.yaml、都不在时返回 folder 路径供新写（handlers.py:141-155）；_mcp_config_files 两种布局都扫、folder 优先（:157-168）",
+    "connect 六步状态机在 _mcp_connect（handlers.py:9837-9898）：_find_mcp→配置存在→_validate_editor_file 校验（失败报 mcp.connect.config_invalid）→解析 token_env（缺失标 'missing (prototype: 不阻断)'）→模拟握手统计 enabled 工具→落 authenticated=True/status=ready/last_connect。list/doctor 据 authenticated 显示 ✓ ready / ⚠ auth required",
+    "MCP 配置校验 _validate_editor_file（handlers.py:1968-1984）：type 必须 local|remote；必须有 tools:；remote 需 url 或 registry；local 需 command；每个 control 值必须合法（_invalid_mcp_controls :2017-2026）",
+    "discover 是模拟探测（handlers.py:9791-9795）：返回 <name>.search/.fetch/.create 三个工具，新工具以 enabled:false + control:user_confirm 追加进 config 的 tools: 块，开发者手动改 enabled:true",
+    "/sync mcp 只把 enabled:true 的工具生成进装配（handlers.py:7238-7239），生成物 trismind/generated/mcp/<server>.yaml 含 server/type/status/source/auth/enabled_tools/permissions/url",
+    "MCP config 字段全集（travel github/config.yaml）：name/type/version/description/registry/url/auth{connection_ref,token_env,env:${local_secure_store:X}}/permissions/tools{enabled,description,capabilities,control,methods}/timeout{connect_sec,tool_sec}/redaction{stdout,stderr}；local 版用 command/args/cwd/docker_id",
+    "Knowledge 检索有两种配置形态：travel knowledge/retrieval.yaml（schema_version + sources[]{id,type:file|structured|directory,path,format,priority,trigger_keywords} + retrieval{strategy:hybrid,top_k,chunk_size,chunk_overlap,ranking:semantic/keyword/recency 权重,embeddings:model/dimensions}）；market knowledge/<name>.retrieval.yaml（retrieval{top_k,score_threshold,retrieval_mode:hybrid,max_chunks,use_chat_history} + rerank{enabled,top_n}）",
+    "Knowledge 校验 _render_knowledge_validation（handlers.py:1158-1198）检查 knowledge/ 存在、markdown_sources、retrieval_config、generated_index、local_index(.trismind/index/knowledge.sqlite)；config 含 'top_k:' 或 'retrieval:' 判可读",
+    "builtin knowledge_search 工具映射 knowledge.read 能力，边界为「不联网、不读任意本地文件」（07文档§4.2/7.1）；knowledge.read 在 policy 里常配 allow（恒定允许，无副作用）",
+    "Skill 结构：skills/<name>/SKILL.md 必需，frontmatter name（须与目录同名、小写字母数字连字符）+ description 必需（Agent Skills 规范 agentskills.io/specification）；同级子目录 scripts/templates/references(或 reference)/assets/agents/。full-market-research-workflow 是完整布局样例",
+    "/skill new 脚手架（handlers.py:7958-7983）建 SKILL.md + scripts/templates/references/assets 各含 .gitkeep；校验只查 frontmatter name+description（:1985-1993）；hooks/agents/assets 扩展仅告警不阻断（cmd_skill 帮助 :7934）",
+    "07文档定义 8 个 P0 builtin 工具（§4.2）：web_search/web_read/workspace_file/knowledge_search/ask_user/confirm_action/sandbox_execute/send_message，其能力映射/参数边界/沙箱/确认/审计策略由平台固定，开发者不可改（§7.1）",
+    "07文档能力权限全集分 9 类（§6）：Agent行为(agent.plan/ask)、资源访问(workspace.read/write/delete,web.read,knowledge.read)、用户交互(user.ask/confirm)、执行(sandbox.execute)、外发发布(message.send,content.publish)、外部业务(external.create/update/delete)、工单(ticket.*)、订单支付(order.*,payment.*)、数据身份(data.export/import,secret.read默认禁,identity.act_as_user)"
+  ],
+  "flows": [
+    "权限接入完整流程（07文档§13）：平台定义能力/builtin/默认模式/安全底线 → 开发者声明自定义工具+能力映射+内部固定参数 → 开发者提供多个模式 → 平台审核 → 企业过滤能力/模式/Agent → 用户选一个模式 → 平台生成 effective_policy → 运行时每次工具调用过校验 → user_confirm 触发确认 → 关键调用写 trace",
+    "MCP 接入一句话流程（MCP_使用与设计.md）：add 注册 → discover 探测工具（写 enabled:false）→ 编辑 config.yaml 把要用的工具改 enabled:true 并设 control 权限（同步 permissions 映射）→ connect 认证连接（落 authenticated/status）→ /sync mcp 生成装配（只含 enabled 工具）",
+    "connect 状态机（_mcp_connect handlers.py:9837）：确认已注册（否则引导 add）→ 配置存在（否则引导 add）→ _validate_editor_file 校验 type/url/command/tools（失败报 config_invalid 引导编辑重连）→ 解析 auth.token_env（存在与否都不阻断）→ 模拟握手统计 enabled 工具→落 authenticated=True/status=ready/last_connect",
+    "Tool code-as-schema 生成链：开发者写 tool.py（@tool + 类型注解 + docstring）→ /tool sync 源码解析（签名/params/capabilities/docstring）→ 生成 trismind/generated/tools/<name>/tool.yaml → build 门禁校验 @tool + run/export_report 函数存在",
+    "运行时工具调用裁决（07文档§10.2）：模式是否允许该能力 → 工具是否可用 → 自定义工具 control 策略 → 能力范围（读写路径/域名/沙箱联网）→ builtin 平台固定参数校验 → 自定义工具内部固定参数校验 → control=user_confirm 则 confirm_action → 执行 → 记 trace/权限决策/参数摘要/结果摘要",
+    "网络裁决单 host 判定（travel policy.yaml 注释 :9-13）：host 命中 deny_hosts → 拒（最高优先级）；host 未命中 allow_hosts 且不在 deny_hosts → 用 network.default；host 在 allow_hosts → 名下只看显式声明要管控的 method（deny/user_confirm），未声明的 GET/HEAD 放行、写方法 deny"
+  ],
+  "diagram_hints": [
+    "权限裁决流程图（泳道/判定树）：工具调用 → [能力在 capability_permissions?] deny→拒/user_confirm→确认/allow→直接放行/auto_permissions→继续 → [是否联网?] 是→network 裁决(deny_hosts红线→allow_hosts host→method→default) → [是否 MCP 工具?] 是→读 tools/mcp/<name>/config.yaml 的 control → [是否自定义工具?] 是→工具内部固定参数校验 → user_confirm 触发 confirm_action → 执行 → 写 trace",
+    "capability_permissions 四态状态图：allow（终态放行）/ deny（终态拒绝）/ user_confirm（→confirm_action→用户四选项：仅本次/本run/本session/拒绝）/ auto_permissions（→叠加 network+MCP+参数维度联合裁决）",
+    "MCP 生命周期状态机：unregistered --add--> configured(auth_required) --discover--> tools 写入(enabled:false) --编辑config--> enabled --connect--> ready(authenticated:true) --/sync mcp--> generated/mcp/*.yaml；remove 回 unregistered。旁支：connect 前 _validate_editor_file 失败→config_invalid→编辑重连",
+    "三层权限合成优先级金字塔（07文档§10.1）：平台安全底线 > 企业策略 > 用户选择的模式 > 开发者模式定义 > 平台默认模式 → 合成 effective_policy",
+    "治理源文件→生成物映射图：trismind/policy.yaml + tools/mcp/*/config.yaml + tools/*/tool.py + knowledge/*.retrieval.yaml + skills/*/SKILL.md --/sync--> trismind/generated/{effective_policy.yaml, mcp/*.yaml, tools/*/tool.yaml, knowledge/index.yaml, agent.yaml}",
+    "Tool 双区结构图：tool.yaml 上半「开发者/CLI 编辑区」(interpreter/entry/export) ← 手写；下半「源码解析生成区」(name/description/capabilities/schema/errors) ← tool.py 的 @tool+签名+docstring 生成",
+    "MCP config.yaml 权限双写与运行时读取：permissions:映射(概览) 与 tools.<tool>.control(权威) 并存 → /sync mcp 以 control 为源 → generated/mcp/*.yaml → 运行时以 control 裁决"
+  ],
+  "open_questions": [
+    "effective_policy 的 capability_permissions 是硬编码：_sync_generated（handlers.py:7336-7337）无条件输出 workspace.read/workspace.write/web.read/ticket.create 四行，完全不解析源 policy.yaml 的真实 capability_permissions。所以 travel 里更丰富的 agent.plan/user.ask/content.publish/sandbox.execute:deny 等在生成物里全部丢失——生成的 effective_policy 与源 policy 严重不一致（原型简化）",
+    "/policy test 的裁决是模拟/硬编码而非真解析：_policy_test（handlers.py:2237-2260）把 host 白名单、capability→user_confirm 映射、R4 高风险等规则写死在代码里，并未读取当前 policy.yaml 的实际 allow_hosts/method 规则；dry-run 预览可能与真实 effective_policy 不符",
+    "MCP 配置 type vs transport 字段混用：校验器 _validate_editor_file（:1970-1972）要求 `type: local|remote`，但 market-research 的 custom_http/local_docs/local_stdio 三个 config.yaml 只有 `transport:` 没有 `type:`，会触发 'type must be local or remote' 校验失败、connect 报 config_invalid（demo 数据与代码契约不一致）",
+    "network schema 双轨未统一：travel 用新式 host→method 内嵌，market 用旧式 allow_hosts 扁平列表 + methods 块，两套并存靠代码兼容读取，但 07文档主文与 policy.yaml 头注释描述的是新式，旧式属过渡形态",
+    "Knowledge 校验/装配只认 `retrieval.yaml` 精确名：_render_knowledge_validation 用 rglob('retrieval.yaml')（:1162）、/sync agent 引用 knowledge/retrieval.yaml 作 config_source（:7214），都无法匹配 market 的 `ai-coding-assistants.retrieval.yaml` 命名；market demo 无根级 retrieval.yaml，检索配置形态与 travel 不统一",
+    "MCP 权限双写一致性无强制校验：permissions: 映射与 tools.<tool>.control 靠开发者手工保持一致，代码只校验 control 取值合法性（_invalid_mcp_controls），不校验两处是否吻合；travel github config 里 permissions 有 get_file_contents 但也在 tools 里，market github config 的 permissions 只列 2 个而 tools 列 5 个，存在漂移风险",
+    "policy.yaml 引用键名不统一：travel 源用 mcp_policy_refs，生成 effective_policy 用 mcp_sources，_policy_validate 校验的是 `tools/mcp/` 路径的 refs（:2142-2145），三处命名不一致易混淆",
+    "@tool 的 audit_level/timeout/retryable/errors 等运行时字段在原型中只做展示与 schema 生成，未见真正的运行时执行器消费（沙箱/审计/重试为文档承诺，代码为模拟 op 流）"
+  ]
+}
