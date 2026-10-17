@@ -591,6 +591,7 @@ class Handler:
             proj = Path(pending["path"])
             if proj.exists() and any(proj.iterdir()):
                 pending["stage"] = "overwrite"
+                pending["index"] = 0
                 self.state.pending_new = pending
                 self.state.save()
                 self.warn("new.path.not_empty")
@@ -698,6 +699,7 @@ class Handler:
             "name": name,
             "path": path,
             "template": template,
+            "index": 0,
         }
         self.state.save()
         self.ok("project.created", [
@@ -7122,42 +7124,8 @@ class Handler:
                             zf.write(file, file.relative_to(root).as_posix())
 
     def cmd_sync(self, args: str):
-        if not self.need_project():
-            return
-        parts = args.split()
-        target = parts[0] if parts else "all"
-        name = parts[1] if len(parts) > 1 else ""
-        if target not in ("all", "agent", "tool", "mcp", "policy", "knowledge"):
-            self.error("Usage: sync [agent|tool <name>|mcp <name>|policy|knowledge]")
-            return
-        if target == "all":
-            object_errors = []
-            for node_id in self._scan_object_ids("agent"):
-                valid, errors = self._validate_node(node_id, emit=False)
-                if not valid:
-                    object_errors.append(f"Agent {node_id}: {errors[0]}")
-            for workflow_id in self._scan_object_ids("workflow"):
-                valid, errors = self._validate_workflow(workflow_id, emit=False)
-                if not valid:
-                    object_errors.append(f"Workflow {workflow_id}: {errors[0]}")
-            if object_errors:
-                self.error("sync.blocked",
-                           f"reason     Agent/Workflow source validation failed\n  detail     {object_errors[0]}\n  fix        open the object, validate, edit, then retry sync")
-                for item in object_errors[1:]:
-                    self.msg(f"            detail     {item}")
-                self.msg("")
-                return
-        self.info(f"sync.start   target={target}")
-        self.msg("            inputs     metadata.yaml trismind/config.yaml trismind/policy.yaml prompts/system.md agents/ workflows/ knowledge/ skills/ tools/ test/")
-        written = self._sync_generated(target, name=name, quiet=False)
-        if target == "all":
-            for node_id in self._scan_object_ids("agent"):
-                written.extend(self._sync_node_assembly(node_id, emit=False))
-            for workflow_id in self._scan_object_ids("workflow"):
-                written.extend(self._sync_workflow_assembly(workflow_id, emit=False))
-            written.extend(self._prune_generated_objects())
-        self.ok("sync.completed", [f"wrote     {item}" for item in written] + ["next      build"])
-
+        self.error("sync.removed", "The sync command was removed; build now covers contract generation.",
+                   [("build", "build the project to regenerate platform-managed configs")])
     def _prune_generated_objects(self) -> List[str]:
         root = Path(self.state.project_path or ".")
         removed = []
@@ -7734,56 +7702,8 @@ class Handler:
         self.cmd_submit(args)
 
     def cmd_review(self, args: str):
-        if not self.need_project():
-            return
-        if not self.state.submissions:
-            self.msg(f"{Style.DIM}No submissions yet. Use submit first.{Style.RESET}")
-            self.msg("")
-            return
-        if "--history" in args:
-            self.info("review.history")
-            self.msg("")
-            for sub in self.state.submissions:
-                self.msg(f"  {sub['id']:<8} v{sub['version']:<8} {Style.DIM}{sub['timestamp']}  {sub['note']}{Style.RESET}")
-            self.msg("")
-            return
-        toks = args.split()
-        requested_id = next((tok for tok in toks if tok and not tok.startswith("--")), "")
-        if requested_id:
-            found = next((sub for sub in self.state.submissions if sub.get("id") == requested_id), None)
-            if not found:
-                self.error("review.not_found",
-                           f"submission id not found: {requested_id}",
-                           [("review --history", "list submissions")])
-                return
-            last = found
-        else:
-            last = self.state.submissions[-1]
-        if "--watch" in args:
-            self.info(f"review.watch   {last['id']}")
-            self.msg("            interval  30s (mock)")
-        else:
-            self.info(f"review.status   {last['id']}")
-        self.msg(f"            project   {self.state.current_project} v{last['version']}")
-        self.msg(f"            status    CHANGES_REQUESTED")
-        self.msg("")
-        self.msg(f"  {Color.red()}blocker{Style.RESET}  trismind/generated/tools/web_search/tool.yaml")
-        self.msg(f"            Missing rate_limit policy for external HTTP calls")
-        self.msg(f"  {Color.red()}blocker{Style.RESET}  tools/market_research_exporter/tool.py")
-        self.msg(f"            export artifacts need stable reports/data/evidence contract")
-        self.msg(f"  {Color.yellow()}minor{Style.RESET}    agent.yaml")
-        self.msg(f"            add examples")
-        self.msg("")
-        self.msg(f"{Style.DIM}Suggested:{Style.RESET}")
-        self.msg(f"  {Color.green()}/tool edit web_search{Style.RESET}")
-        self.msg(f"  {Color.green()}/tool edit market_research_exporter{Style.RESET}")
-        self.msg(f"  {Color.green()}/test --failed{Style.RESET}")
-        self.msg(f"  {Color.green()}/diff --since=submit{Style.RESET}")
-        self.msg("")
-
-    # ================================================================
-    # 资源管理 skill / tool / prompt
-    # ================================================================
+        self.error("review.removed", "The review command was removed; check your submission status on the platform.",
+                   [("submit", "resubmit when you are ready")])
     def _resource(self, kind: str, args: str, ext: str = "yaml"):
         if not self.need_project():
             return
@@ -7835,6 +7755,36 @@ class Handler:
         else:
             self.error(f"Unknown subcommand: {sub}")
 
+    def _start_resource_action(self, kind: str, action: str, title: str, prompt: str):
+        self.state.pending_resource_action = {
+            "kind": kind,
+            "action": action,
+            "stage": "text",
+            "title": title,
+            "prompt": prompt,
+        }
+        self.state.save()
+
+    def resolve_pending_resource_action(self, raw: str):
+        pending = self.state.pending_resource_action or {}
+        value = (raw or "").strip()
+        if value.lower() == "esc":
+            self.state.pending_resource_action = None
+            self.state.save()
+            return
+        if not value:
+            return
+        kind = pending.get("kind", "")
+        action = pending.get("action", "")
+        self.state.pending_resource_action = None
+        self.state.save()
+        if kind == "tool":
+            self.cmd_tool(f"{action} {value}")
+        elif kind == "skill":
+            self.cmd_skill(f"{action} {value}")
+        elif kind == "knowledge":
+            self.cmd_knowledge(f"{action} {value}")
+
     def cmd_skill(self, args):
         if not self.need_project():
             return
@@ -7862,7 +7812,7 @@ class Handler:
             return
         if sub == "new":
             if not name:
-                self.error("Usage: new <name>")
+                self._start_resource_action("skill", "new", "New skill", "输入 Skill 名称")
                 return
             if not re.match(r"^[a-z0-9][a-z0-9_-]*$", name):
                 self.error("Skill name must use lowercase letters, numbers, hyphen or underscore")
@@ -8014,7 +7964,7 @@ class Handler:
             return
         if sub == "new":
             if not name:
-                self.error("Usage: new <name>")
+                self._start_resource_action("tool", "new", "New tool", "输入 Tool 名称（snake_case）")
                 return
             if not re.match(r"^[a-z0-9][a-z0-9_]*$", name):
                 self.error("Tool name must be snake_case")
@@ -8487,7 +8437,7 @@ class Handler:
             return
         if sub == "add":
             if not rest:
-                self.error("Usage: add <file|directory>")
+                self._start_resource_action("knowledge", "add", "Add knowledge", "输入项目内文件或目录路径")
                 return
             raw_path = Path(rest).expanduser()
             if raw_path.is_absolute():
@@ -10232,7 +10182,7 @@ class Handler:
         self.jump_error(+1)
 
     def jump_error(self, direction: int = +1):
-        """Jump to an error OP and expand it; shared by error, E, :next-error."""
+        """Jump to an error OP and expand it; shared by Shift+Enter and :next-error."""
         errs = self.stream.error_ops()
         if not errs:
             self.msg(f"{Style.DIM}No errors found.{Style.RESET}\n")
@@ -10405,17 +10355,24 @@ class Handler:
         root = Path(self.state.project_path or ".") / plural
         if not root.exists():
             return []
-        return sorted(path.parent.name for path in root.glob(f"*/{filename}") if path.is_file())
+        object_ids = {path.parent.name for path in root.glob(f"*/{filename}") if path.is_file()}
+        if kind == "workflow":
+            object_ids.update(path.stem for path in root.glob("*.yaml") if path.is_file())
+        return sorted(object_ids)
 
     def _generated_object_is_current(self, kind: str, object_id: str) -> bool:
         """Check the generated assembly against every file in its source tree."""
         plural = "nodes" if kind == "agent" else "workflows"
         project_root = Path(self.state.project_path or ".")
         source_root = project_root / plural / object_id
+        if kind == "workflow" and not source_root.exists():
+            source_root = project_root / plural / f"{object_id}.yaml"
         generated = project_root / "trismind" / "generated" / plural / f"{object_id}.yaml"
         if not source_root.exists() or not generated.exists():
             return False
-        source_files = [path for path in source_root.rglob("*") if path.is_file()]
+        source_files = [source_root] if source_root.is_file() else [
+            path for path in source_root.rglob("*") if path.is_file()
+        ]
         if not source_files:
             return False
         generated_mtime = generated.stat().st_mtime_ns
@@ -11474,7 +11431,14 @@ class Handler:
     def _load_workflow(self, workflow_id: str | None):
         if not workflow_id:
             return {}, "no Workflow selected"
-        path = Path(self.state.project_path or ".") / "workflows" / workflow_id / "workflow.yaml"
+        project_root = Path(self.state.project_path or ".")
+        path = project_root / "workflows" / workflow_id / "workflow.yaml"
+        if not path.exists():
+            legacy_source = project_root / "workflows" / f"{workflow_id}.yaml"
+            generated = project_root / "trismind" / "generated" / "workflows" / f"{workflow_id}.yaml"
+            path = generated if generated.exists() and self._generated_object_is_current(
+                "workflow", workflow_id
+            ) else legacy_source
         if not path.exists():
             return {}, f"missing workflows/{workflow_id}/workflow.yaml"
         return self._load_yaml_file(path)
@@ -13526,8 +13490,9 @@ class Handler:
         self.state.save()
 
     def _confirm_session_exit(self, delete_session: bool):
-        pending = self.state.pending_delete or {}
+        pending = self.app.pending_exit or self.state.pending_delete or {}
         sess = pending.get("session", self.state.current_session)
+        self.app.pending_exit = None
         self.state.pending_delete = None
         self.state.save()
         self.exit_current_session(delete_session=delete_session, session_id=sess)
@@ -13840,7 +13805,7 @@ class Handler:
         return found
 
     def _ex_open_trace(self):
-        """:open-trace / T 键：打开当前 OP 的 trace（§13.7 降级链）。"""
+        """:open-trace / Ctrl+O：打开当前 OP 的 trace（§13.7 降级链）。"""
         op = self._nearest_trace_op()
         if not op:
             self.msg(f"{Style.DIM}No OP selected. Use NORMAL mode to navigate.{Style.RESET}")

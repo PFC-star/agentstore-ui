@@ -23,6 +23,7 @@ class ScreenFrame:
     content_end: int
     cursor_row: int
     cursor_col: int
+    show_cursor: bool = True
 
 
 def fit_line(text: str, width: int) -> str:
@@ -111,7 +112,8 @@ def compose_frame(top_lines: Sequence[str], content_lines: Sequence[str],
                   scroll_offset: int = 0,
                   anchor_line: Optional[int] = None,
                   input_cursor_col: Optional[int] = None,
-                  input_row_from_bottom: int = 0) -> ScreenFrame:
+                  input_row_from_bottom: int = 0,
+                  show_cursor: bool = True) -> ScreenFrame:
     """Allocate a complete fullscreen frame.
 
     `scroll_offset` counts rows back from the content tail. `anchor_line` takes
@@ -167,6 +169,7 @@ def compose_frame(top_lines: Sequence[str], content_lines: Sequence[str],
         content_end=end,
         cursor_row=cursor_row,
         cursor_col=cursor_col,
+        show_cursor=show_cursor,
     )
 
 
@@ -179,7 +182,8 @@ def frame_to_ansi(frame: ScreenFrame) -> str:
     # reader changed terminal newline processing. Bare LF caused staircase
     # rendering when OPOST/ONLCR was disabled.
     body = "\033[E".join(rows)
-    return (
-        f"{Style.HIDE_CURSOR}\033[H{body}"
+    cursor = (
         f"\033[{frame.cursor_row};{frame.cursor_col}H{Style.SHOW_CURSOR}"
+        if frame.show_cursor else Style.HIDE_CURSOR
     )
+    return f"{Style.HIDE_CURSOR}\033[H{body}{cursor}"

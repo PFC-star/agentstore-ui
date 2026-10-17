@@ -82,7 +82,7 @@ def test_mcp_tool_call_error():
 
     check("tool.mcp.github.create_issue" in out and "✗" in out, "显示 ✗ 失败符号（行末）")
     check("CONNECTION_REQUIRED" in out, "折叠态显示 fix_hint 根因")
-    check("/tool mcp connect github" in out, "折叠态显示修复建议")
+    check("tool mcp connect github" in out, "折叠态显示修复建议")
 
 
 def test_prompt_rendered_expanded():

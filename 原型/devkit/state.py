@@ -64,6 +64,7 @@ class AppState:
     pending_mcp: Optional[Dict[str, Any]] = None             # MCP add wizard/picker block
     pending_tool_import: Optional[Dict[str, Any]] = None     # Tool import conflict picker block
     pending_knowledge_add: Optional[Dict[str, Any]] = None   # Knowledge add conflict picker block
+    pending_resource_action: Optional[Dict[str, Any]] = None # Tool/Skill/Knowledge page action input
     pending_editor: Optional[Dict[str, Any]] = None          # built-in editor block
     pending_mode: Optional[Dict[str, Any]] = None            # Run Mode picker block
     pending_object_picker: Optional[Dict[str, Any]] = None   # Agent / Workflow / referenced Agent picker

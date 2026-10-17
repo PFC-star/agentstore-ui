@@ -170,13 +170,6 @@ PARAM_SPECS: Dict[str, List[Tuple[str, str]]] = {
         ("preview <path>", "preview indexed text"),
         ("reindex", "rebuild generated index"),
     ],
-    "sync": [
-        ("agent", "regenerate trismind/generated/agent.yaml"),
-        ("tool <name>", "regenerate generated tool contract"),
-        ("mcp <name>", "regenerate generated MCP config"),
-        ("knowledge", "regenerate generated knowledge index"),
-        ("policy", "regenerate generated effective policy"),
-    ],
     "skill": [
         ("new <name>", "create skills/<name>/SKILL.md"),
         ("import <path>", "import external skill without enabling it"),

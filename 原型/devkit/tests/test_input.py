@@ -169,7 +169,7 @@ def test_workspace_params_are_scope_current():
     print("\n[TEST] workspace 参数补全符合 §23")
     reg = comp.CommandRegistry()
     texts = [c.text for c in reg.suggest("/workspace ")]
-    check("snapshot <id>" in texts and "prune-missing" in texts, "包含 snapshot/prune-missing")
+    check("snapshot <message>" in texts and "prune-missing" in texts, "包含 snapshot/prune-missing")
     check("archive <id>" not in texts and "clean <id>" not in texts and "reset <id>" not in texts,
           "不再补全 archive/clean/reset")
 

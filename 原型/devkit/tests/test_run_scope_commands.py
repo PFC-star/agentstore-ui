@@ -96,7 +96,7 @@ def check_approval_panel():
     app.state.plan_control = "none"
     app.state.approval_behavior = "confirm"
     app.state.save()
-    app.dispatch('/run --plan none "create github issue for market research report"')
+    app.dispatch('run --plan none "create github issue for market research report"')
     text = all_text(app)
     check(app.state.run_state == "waiting_approval", "approval.required enters waiting_approval")
     check(app.pending_wait_block is not None, "approval.required creates pending wait block")
@@ -125,7 +125,7 @@ def check_choice_panel():
     app.state.plan_control = "none"
     app.state.approval_behavior = "confirm"
     app.state.save()
-    app.dispatch('/run --plan none "研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV"')
+    app.dispatch('run --plan none "研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV"')
     text = all_text(app)
     check(app.state.run_state == "waiting_approval", "no-plan market research skips user.ask and pauses on approval")
     check(app.pending_wait_block is not None and app.pending_wait_block.get("kind") == "market_research_network_approval",
@@ -153,7 +153,7 @@ def check_choice_panel():
     allow_app.state.plan_control = "none"
     allow_app.state.approval_behavior = "confirm"
     allow_app.state.save()
-    allow_app.dispatch('/run --plan none "研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV"')
+    allow_app.dispatch('run --plan none "研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV"')
     text = all_text(allow_app)
     check(allow_app.state.run_state == "waiting_approval", "No-plan direct prompt pauses for network approval")
     check("query.scoped" in text and "auto/global" in text,
@@ -184,7 +184,7 @@ def check_choice_panel():
     app.state.approval_behavior = "all"
     app.state.capability_tier = "advanced"
     app.state.save()
-    app.dispatch('/run --plan editable "研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV"')
+    app.dispatch('run --plan editable "研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV"')
     text = all_text(app)
     check(app.state.run_state == "waiting_user", "editable market research prompt pauses on user.ask")
     check(app.pending_wait_block is not None, "editable user.ask creates pending wait block")
@@ -233,7 +233,7 @@ def check_choice_panel():
     us_app.state.approval_behavior = "all"
     us_app.state.capability_tier = "advanced"
     us_app.state.save()
-    us_app.dispatch('/run --plan editable "研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV"')
+    us_app.dispatch('run --plan editable "研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV"')
     us_app.dispatch("US")
     text = all_text(us_app)
     check(us_app.state.run_state == "waiting_user" and us_app._prompt_label() == "Requirement",
@@ -251,7 +251,7 @@ def check_choice_panel():
     eu_app.state.approval_behavior = "all"
     eu_app.state.capability_tier = "advanced"
     eu_app.state.save()
-    eu_app.dispatch('/run --plan editable "研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV"')
+    eu_app.dispatch('run --plan editable "研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV"')
     eu_app.dispatch("EU")
     eu_text = all_text(eu_app)
     check(eu_app.state.run_state == "waiting_user" and eu_app._prompt_label() == "Requirement",
@@ -271,7 +271,7 @@ def check_choice_panel():
     global_app.state.approval_behavior = "all"
     global_app.state.capability_tier = "advanced"
     global_app.state.save()
-    global_app.dispatch('/run --plan editable "研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV"')
+    global_app.dispatch('run --plan editable "研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV"')
     global_app.dispatch("Global")
     global_text = all_text(global_app)
     check(global_app.state.run_state == "waiting_user" and global_app._prompt_label() == "Requirement",
@@ -292,7 +292,7 @@ def check_confirm_wait_block():
     app.state.plan_control = "none"
     app.state.approval_behavior = "confirm"
     app.state.save()
-    app.dispatch('/run --plan none "Confirm before continuing with optional report update"')
+    app.dispatch('run --plan none "Confirm before continuing with optional report update"')
     text = all_text(app)
     check(app.state.run_state == "waiting_user", "confirm prompt pauses on user.ask")
     check(app.pending_wait_block is not None and app.pending_wait_block.get("kind") == "user_confirm",
@@ -328,7 +328,7 @@ def check_confirm_wait_block():
     yes_app.state.plan_control = "none"
     yes_app.state.approval_behavior = "confirm"
     yes_app.state.save()
-    yes_app.dispatch('/run --plan none "Confirm before continuing with optional report update"')
+    yes_app.dispatch('run --plan none "Confirm before continuing with optional report update"')
     yes_app.dispatch("Yes")
     yes_text = all_text(yes_app)
     check(yes_app.pending_wait_block is None, "Yes clears Confirm wait block")
@@ -341,7 +341,7 @@ def check_confirm_wait_block():
 
 def check_plan_panel():
     locked_app = fresh_run_app()
-    locked_app.dispatch('/run --plan locked "研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV"')
+    locked_app.dispatch('run --plan locked "研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV"')
     text = all_text(locked_app)
     check(locked_app.state.run_state == "plan_review", "locked run pauses on Plan review")
     check(locked_app.pending_plan is not None and locked_app.pending_plan.control == "locked",
@@ -377,7 +377,7 @@ def check_plan_panel():
           "locked accepted run uses auto scope instead of model question")
 
     app = fresh_run_app()
-    app.dispatch('/run --plan editable --approval all "继续同一份报告，但补充 Windsurf 和 Qodo，并检查 CSV 字段顺序"')
+    app.dispatch('run --plan editable --approval all "继续同一份报告，但补充 Windsurf 和 Qodo，并检查 CSV 字段顺序"')
     text = all_text(app)
     check(app.state.run_state == "waiting_user" and app._prompt_label() == "Requirement",
           "editable run enters Requirement collection before Plan")
@@ -425,7 +425,7 @@ def check_plan_panel():
     check(app.pending_plan.selected_step == selected_before, "Plan k moves selected step up")
 
     editor_app = fresh_run_app()
-    editor_app.dispatch('/run --plan editable "Review plan editor behavior"')
+    editor_app.dispatch('run --plan editable "Review plan editor behavior"')
     collect_editable_requirements(editor_app, "目标=review plan editor behavior；输出=editable plan；验收=editor can open plan.yaml")
     editor_app.dispatch("e")
     pending_editor = editor_app.state.pending_editor or {}
@@ -491,7 +491,7 @@ def check_plan_panel():
     check(app.state.run_state == "waiting_prompt", "Plan c continues run to waiting prompt")
 
     app2 = fresh_run_app()
-    app2.dispatch('/run --plan editable "Review execution plan behavior"')
+    app2.dispatch('run --plan editable "Review execution plan behavior"')
     collect_editable_requirements(app2, "目标=review execution plan behavior；输出=editable plan；验收=s/c controls")
     app2.dispatch("Start execution")
     check(app2.pending_plan is not None, "Plan Start execution keeps approved plan for s/c")
@@ -505,7 +505,7 @@ def check_plan_panel():
           "Plan c reports the selected step title")
 
     flow_app = fresh_run_app()
-    flow_app.dispatch('/run --plan editable --approval all "研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV"')
+    flow_app.dispatch('run --plan editable --approval all "研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV"')
     text = all_text(flow_app)
     check(flow_app.state.run_state == "waiting_user" and flow_app.pending_wait_block is not None,
           "editable pricing flow asks model question before plan")
@@ -559,7 +559,7 @@ def check_plan_panel():
 
 def check_waterfall_artifacts():
     app = fresh_run_app()
-    app.dispatch('/run --plan none "Compare AI coding assistants positioning and export a market report"')
+    app.dispatch('run --plan none "Compare AI coding assistants positioning and export a market report"')
     text = all_text(app)
     check("run.completed" in text, "Waterfall ends with run.completed（doc 14 无 turn）")
     check("run_end" not in text, "Waterfall does not expose legacy run_end")
@@ -592,7 +592,7 @@ def check_waterfall_artifacts():
 
 def check_multiturn_mode_inheritance():
     locked_app = fresh_run_app()
-    locked_app.dispatch('/run --plan locked --approval confirm "Initial market report"')
+    locked_app.dispatch('run --plan locked --approval confirm "Initial market report"')
     locked_app.dispatch("Accept and execute")
     before = len(locked_app.stream.messages)
     locked_app.dispatch("Add a team-size column to the report")
@@ -608,7 +608,7 @@ def check_multiturn_mode_inheritance():
     check(locked_app.state.run_state == "waiting_prompt", "locked follow-up completes after acceptance")
 
     editable_app = fresh_run_app()
-    editable_app.dispatch('/run --plan none "Initial market report"')
+    editable_app.dispatch('run --plan none "Initial market report"')
     editable_app.dispatch("/mode")
     editable_app.dispatch("set plan=editable")
     editable_app.dispatch("set approval=all")
@@ -637,7 +637,7 @@ def check_multiturn_mode_inheritance():
 
 def check_run_normal_mode():
     app = fresh_run_app()
-    app.dispatch('/run --plan none "Compare AI coding assistants positioning and export a market report"')
+    app.dispatch('run --plan none "Compare AI coding assistants positioning and export a market report"')
     app.stream.add_op(op_builders.build_source_gap(ts="09:42:55.000", vendor="TestVendor"))
     app.stream.add_op(op_builders.build_mcp_tool_call(ts="09:42:56.000", failed=True))
     app.render = lambda *args, **kwargs: None
@@ -738,10 +738,10 @@ def main():
     print("=" * 60)
 
     app = fresh_run_app()
-    app.dispatch("/run")
+    app.dispatch("run")
     check(app.state.run_state == "waiting_prompt", "/run without prompt enters Run waiting_prompt")
     check(app.state.current_scope == "run", "/run switches current scope to run")
-    check(app._prompt_label().startswith("run:"), "prompt label is run:<session>")
+    check(app._prompt_label() == app.state.current_session, "prompt label is current session id")
     setup_text = all_text(app)
     check("run.setup" in setup_text, "/run without prompt emits run.setup")
     # doc 14 I1/G1 + N1：不再打印伪 picker，也不再往瀑布流打"改模式用 /mode"提示
@@ -754,7 +754,7 @@ def main():
           "/run setup enters waiting_prompt state after session.started")
 
     no_plan_app = fresh_run_app()
-    no_plan_app.dispatch("/run")
+    no_plan_app.dispatch("run")
     no_plan_app.dispatch("研究 AI coding assistants 的定价、定位和差异，输出 Markdown 报告和 CSV")
     no_plan_text = all_text(no_plan_app)
     check("╌" in no_plan_text or "query.scoped" in no_plan_text,
@@ -774,7 +774,7 @@ def main():
     stale_app.state.run_state = "idle"
     stale_app.state.current_scope = "project"
     stale_app.state.save()
-    stale_app.dispatch(f"/run --session {stale_session}")
+    stale_app.dispatch(f"run --session {stale_session}")
     stale_setup = all_text(stale_app)
     check(stale_app.state.plan_control == "none" and stale_app.state.run_structure == "automatic",
           "/run --session does not inherit stale editable mode（doc 14：state 重置为 none/auto）")
@@ -836,11 +836,11 @@ def main():
           "mode chip 显示 plan/approval/capability")
 
     cap_app = fresh_run_app()
-    cap_app.dispatch('/run --capability 普通 "inspect capability alias"')
+    cap_app.dispatch('run --capability 普通 "inspect capability alias"')
     cap_text = all_text(cap_app)
     check("capability_tier" in cap_text and "basic" in cap_text,
           "/run --capability accepts 普通 alias as basic")
-    check("mode_source" in cap_text and "explicit /run flags" in cap_text,
+    check("mode_source" in cap_text and "explicit run flags" in cap_text,
           "/run --capability records explicit run flag mode source")
     check("trigger" in cap_text and "no_plan_prompt" in cap_text,
           "/run default trigger is no_plan_prompt")
@@ -859,11 +859,11 @@ def main():
     check("workspace.snapshot_id snap_005" in exit_text, "/exit reports structured snapshot id")
     check("artifacts  3" in exit_text, "/exit reports artifact count")
 
-    app.dispatch("/session list")
+    app.dispatch("session list")
     session_text = all_text(app)
     check("Session List" in session_text and session_to_keep in session_text,
           "project scope /session list shows kept session")
-    app.dispatch(f"/session delete {session_to_keep}")
+    app.dispatch(f"session delete {session_to_keep}")
     check(app.state.pending_delete is not None, "/session delete opens confirmation")
     check("session.delete.confirm" in all_text(app), "/session delete asks for confirmation")
     app.dispatch("y")
@@ -871,7 +871,7 @@ def main():
     check("session.deleted" in all_text(app), "/session delete emits deletion result")
 
     delete_app = fresh_run_app()
-    delete_app.dispatch("/run")
+    delete_app.dispatch("run")
     session_to_delete = delete_app.state.current_session
     delete_app.dispatch("/exit")
     delete_app.dispatch("y")

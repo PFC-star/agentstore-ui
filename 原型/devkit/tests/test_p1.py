@@ -71,13 +71,18 @@ def fresh_project(suffix=""):
     return app
 
 
+def collect_editable_requirements(app):
+    app.dispatch("目标=测试；范围=当前功能；输出=可执行计划；验收=交互与状态正确")
+
+
 # ============================================================================
 # Plan 编辑（§13.2）
 # ============================================================================
 def test_plan_edit():
     print("\n[TEST] editable plan 对话/Editor/确认后执行")
     app = fresh_project("_plan")
-    app.dispatch('/run --plan editable "test"')
+    app.dispatch('run --plan editable "test"')
+    collect_editable_requirements(app)
     check(app.state.plan_control == "editable", "切到 editable 档")
     check(app.state.run_state == "plan_review", "editable run 进入 plan_review")
     plan = app.pending_plan
@@ -113,7 +118,7 @@ def test_plan_edit():
 def test_plan_edit_guard():
     print("\n[TEST] 旧 plan 命令守卫")
     app = fresh_project("_guard")
-    app.dispatch('/run --plan locked "test"')
+    app.dispatch('run --plan locked "test"')
     app.dispatch("/run plan-del 2")
     check("command.blocked" in all_text(app) or "run.command.removed" in all_text(app),
           "Run 中 /run plan-del 不再执行旧删除")
@@ -122,7 +127,8 @@ def test_plan_edit_guard():
 def test_plan_file_validation_missing_target():
     print("\n[TEST] Plan Editor 保存后校验缺 target")
     app = fresh_project("_planfile")
-    app.dispatch('/run --plan editable "test"')
+    app.dispatch('run --plan editable "test"')
+    collect_editable_requirements(app)
     plan = app.pending_plan
     app.dispatch("e")
     pending = app.state.pending_editor or {}
@@ -151,7 +157,7 @@ def test_plan_file_validation_missing_target():
 def test_ex_commands():
     print("\n[TEST] ex 命令 (:w :diff :q :next-error)")
     app = fresh_project("_ex")
-    app.dispatch('/run --plan none "test"')
+    app.dispatch('run --plan none "test"')
 
     # :q 回 INSERT
     app.state.edit_mode = "NORMAL"
@@ -182,7 +188,7 @@ def test_interaction_yes():
     print("\n[TEST] approval.required 选择 Allow once")
     app = fresh_project("_uiy")
     app.state.plan_control = "none"
-    app.dispatch('/run --plan none "create github issue"')
+    app.dispatch('run --plan none "create github issue"')
     check(app.state.run_state == "waiting_approval", "approval 拦截 → waiting_approval")
     check(app.pending_wait_block is not None, "有待答交互")
     wait_op = next((m.op for m in app.stream.messages if m.op and m.op.symbol == "⏸"), None)
@@ -203,7 +209,7 @@ def test_interaction_no():
     print("\n[TEST] approval.required 选择 Deny")
     app = fresh_project("_uin")
     app.state.plan_control = "none"
-    app.dispatch('/run "create github issue"')
+    app.dispatch('run "create github issue"')
     app.dispatch("Deny")
     pd = [m.op for m in app.stream.messages if m.op and m.op.op_type == "approval.resolved"]
     check(pd and pd[-1].symbol == "✗", "Deny 后 approval.resolved 失败")
@@ -216,7 +222,7 @@ def test_interaction_reject_session_scope():
     print("\n[TEST] approval.required 拒绝高风险 session scope")
     app = fresh_project("_uia")
     app.state.plan_control = "none"
-    app.dispatch('/run "publish issue"')
+    app.dispatch('run "publish issue"')
     app.dispatch("Allow this host for current session")
     check(f"{app.state.current_session}:mcp.github.create_issue" not in app.state.auto_approved,
           "a 不记录当前 session 自动放行")
@@ -231,7 +237,7 @@ def test_interaction_invalid_and_skip():
     print("\n[TEST] approval.required 无效输入 + /skip 阻断")
     app = fresh_project("_uis")
     app.state.plan_control = "none"
-    app.dispatch('/run "github issue"')
+    app.dispatch('run "github issue"')
     app.dispatch("zzz")
     check(app.pending_wait_block is not None, "无效输入仍等待")
     check("approval.choice.invalid" in all_text(app), "无效输入报错")
@@ -245,7 +251,7 @@ def test_interaction_payload():
     print("\n[TEST] approval.required Details 查看 payload")
     app = fresh_project("_uid")
     app.state.plan_control = "none"
-    app.dispatch('/run "github issue"')
+    app.dispatch('run "github issue"')
     app.dispatch("Details")
     check(app.pending_wait_block is not None, "Details 后仍等待")
     check("payload" in all_text(app).lower(), "Details 显示 payload")
@@ -318,7 +324,8 @@ def test_normal_jk_direction():
 def test_normal_plan_tui_keys():
     print("\n[TEST] NORMAL editable plan 当前键位")
     app = fresh_project("_plan_keys")
-    app.dispatch('/run --plan editable "test"')
+    app.dispatch('run --plan editable "test"')
+    collect_editable_requirements(app)
     plan = app.pending_plan
     plan_idx = next(i for i, m in enumerate(app.stream.messages) if m.plan is plan)
     app.cursor_msg_idx = plan_idx
@@ -390,18 +397,18 @@ def test_error_warning_trace_navigation():
         def readkey(self):
             return self._key
 
-    app._normal_loop(FakeReadchar("E"))
-    check(app.stream.messages[app.cursor_msg_idx].op is err, "E 跳到错误 OP")
-    check(err.expanded, "E 自动展开错误 OP")
+    app._normal_loop(FakeReadchar("\x1b[13;2u"))
+    check(app.stream.messages[app.cursor_msg_idx].op is err, "Shift+Enter 跳到错误 OP")
+    check(err.expanded, "Shift+Enter 自动展开错误 OP")
     app._normal_loop(FakeReadchar("W"))
     check(app.stream.messages[app.cursor_msg_idx].op is warn, "W 跳到警告 OP")
     app._normal_loop(FakeReadchar("\x05"))
     check(app.stream.messages[app.cursor_msg_idx].op is err, "Shift+E/Ctrl+E 跳上一个错误")
 
     before = len(app.stream.messages)
-    app._normal_loop(FakeReadchar("T"))
+    app._normal_loop(FakeReadchar("\x0f"))
     txt = all_text(app)
-    check(len(app.stream.messages) > before and "trace.open" in txt, "T 打开当前 OP trace")
+    check(len(app.stream.messages) > before and "trace.open" in txt, "Ctrl+O 打开当前 OP trace")
     app.handler.cmd_ex("next-error")
     check(app.stream.messages[app.cursor_msg_idx].op is err, ":next-error 复用错误跳转")
 
@@ -410,9 +417,9 @@ def test_error_warning_trace_navigation():
     app.stream.add_op(no_trace)
     app.cursor_msg_idx = len(app.stream.messages) - 1
     before = len(app.stream.messages)
-    app._normal_loop(FakeReadchar("T"))
+    app._normal_loop(FakeReadchar("\x0f"))
     txt = all_text(app)
-    check(len(app.stream.messages) > before and "trace.open" in txt, "T 在当前 OP 无 trace 时打开最近 trace")
+    check(len(app.stream.messages) > before and "trace.open" in txt, "Ctrl+O 在当前 OP 无 trace 时打开最近 trace")
 
 
 def test_submit_accepts_none_args():

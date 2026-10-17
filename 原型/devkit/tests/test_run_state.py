@@ -134,11 +134,11 @@ def drive_to_end(app, limit=500):
 
 def user_view(app, frame=0):
     # 内容加厚后阶段更多，窗口放大以覆盖 understand+execution 全部阶段（测试断言用）。
-    return strip_ansi(app.stream.render(max_lines=300, developer_mode=False, frame=frame))
+    return strip_ansi(app.stream.render(max_lines=300))
 
 
 def dev_view(app, frame=0):
-    return strip_ansi(app.stream.render(max_lines=120, developer_mode=True, frame=frame))
+    return strip_ansi(app.stream.render(max_lines=120))
 
 
 # ---------------------------------------------------------------------------
@@ -680,8 +680,8 @@ def test_workflow_alive_runtime():
         state_mod.STATE_FILE.unlink()
     with contextlib.redirect_stdout(io.StringIO()):
         app = DevKitApp()
-        app.dispatch("/open travel-ppt-agent")
-        app.dispatch("/run")
+        app.dispatch("open travel-ppt-agent")
+        app.dispatch("run")
         app._shift_tab_switch_mode()   # → deck_production
         mode = app.handler._current_mode_key()
         app.dispatch("做一份东京提案")
@@ -766,8 +766,8 @@ def test_workflow_debug_stepping():
         state_mod.STATE_FILE.unlink()
     with contextlib.redirect_stdout(io.StringIO()):
         app = DevKitApp()
-        app.dispatch("/open travel-ppt-agent")
-        app.dispatch("/run")
+        app.dispatch("open travel-ppt-agent")
+        app.dispatch("run")
         app._shift_tab_switch_mode()   # → deck_production
         app.dispatch("做一份东京提案")
     h = app.handler

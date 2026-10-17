@@ -289,7 +289,7 @@ def test_bundled_demo_exposes_workflow_mode():
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         app = DevKitApp()
-        app.dispatch("/open travel-ppt-agent")
+        app.dispatch("open travel-ppt-agent")
     ids = app.handler._specialized_workflow_ids()
     cycle = app.handler._mode_cycle()
     check(cycle[0] == "auto", "模式循环以 auto 打头")

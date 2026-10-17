@@ -100,17 +100,17 @@ class DevKitApp:
         global_cmds = {"help", "version", "upgrade", "login", "logout", "exit"}
         devkit_cmds = global_cmds | {"new", "open", "delete", "workspace"}
         project_cmds = {"help", "exit"} | {
-            "init", "validate", "edit", "ide", "config", "sync", "build",
+            "init", "validate", "edit", "ide", "config", "build",
             "knowledge", "skill", "tool", "prompt", "policy", "workspace",
-            "session", "sessions", "test", "run", "submit", "review",
+            "session", "sessions", "test", "run", "submit",
             "node", "workflow",
         }
         page_cmds = project_cmds  # page-scope slash availability is narrowed below per page
         run_cmds = self.RUN_COMMANDS
 
         # 登录检查
-        login_required = {"submit", "review", "usage", "quota", "cost"}
-        online_required = {"submit", "review"}
+        login_required = {"submit", "usage", "quota", "cost"}
+        online_required = {"submit"}
 
         if self._in_run_scope():
             allowed = run_cmds
@@ -1191,7 +1191,7 @@ class DevKitApp:
         input_frame_bottom = [sep]
         if self.state.current_project:
             input_frame_bottom.append(
-                f"  {Color.cyan()}{Style.BOLD}{self.state.current_project}{Style.RESET}"
+                f"{Color.cyan()}{Style.BOLD}{self.state.current_project}{Style.RESET}"
             )
         bottom_lines, input_index = compose_footer(
             run_status,

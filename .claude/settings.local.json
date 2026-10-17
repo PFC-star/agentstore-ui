@@ -5,5 +5,8 @@
       "Bash(python3 -m devkit.tests.test_workflow_cli)",
       "Bash(uv python *)"
     ]
+  },
+  "worktree": {
+    "bgIsolation": "none"
   }
 }
