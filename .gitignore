@@ -1,1 +1,13 @@
 .DS_Store
+.venv/
+原型/.venv/
+原型/venv/
+deploy/.venv/
+deploy/.build/
+deploy/dist/
+deploy/state/
+dist/
+原型/dist/
+__pycache__/
+*.pyc
+*.whl

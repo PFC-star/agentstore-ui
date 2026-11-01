@@ -84,7 +84,8 @@ def compose_footer(run_status_lines: Sequence[str], input_line: str,
                    picker_lines: Sequence[str] = (),
                    todo_lines: Sequence[str] = (),
                    input_frame_top: Sequence[str] = (),
-                   input_frame_bottom: Sequence[str] = ()):
+                   input_frame_bottom: Sequence[str] = (),
+                   show_input: bool = True):
     """Build bottom chrome; the secondary status block belongs to Run only.
 
     doc 14：todo_lines 是沉底的 Todo strip（仅 auto/专项 run 有；node 单跑隐藏）。
@@ -100,6 +101,8 @@ def compose_footer(run_status_lines: Sequence[str], input_line: str,
         footer.extend(todo_lines)
     footer.extend(picker_lines)
     footer.extend(completion_lines)
+    if not show_input:
+        return footer, None
     footer.extend(input_frame_top)
     input_index = len(footer)
     footer.append(input_line)

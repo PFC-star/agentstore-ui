@@ -1,0 +1,6 @@
+# 私有 Tool 元数据
+id: activity_query
+name: Activity Query
+description: 查询目的地活动、开放时间与票务提示。
+timeout: 30s
+retryable: true

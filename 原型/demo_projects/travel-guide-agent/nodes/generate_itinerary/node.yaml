@@ -1,0 +1,10 @@
+id: generate_itinerary
+name: 行程生成
+description: 把素材编排成逐日行程，含预算分项与备选方案。
+version: 0.1.0
+prompt: prompts/system.md
+requirements: prompts/requirements.md
+dod: prompts/dod.md
+skills: [plan]
+tools: []
+knowledge: [templates]

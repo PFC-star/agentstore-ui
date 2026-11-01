@@ -1,0 +1,10 @@
+id: enter
+name: Enter
+description: TODO describe this Node's bounded responsibility.
+version: 0.1.0
+prompt: prompts/system.md
+requirements: prompts/requirements.md
+dod: prompts/dod.md
+skills: []
+tools: []
+knowledge: []

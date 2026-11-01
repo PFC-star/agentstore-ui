@@ -1,0 +1,935 @@
+"""Contract tests for the canonical 4.1-4.5 command layer."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from devkit import cli
+from devkit.app import DevKitApp
+from devkit.core import spec
+from devkit.core.project import (
+    create_demo_project, create_minimal_project, detect_project, minimal_project_files,
+)
+from devkit.core.spec import CommandRegistry, parse, tokenize
+from devkit.core.validation import validate_project
+from devkit.core.yamlio import load_yaml
+from devkit.input import line_editor as le
+from devkit.state import STATE_FILE
+
+
+class CanonicalHarness(unittest.TestCase):
+    def setUp(self):
+        self.temp = Path(tempfile.mkdtemp(prefix="devkit-canonical-"))
+        self.home = self.temp / "home"
+        self.home.mkdir()
+        self.project = self.temp / "project"
+        self.project.mkdir()
+        self.state_patch = mock.patch("devkit.state.STATE_FILE", self.home / "state.json")
+        self.state_patch.start()
+        self.old_cwd = Path.cwd()
+        os.chdir(self.project)
+        create_minimal_project(self.project)
+        self.app = DevKitApp()
+
+    def tearDown(self):
+        os.chdir(self.old_cwd)
+        self.state_patch.stop()
+        shutil.rmtree(self.temp, ignore_errors=True)
+
+    # ------------------------------------------------------------------
+    def run_cmd(self, command: str):
+        recognized, result = self.app.canonical.dispatch(command)
+        self.assertTrue(recognized, command)
+        return result
+
+    def key(self, key):
+        return self.app.canonical.panel_key(key)
+
+    def answer_input(self, value: str):
+        for ch in value:
+            self.key(ch)
+        return self.key(le.KEY_ENTER)
+
+    def confirm(self):
+        self.key(le.KEY_DOWN)
+        return self.key(le.KEY_ENTER)
+
+    def enter_ability(self, ability_id="general"):
+        result = self.run_cmd("ability")
+        while self.app.canonical.panel is not None:
+            panel = self.app.canonical.panel
+            values = [option[2] for option in panel.options]
+            if ability_id in values:
+                index = values.index(ability_id)
+                for _ in range(index):
+                    self.key(le.KEY_DOWN)
+                self.key(le.KEY_ENTER)
+                break
+            self.key(le.KEY_ESC)
+            break
+
+
+class RegistryTests(unittest.TestCase):
+    def test_help_completion_execution_share_one_registry(self):
+        registry = CommandRegistry()
+        for scope in spec.ALL_SCOPE_KINDS:
+            names = registry.names_for(scope)
+            self.assertTrue(names, scope)
+            help_names = {row[0].split(" ")[0] for row in registry.help_rows(scope)}
+            completed = {item.name for item in registry.suggest("", scope, limit=1000)}
+            self.assertEqual(names, help_names, scope)
+            self.assertEqual(names, completed, scope)
+
+    def test_parser_quotes_flags_and_choices(self):
+        registry = CommandRegistry()
+        spec_ = registry.find("submit", "project")
+        parsed = parse(spec_, tokenize('--note "two words" --bump minor'))
+        self.assertEqual(parsed.get("note"), "two words")
+        self.assertEqual(parsed.get("bump"), "minor")
+        with self.assertRaises(Exception):
+            parse(spec_, tokenize("--bump enormous"))
+        with self.assertRaises(Exception):
+            parse(spec_, tokenize("--nope value"))
+        run_spec = registry.find("run", "project")
+        parsed_run = parse(run_spec, tokenize('--plan editable --approval auto "hello world"'))
+        self.assertEqual(parsed_run.flags["plan"], "editable")
+        self.assertEqual(parsed_run.rest, ["hello world"])
+
+    def test_parser_rejects_missing_required_argument(self):
+        registry = CommandRegistry()
+        spec_ = registry.find("delete", "skill")
+        with self.assertRaises(Exception):
+            parse(spec_, tokenize(""))
+
+    def test_help_alias_is_available_and_not_duplicated(self):
+        registry = CommandRegistry()
+        self.assertEqual(registry.find("?", "project").name, "help")
+        rows = [row[0].split(" ")[0] for row in registry.help_rows("project")]
+        self.assertEqual(rows.count("help"), 1)
+        self.assertNotIn("?", rows)
+
+
+class ProjectTemplateTests(unittest.TestCase):
+    def test_minimal_template_matches_documented_tree(self):
+        root = Path(tempfile.mkdtemp())
+        try:
+            create_minimal_project(root)
+            expected = {
+                "trismind/config.yaml", "trismind/policy.yaml",
+                "abilities/general/ability.yaml", "abilities/general/ability.md",
+                "abilities/general/nodes/respond/node.yaml",
+                "abilities/general/nodes/respond/prompt.md",
+                "abilities/general/nodes/respond/description.md",
+                "prompts/system.md", "test/basic.test.yaml",
+                "skills", "tools/local", "tools/mcp", "knowledge", "workspace",
+            }
+            for rel in expected:
+                self.assertTrue((root / rel).exists(), rel)
+            report = validate_project(devkit_layout(root))
+            self.assertTrue(report.ok, [issue.as_line() for issue in report.issues])
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_nonempty_unmarked_directory_is_rejected(self):
+        root = Path(tempfile.mkdtemp())
+        try:
+            (root / "notes.txt").write_text("hi")
+            with self.assertRaises(Exception):
+                create_minimal_project(root)
+            self.assertFalse((root / "trismind").exists())
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_demo_is_canonical_and_validates(self):
+        root = Path(tempfile.mkdtemp())
+        try:
+            create_demo_project(root)
+            self.assertTrue((root / "abilities/guide_planning/ability.yaml").is_file())
+            self.assertTrue((root / "abilities/guide_planning/nodes/collect_info/node.yaml").is_file())
+            self.assertTrue((root / "skills/plan_itinerary/SKILL.md").is_file())
+            self.assertTrue((root / "tools/local/weather_query/tool.py").is_file())
+            report = validate_project(devkit_layout(root))
+            self.assertTrue(report.ok, [issue.as_line() for issue in report.issues])
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+
+class StartupTests(CanonicalHarness):
+    def test_version_prints_two_lines(self):
+        with mock.patch("builtins.print") as printer:
+            code = cli.main(["--version"])
+        self.assertEqual(code, 0)
+        lines = [call.args[0] for call in printer.call_args_list]
+        self.assertEqual(len(lines), 2)
+        self.assertIn("TrisMind DevKit", lines[0])
+        self.assertIn("Agent Core", lines[1])
+
+    def test_upgrade_reports_up_to_date_and_failure_without_touching_install(self):
+        with mock.patch.dict(os.environ, {"TRISMIND_UPGRADE_SIMULATE": "latest"}):
+            self.assertEqual(cli.main(["upgrade"]), 0)
+        with mock.patch.dict(os.environ, {"TRISMIND_UPGRADE_SIMULATE": "fail"}):
+            self.assertEqual(cli.main(["upgrade"]), 1)
+
+    def test_demo_command_creates_canonical_demo_in_empty_directory(self):
+        root = Path(tempfile.mkdtemp())
+        old = Path.cwd()
+        try:
+            os.chdir(root)
+            code = cli.main(["demo", "--setup-only"])
+            self.assertEqual(code, 0)
+            self.assertTrue((root / "abilities/guide_planning/ability.yaml").is_file())
+        finally:
+            os.chdir(old)
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_nonempty_directory_exits_nonzero_without_writing(self):
+        root = Path(tempfile.mkdtemp())
+        old = Path.cwd()
+        try:
+            (root / "other.txt").write_text("x")
+            os.chdir(root)
+            with mock.patch("devkit.cli._launch", return_value=0):
+                code = cli.main([])
+            self.assertEqual(code, 2)
+            self.assertFalse((root / "trismind").exists())
+        finally:
+            os.chdir(old)
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_empty_directory_creates_project_before_launch(self):
+        root = Path(tempfile.mkdtemp())
+        old = Path.cwd()
+        try:
+            os.chdir(root)
+            with mock.patch("devkit.cli._launch", return_value=0) as launch:
+                code = cli.main([])
+            self.assertEqual(code, 0)
+            launch.assert_called_once()
+            self.assertTrue((root / "trismind/config.yaml").is_file())
+            self.assertTrue((root / "abilities/general/ability.yaml").is_file())
+        finally:
+            os.chdir(old)
+            shutil.rmtree(root, ignore_errors=True)
+
+
+class CommandFlowTests(CanonicalHarness):
+    def test_extra_prefixes_do_not_execute_outside_run(self):
+        marker = self.project / "sentinel"
+        self.app.dispatch(f"! touch {marker}")
+        self.assertFalse(marker.exists())
+        self.assertTrue(any("is disabled" in (m.text or "")
+                            for m in self.app.stream.messages))
+
+    def test_ability_and_node_lifecycle(self):
+        self.assertEqual(self.app.canonical.prompt_label(), "project")
+        self.enter_ability("general")
+        self.assertEqual(self.app.canonical.prompt_label(), "Ability(general)")
+        # `new` on the Ability page creates another Ability; Nodes are created
+        # through the `node` selector (New Node) or the Node page.
+        self.run_cmd("new other")
+        self.assertEqual(self.app.canonical.prompt_label(), "Ability(other)")
+        self.run_cmd("switch general")
+        self.assertEqual(self.app.canonical.prompt_label(), "Ability(general)")
+        self.run_cmd("node")
+        self.assertIsNotNone(self.app.canonical.panel)
+        self.key(le.KEY_DOWN)  # New Node is last (after `respond`)
+        self.key(le.KEY_ENTER)
+        self.answer_input("review")
+        self.assertEqual(self.app.canonical.prompt_label(), "Node(review)")
+        self.assertTrue((self.project / "abilities/general/nodes/review/node.yaml").is_file())
+        result = self.run_cmd("validate")
+        self.assertTrue(result.ok, result.details)
+        result = self.run_cmd("delete")
+        self.confirm()
+        self.assertEqual(self.app.canonical.prompt_label(), "Ability(general)")
+        self.assertFalse((self.project / "abilities/general/nodes/review").exists())
+        result = self.run_cmd("exit")
+        self.assertEqual(self.app.canonical.prompt_label(), "project")
+
+    def test_skill_and_tool_lifecycle(self):
+        self.run_cmd("skill")
+        self.run_cmd("new alpha")
+        self.assertTrue((self.project / "skills/alpha/SKILL.md").is_file())
+        self.assertTrue(self.run_cmd("validate").ok)
+        self.run_cmd("delete alpha")
+        self.confirm()
+        self.assertFalse((self.project / "skills/alpha").exists())
+        self.run_cmd("exit")
+        self.run_cmd("tool")
+        keyword = self.run_cmd("new class")
+        self.assertFalse(keyword.ok)
+        self.run_cmd("new beta")
+        self.assertTrue((self.project / "tools/local/beta/tool.py").is_file())
+        self.assertTrue(self.run_cmd("validate").ok)
+        self.run_cmd("delete beta")
+        self.confirm()
+        self.assertFalse((self.project / "tools/local/beta").exists())
+        self.run_cmd("exit")
+
+    def test_knowledge_add_preview_delete(self):
+        source = self.project / "docs" / "nested"
+        source.mkdir(parents=True)
+        (source / "guide.md").write_text("# Guide\n\nKyoto is lovely.\n")
+        self.run_cmd("knowledge")
+        result = self.run_cmd("add guides docs/nested")
+        self.assertTrue(result.ok, result.details)
+        self.assertTrue((self.project / "knowledge/guides/guide.md").is_file())
+        retrieval = load_yaml(self.project / "knowledge/retrieval.yaml")
+        self.assertIn("guides", retrieval)
+        preview = self.run_cmd("preview guides --query Kyoto")
+        self.assertTrue(preview.ok)
+        self.assertTrue(any("guide.md" in line for line in preview.details))
+        self.run_cmd("delete guides")
+        self.confirm()
+        self.assertFalse((self.project / "knowledge/guides").exists())
+        retrieval = load_yaml(self.project / "knowledge/retrieval.yaml", default={})
+        self.assertNotIn("guides", retrieval)
+
+    def test_policy_and_config_set_validate(self):
+        self.run_cmd("policy")
+        result = self.run_cmd("set permissions.tools.local deny")
+        self.assertTrue(result.ok, result.details)
+        self.assertEqual(load_yaml(self.project / "trismind/policy.yaml")["permissions"]["tools"]["local"], "deny")
+        self.assertTrue(self.run_cmd("validate").ok)
+        self.run_cmd("exit")
+        self.run_cmd("config")
+        result = self.run_cmd("set metadata.description demo")
+        self.assertTrue(result.ok, result.details)
+        self.assertEqual(load_yaml(self.project / "trismind/config.yaml")["metadata"]["description"], "demo")
+        self.assertTrue(self.run_cmd("validate").ok)
+        self.run_cmd("exit")
+
+    def test_config_sensitive_inline_rejected_and_masked_input_works(self):
+        self.run_cmd("config")
+        result = self.run_cmd("set integrations.github.token plain")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.code, "invalid_input")
+        result = self.run_cmd("set integrations.github.token")
+        self.assertIsNotNone(self.app.canonical.panel)
+        self.assertTrue(self.app.canonical.panel.masked)
+        self.answer_input("secret-value")
+        self.assertTrue(result.ok or self.app.canonical.panel is None)
+        # The value is stored but never echoed in plain text.
+        self.assertFalse(any("secret-value" in (m.text or "") for m in self.app.stream.messages))
+
+    def test_test_runner_reports_failure(self):
+        failing = self.project / "test" / "fail.test.yaml"
+        failing.write_text("id: fail\nname: Fail\ninput: hello\nexpect_contains: impossible-token\n")
+        self.run_cmd("test")
+        result = self.run_cmd("run")
+        self.assertFalse(result.ok)
+        self.assertTrue(any("impossible-token" in line for line in result.details))
+        self.run_cmd("delete fail")
+        self.confirm()
+
+    def test_workspace_snapshot_diff_revert_delete(self):
+        if not shutil.which("git"):
+            self.skipTest("git is not installed")
+        self.run_cmd("workspace")
+        result = self.run_cmd("new workspace/ws_a")
+        self.assertTrue(result.ok, result.details)
+        self.assertTrue(self.run_cmd("snapshot ws_001 first").ok)
+        self.assertTrue(self.run_cmd("snapshot ws_001 second").ok)
+        note = self.project / "workspace/ws_a/note.txt"
+        note.write_text("hello\n")
+        diff = self.run_cmd("diff ws_001 snap_001")
+        self.assertTrue(diff.ok)
+        self.assertTrue(any("note.txt" in line and "A" in line for line in diff.details))
+        self.run_cmd("revert ws_001 snap_001")
+        self.confirm()
+        self.assertFalse(note.exists())
+        record = self.app.state.workspaces["ws_001"]
+        self.assertEqual([s["id"] for s in record["snapshots"]], ["snap_001"])
+        self.run_cmd("delete ws_001")
+        self.confirm()
+        self.assertNotIn("ws_001", self.app.state.workspaces)
+        self.assertTrue((self.project / "workspace/ws_a").is_dir())
+
+    def test_session_requires_workspace_and_binding_is_immutable(self):
+        self.run_cmd("session")
+        result = self.run_cmd("new demo")
+        self.assertFalse(result.ok)
+        self.run_cmd("exit")
+        self.run_cmd("workspace")
+        self.run_cmd("new workspace/ws_a")
+        self.run_cmd("exit")
+        self.run_cmd("session")
+        result = self.run_cmd("new demo --workspace ws_001")
+        self.assertTrue(result.ok, result.details)
+        self.assertEqual(self.app.state.sessions["sess_001"]["workspace"], "ws_001")
+        # Deleting a running session is rejected.
+        self.app.state.current_session = "sess_001"
+        self.app.state.run_state = "executing"
+        result = self.run_cmd("delete sess_001")
+        self.assertTrue(result.ok)  # opens confirmation
+        self.confirm()
+        self.assertIn("sess_001", self.app.state.sessions)
+        self.app.state.run_state = "idle"
+        self.app.state.current_session = None
+
+    def test_submit_failure_leaves_version_unchanged(self):
+        self.app.state.logged_in = True
+        self.app.state.account = "dev@example.com"
+        self.app.state.online = True
+        before = load_yaml(self.project / "trismind/config.yaml")["metadata"]["version"]
+        with mock.patch.dict(os.environ, {"TRISMIND_STORE_SIMULATE": "fail"}):
+            result = self.run_cmd("submit --bump minor")
+        self.assertFalse(result.ok)
+        after = load_yaml(self.project / "trismind/config.yaml")["metadata"]["version"]
+        self.assertEqual(before, after)
+
+    def test_build_creates_manifest_and_package(self):
+        result = self.run_cmd("build")
+        self.assertTrue(result.ok, result.details)
+        manifest = Path(result.data.get("manifest", "")) if result.data else None
+        self.assertIsNotNone(manifest)
+
+    def test_workspace_nonempty_requires_clear_confirmation(self):
+        target = self.project / "existing"
+        target.mkdir()
+        note = target / "note.txt"
+        note.write_text("old\n")
+        self.run_cmd("workspace")
+        result = self.run_cmd("new existing")
+        self.assertIsNotNone(self.app.canonical.panel)
+        self.assertIn("Directory is not empty", self.app.canonical.panel.title)
+        self.confirm()
+        self.assertFalse(note.exists())
+        self.assertEqual(len(self.app.state.workspaces), 1)
+
+    def test_mcp_add_discover_connect_delete(self):
+        self.run_cmd("tool")
+        self.run_cmd("mcp")
+        self.run_cmd("add srv")
+        # Transport selector: Remote is the default first option.
+        self.key(le.KEY_ENTER)
+        self.answer_input("https://example.com/mcp")
+        self.assertTrue((self.project / "tools/mcp/srv/config.yaml").is_file())
+        listed = self.run_cmd("list")
+        self.assertTrue(any("srv" in line for line in listed.details))
+        discovered = self.run_cmd("discover srv")
+        self.assertTrue(discovered.ok, discovered.details)
+        self.assertTrue(discovered.data.get("found", 0) >= 1)
+        connected = self.run_cmd("connect srv")
+        self.assertTrue(connected.ok, connected.details)
+        schema = self.run_cmd("schema srv weather")
+        self.assertTrue(schema.ok, schema.details)
+        self.assertTrue(self.run_cmd("validate").ok)
+        self.run_cmd("delete srv")
+        self.confirm()
+        self.assertFalse((self.project / "tools/mcp/srv").exists())
+        self.assertNotIn("srv", [s["name"] for s in self.run_cmd("list").details or []])
+
+    def test_masked_config_value_keeps_project_valid(self):
+        self.run_cmd("config")
+        self.run_cmd("set integrations.github.token")
+        self.assertTrue(self.app.canonical.panel.masked)
+        self.answer_input("super-secret")
+        result = self.run_cmd("validate")
+        self.assertTrue(result.ok, result.details)
+        data = load_yaml(self.project / "trismind/config.yaml")
+        self.assertEqual(data["integrations"]["github"]["token"], "super-secret")
+
+    def test_question_mark_is_help_and_validate_target_rejected_on_ability(self):
+        result = self.run_cmd("?")
+        self.assertTrue(any("project ▸" in line for line in result.details))
+        self.enter_ability("general")
+        result = self.run_cmd("validate extra")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.code, "invalid_input")
+
+    def test_run_exit_confirmation_returns_to_project(self):
+        self.run_cmd('run "hello"')
+        self.assertTrue(self.app._in_run_scope())
+        self.app.state.run_state = "waiting_prompt"
+        self.app.dispatch("exit")
+        self.assertIsNotNone(self.app.canonical.panel)
+        self.key(le.KEY_ENTER)  # Keep outputs
+        self.assertFalse(self.app._in_run_scope())
+        self.assertEqual(self.app.canonical.prompt_label(), "project")
+        # /exit is the documented runtime exit form.
+        self.run_cmd('run "hello again"')
+        self.app.state.run_state = "waiting_prompt"
+        self.app.dispatch("/exit")
+        self.assertIsNotNone(self.app.canonical.panel)
+        self.key(le.KEY_ESC)
+        self.assertTrue(self.app._in_run_scope())
+
+
+class DispatchTests(CanonicalHarness):
+    def test_enter_executes_selected_completion(self):
+        self.app.editor.buffer = "he"
+        self.app.editor.cursor = 2
+        self.app._refresh_completions()
+        self.assertTrue(self.app.comp_open)
+        self.app._accept_completion(execute=True)
+        self.app._refresh_completions()
+        # Help output is present in the stream after execution.
+        self.assertTrue(any("project ▸" in (m.text or "") for m in self.app.stream.messages))
+
+    def test_history_is_per_project_and_persisted(self):
+        self.run_cmd("help")
+        self.app.canonical.record_history("help")
+        key = str(self.project.resolve())
+        self.assertIn("help", self.app.state.command_history.get(key, []))
+        self.assertIn("help", self.app.canonical.history)
+
+    def test_flag_value_completion_is_scoped(self):
+        values = [item.text for item in self.app.canonical.complete("submit --bump m")]
+        self.assertIn("minor", values)
+        self.run_cmd("workspace")
+        self.run_cmd("new workspace/ws_a")
+        self.run_cmd("exit")
+        self.run_cmd("session")
+        values = [item.text for item in self.app.canonical.complete("new demo --workspace ")]
+        self.assertIn("ws_001", values)
+
+    def test_scope_survives_restart_for_the_same_project(self):
+        self.enter_ability("general")
+        self.assertEqual(self.app.canonical.prompt_label(), "Ability(general)")
+        restarted = DevKitApp()
+        restarted.canonical.refresh_scope_state()
+        self.assertEqual(restarted.canonical.prompt_label(), "Ability(general)")
+
+    def test_unknown_command_suggests_nearest_command(self):
+        result = self.run_cmd("buid")
+        self.assertFalse(result.ok)
+        self.assertTrue(any("build" in line for line in result.details))
+
+    def test_submit_keeps_config_manifest_and_package_on_one_version(self):
+        import json as _json
+        import zipfile
+
+        self.app.state.logged_in = True
+        self.app.state.account = "dev@example.com"
+        self.app.state.online = True
+        result = self.run_cmd("submit --version 1.2.3 --note release")
+        self.assertTrue(result.ok, result.details)
+        config = load_yaml(self.project / "trismind/config.yaml")
+        self.assertEqual(config["metadata"]["version"], "1.2.3")
+        manifest = load_yaml(Path(result.data["manifest"]))
+        self.assertEqual(manifest["project"]["version"], "1.2.3")
+        with zipfile.ZipFile(result.data["package"]) as archive:
+            import yaml
+            packaged = yaml.safe_load(archive.read("manifest.yaml").decode("utf-8"))
+        self.assertEqual(packaged["project"]["version"], "1.2.3")
+        submissions = list((self.project / ".trismind/submissions").glob("*.json"))
+        record = _json.loads(submissions[0].read_text(encoding="utf-8"))
+        self.assertEqual(record["version"], "1.2.3")
+        self.assertEqual(record["note"], "release")
+
+    def test_build_failure_preserves_last_good_artifacts(self):
+        first = self.run_cmd("build")
+        package = Path(first.data["package"])
+        manifest = Path(first.data["manifest"])
+        before_package = package.read_bytes()
+        before_manifest = manifest.read_bytes()
+        ability = self.project / "abilities/general/ability.yaml"
+        data = load_yaml(ability)
+        data.pop("description", None)
+        from devkit.core.yamlio import dump_yaml
+        ability.write_text(dump_yaml(data), encoding="utf-8")
+        result = self.run_cmd("build")
+        self.assertFalse(result.ok)
+        self.assertEqual(package.read_bytes(), before_package)
+        self.assertEqual(manifest.read_bytes(), before_manifest)
+
+    def test_submit_rejects_mutually_exclusive_version_flags(self):
+        self.app.state.logged_in = True
+        result = self.run_cmd("submit --bump minor --version 9.9.9")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.code, "invalid_input")
+
+    def test_workspace_cannot_target_managed_source_directories(self):
+        self.run_cmd("workspace")
+        for target in ("abilities", "trismind", "skills", "tools", "knowledge", "prompts", "test"):
+            result = self.run_cmd(f"new {target}")
+            self.assertFalse(result.ok, target)
+            self.assertEqual(result.code, "forbidden_path", target)
+        self.assertTrue((self.project / "abilities/general/ability.yaml").is_file())
+
+    def test_workspaces_and_sessions_are_scoped_to_the_current_project(self):
+        self.run_cmd("workspace")
+        self.run_cmd("new workspace/ws_a")
+        self.run_cmd("exit")
+        other = Path(tempfile.mkdtemp(prefix="devkit-other-"))
+        old = Path.cwd()
+        try:
+            os.chdir(other)
+            create_minimal_project(other)
+            other_app = DevKitApp()
+            other_app.state.project_path = str(other)
+            other_app.state.current_project = None
+            other_app.canonical.refresh_scope_state()
+            listed = other_app.canonical.dispatch("workspace")[1]
+            other_app.canonical.dispatch("exit")
+            other_app.stream.clear()
+            rec, result = other_app.canonical.dispatch("workspace")
+            other_app.stream.clear()
+            rec, result = other_app.canonical.dispatch("list")
+            self.assertTrue(result.ok)
+            self.assertFalse(any("ws_001" in line for line in result.details))
+            other_app.canonical.dispatch("exit")
+            rec, result = other_app.canonical.dispatch("session")
+            rec, result = other_app.canonical.dispatch("new demo")
+            self.assertFalse(result.ok)
+        finally:
+            os.chdir(old)
+            shutil.rmtree(other, ignore_errors=True)
+
+    def test_completion_never_reads_outside_the_project(self):
+        self.assertEqual(self.app.canonical.complete("ide /etc/"), [])
+        self.assertEqual(self.app.canonical.complete("ide ../"), [])
+
+    def test_required_rest_argument_is_enforced(self):
+        self.run_cmd("tool")
+        self.run_cmd("mcp")
+        result = self.run_cmd("add-json github")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.code, "invalid_input")
+
+    def test_build_writes_documented_manifest_location(self):
+        result = self.run_cmd("build")
+        self.assertTrue(result.ok, result.details)
+        self.assertEqual(Path(result.data["manifest"]).name, "manifest.yaml")
+        self.assertEqual(Path(result.data["manifest"]).parent.name, "builds")
+
+    def test_malformed_yaml_reports_invalid_syntax(self):
+        node = self.project / "abilities/general/nodes/respond/node.yaml"
+        node.write_text("id: [unterminated\n", encoding="utf-8")
+        result = self.run_cmd("validate")
+        self.assertFalse(result.ok)
+        self.assertTrue(any("invalid_syntax" in line for line in result.details), result.details)
+
+    def test_skill_frontmatter_wrong_type_is_a_validation_error(self):
+        self.run_cmd("skill")
+        self.run_cmd("new alpha")
+        skill = self.project / "skills/alpha/SKILL.md"
+        skill.write_text(
+            "---\nname: alpha\ndescription: test\nscripts: 3\n---\n\n# Alpha\n",
+            encoding="utf-8",
+        )
+        result = self.run_cmd("validate")
+        self.assertFalse(result.ok)
+        self.assertTrue(any("invalid_type" in line for line in result.details), result.details)
+
+    def test_policy_rejects_boolean_permission_leaf(self):
+        self.run_cmd("policy")
+        result = self.run_cmd("set permissions.tools.local true")
+        self.assertFalse(result.ok)
+        value = load_yaml(self.project / "trismind/policy.yaml")["permissions"]["tools"]["local"]
+        self.assertEqual(value, "ask")
+
+    def test_validate_target_node_does_not_crash(self):
+        from devkit.core.validation import validate_target
+        report = validate_target(self.app.canonical.layout(), "node")
+        self.assertFalse(report.ok)
+        self.assertTrue(any("not a project-level target" in issue.message for issue in report.issues))
+
+    def test_transaction_removes_created_directories_on_rollback(self):
+        from devkit.core.txn import FileTransaction
+        target = self.project / "tx-created" / "nested" / "file.txt"
+        tx = FileTransaction(self.project)
+        tx.write_text(target, "hello")
+        tx.rollback()
+        self.assertFalse((self.project / "tx-created").exists())
+
+    def test_legacy_layout_migrates_to_ability_owned_nodes(self):
+        from devkit.core.migrate import detect, migrate as run_migration
+
+        root = Path(tempfile.mkdtemp(prefix="devkit-legacy-"))
+        try:
+            (root / "trismind").mkdir()
+            (root / "trismind/config.yaml").write_text(
+                "metadata:\n  name: legacy\n  version: 0.1.0\n", encoding="utf-8")
+            (root / "trismind/policy.yaml").write_text(
+                "permissions:\n  tools:\n    local: ask\n", encoding="utf-8")
+            (root / "prompts").mkdir()
+            (root / "prompts/system.md").write_text("# system\n", encoding="utf-8")
+            node = root / "nodes/respond"
+            (node / "prompts").mkdir(parents=True)
+            (node / "node.yaml").write_text(
+                "id: respond\nname: Respond\ndescription: Answer\nprompt: prompts/system.md\n",
+                encoding="utf-8")
+            (node / "prompts/system.md").write_text("# respond\n", encoding="utf-8")
+            tool = root / "tools/weather"
+            tool.mkdir(parents=True)
+            (tool / "tool.py").write_text(
+                "def weather(city: str) -> dict:\n    return {}\n", encoding="utf-8")
+            (root / "workflows").mkdir()
+            (root / "workflows/flow.yaml").write_text("id: flow\n", encoding="utf-8")
+
+            layout = devkit_layout(root)
+            plan = detect(layout)
+            self.assertTrue(plan.needed)
+            result = run_migration(layout, plan)
+            self.assertTrue(result["migrated"])
+            self.assertTrue((root / "abilities/main/nodes/respond/node.yaml").is_file())
+            self.assertTrue((root / "abilities/main/nodes/respond/prompt.md").is_file())
+            self.assertTrue((root / "abilities/main/ability.md").is_file())
+            self.assertTrue((root / "tools/local/weather/tool.py").is_file())
+            self.assertFalse((root / "nodes/respond/node.yaml").exists())
+            self.assertTrue((root / "workflows/flow.yaml").is_file())
+            report = validate_project(layout)
+            self.assertTrue(report.ok, [issue.as_line() for issue in report.issues])
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_test_runner_honours_assert_mapping_and_rejects_empty_assertions(self):
+        good = self.project / "test/asserts.test.yaml"
+        good.write_text(
+            "id: asserts\nname: Asserts\ninput: hello\n"
+            "assert:\n  contains: Prototype\n  not_contains: impossible\n",
+            encoding="utf-8",
+        )
+        bad = self.project / "test/empty.test.yaml"
+        bad.write_text("id: empty\nname: Empty\ninput: hello\n", encoding="utf-8")
+        self.run_cmd("test")
+        result = self.run_cmd("run --case asserts")
+        self.assertTrue(result.ok, result.details)
+        result = self.run_cmd("run --case empty")
+        self.assertFalse(result.ok)
+        self.assertTrue(any("no supported assertion" in line for line in result.details))
+
+    def test_node_delete_does_not_destroy_unrelated_ability_markdown(self):
+        from devkit.services import ability as ability_service
+
+        layout = self.app.canonical.layout()
+        ability_service.create_node(layout, "general", "plan")
+        md = layout.ability_md("general")
+        md.write_text(
+            "# General\n\nPlanning prose must survive.\n"
+            "- plan: remove this line\n- respond: keep this line\n",
+            encoding="utf-8",
+        )
+        ability_service.delete_node(layout, "general", "plan")
+        text = md.read_text(encoding="utf-8")
+        self.assertIn("Planning prose must survive.", text)
+        self.assertIn("respond: keep this line", text)
+        self.assertNotIn("plan: remove this line", text)
+
+    def test_mcp_rejects_credentials_in_command_and_url_userinfo(self):
+        self.run_cmd("tool")
+        self.run_cmd("mcp")
+        result = self.run_cmd('add-json leaky {"transport":"local","command":["server","--api-key","sk-live-123"]}')
+        self.assertFalse(result.ok)
+        result = self.run_cmd('add-json leaky2 {"transport":"remote","url":"https://user:pass@example.com/mcp"}')
+        self.assertFalse(result.ok)
+        self.assertFalse((self.project / "tools/mcp/leaky").exists())
+
+    def test_workspace_help_only_lists_workspace_commands(self):
+        self.run_cmd("workspace")
+        result = self.run_cmd("help")
+        text = "\n".join(result.details)
+        for command in ("list", "new", "snapshot", "diff", "revert", "delete", "exit"):
+            self.assertIn(command, text)
+        for hidden in ("login", "logout", "workspace", "session", "ide"):
+            self.assertNotIn(f"  {hidden}", text)
+
+    def test_space_is_literal_and_does_not_open_completion(self):
+        class Keys:
+            def __init__(self, values):
+                self.values = list(values)
+
+            def readkey(self):
+                return self.values.pop(0)
+
+        self.app.editor.buffer = "he"
+        self.app.editor.cursor = 2
+        self.app._refresh_completions()
+        self.assertTrue(self.app.comp_open)
+        self.app._insert_loop(Keys([" "]))
+        self.assertEqual(self.app.editor.buffer, "he ")
+        self.assertFalse(self.app.comp_open)
+
+    def test_parameter_and_directory_completion_separators(self):
+        from devkit.models import Completion
+
+        self.app.editor.buffer = "submit --bump m"
+        self.app.completions = [Completion(text="minor", kind="param")]
+        self.app.comp_index = 0
+        self.app._accept_completion()
+        self.assertEqual(self.app.editor.buffer, "submit --bump minor ")
+
+        self.app.editor.buffer = "new ab"
+        self.app.completions = [Completion(text="abilities/", kind="param")]
+        self.app.comp_index = 0
+        self.app._accept_completion()
+        self.assertEqual(self.app.editor.buffer, "new abilities/")
+
+    def test_completion_dropdown_scrolls_selected_row_into_view(self):
+        from devkit.models import Completion
+        from devkit.ui.completion import render_dropdown
+        from devkit.style import strip_ansi, visible_width
+
+        completions = [Completion(text=f"cmd{i:02d}", description="x" * 80,
+                                  kind="command") for i in range(20)]
+        rendered = strip_ansi(render_dropdown(completions, 15, max_width=40, max_rows=5, indent=""))
+        self.assertIn("cmd15", rendered)
+        self.assertIn("more", rendered)
+        for line in rendered.splitlines():
+            self.assertLessEqual(visible_width(line), 40, line)
+
+    def test_page_help_hides_global_commands_but_keeps_them_executable(self):
+        from devkit.core.spec import CommandRegistry
+
+        registry = CommandRegistry()
+        for scope in ("workspace", "session", "ide", "skill", "tool", "mcp",
+                      "knowledge", "prompt", "policy", "config", "test",
+                      "ability", "node"):
+            names = registry.names_for(scope)
+            for hidden in ("login", "logout", "workspace", "session", "ide"):
+                self.assertNotIn(hidden, names, f"{scope}: {hidden}")
+            self.assertIn("help", names)
+            self.assertIn("exit", names)
+        self.assertIn("login", registry.names_for("project"))
+        self.assertIsNotNone(registry.find("login", "workspace"))
+
+    def test_panel_scrolls_selected_option_into_view(self):
+        from devkit.commands.canonical import Panel
+        from devkit.style import strip_ansi
+
+        panel = Panel(
+            title="Select many",
+            stage="select",
+            kind="select",
+            options=[(f"option-{i}", "description " * 5, i) for i in range(12)],
+            index=10,
+        )
+        self.app.canonical.panel = panel
+        lines = [strip_ansi(line) for line in self.app.canonical.panel_lines(50)]
+        self.assertTrue(any("option-10" in line and "●" in line for line in lines))
+        self.assertTrue(any("more" in line for line in lines))
+        self.assertTrue(all(len(line) <= 50 for line in lines), [len(line) for line in lines])
+        self.app.canonical.panel = None
+
+    def test_external_knowledge_is_registered_without_copying(self):
+        external = Path(tempfile.mkdtemp(prefix="devkit-external-kb-"))
+        try:
+            (external / "guide.md").write_text("# Guide\n\nRust ownership.\n", encoding="utf-8")
+            (external / "notes.txt").write_text("ignored", encoding="utf-8")
+            self.run_cmd("knowledge")
+            result = self.run_cmd(f"add rust {external}")
+            self.assertTrue(result.ok, result.details)
+            self.assertTrue(result.data.get("external", False))
+            self.assertFalse((self.project / "knowledge/rust/guide.md").exists())
+            self.assertTrue((self.project / "knowledge/rust/SOURCE.md").is_file())
+            entry = load_yaml(self.project / "knowledge/retrieval.yaml")["rust"]
+            self.assertTrue(entry["external"])
+            self.assertEqual(entry["path"], str(external.resolve()))
+            listed = self.run_cmd("list")
+            self.assertTrue(any("rust" in line and "yes" in line for line in listed.details))
+            self.assertTrue(self.run_cmd("validate").ok)
+            preview = self.run_cmd("preview rust --query ownership")
+            self.assertTrue(any("guide.md" in line for line in preview.details))
+            self.run_cmd("delete rust")
+            self.confirm()
+            self.assertFalse((self.project / "knowledge/rust").exists())
+            self.assertTrue((external / "guide.md").is_file())
+        finally:
+            shutil.rmtree(external, ignore_errors=True)
+
+    def test_project_like_directory_is_never_reinitialized(self):
+        root = Path(tempfile.mkdtemp())
+        old = Path.cwd()
+        try:
+            (root / "trismind").mkdir()
+            (root / "trismind/policy.yaml").write_text("permissions: {}\n", encoding="utf-8")
+            os.chdir(root)
+            with mock.patch("devkit.cli._launch", return_value=0) as launch:
+                code = cli.main([])
+            self.assertEqual(code, 2)
+            launch.assert_not_called()
+            self.assertFalse((root / "trismind/config.yaml").exists())
+        finally:
+            os.chdir(old)
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_no_init_flag_refuses_to_create_project(self):
+        root = Path(tempfile.mkdtemp())
+        old = Path.cwd()
+        try:
+            os.chdir(root)
+            with mock.patch("devkit.cli._launch", return_value=0) as launch:
+                code = cli.main(["--no-init"])
+            self.assertEqual(code, 2)
+            launch.assert_not_called()
+            self.assertFalse((root / "trismind").exists())
+        finally:
+            os.chdir(old)
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_lists_render_aligned_tables(self):
+        self.run_cmd("workspace")
+        self.run_cmd("new workspace/ws_a")
+        result = self.run_cmd("list")
+        text = "\n".join(result.details)
+        for token in ("field", "created", "modified", "files", "snapshots", "sessions"):
+            self.assertIn(token, text)
+        self.assertTrue(all(len(line) <= 140 for line in result.details))
+        self.run_cmd("exit")
+        self.run_cmd("session")
+        self.run_cmd("new demo --workspace ws_001")
+        result = self.run_cmd("list")
+        self.assertIn("last input", "\n".join(result.details))
+        self.run_cmd("exit")
+        self.enter_ability("general")
+        result = self.run_cmd("list")
+        text = "\n".join(result.details)
+        for token in ("id", "name", "nodes", "description"):
+            self.assertIn(token, text)
+
+    def test_explicit_project_path_opens_existing_project(self):
+        root = Path(tempfile.mkdtemp(prefix="devkit-explicit-"))
+        outside = Path(tempfile.mkdtemp(prefix="devkit-outside-"))
+        old = Path.cwd()
+        try:
+            create_minimal_project(root)
+            marker = root / "trismind/config.yaml"
+            before = marker.read_bytes()
+            os.chdir(outside)
+            with mock.patch("devkit.cli._launch", return_value=0) as launch:
+                code = cli.main([str(root)])
+            self.assertEqual(code, 0)
+            launch.assert_called_once()
+            self.assertEqual(Path.cwd().resolve(), root.resolve())
+            self.assertEqual(marker.read_bytes(), before)
+        finally:
+            os.chdir(old)
+            shutil.rmtree(root, ignore_errors=True)
+            shutil.rmtree(outside, ignore_errors=True)
+
+    def test_dot_target_opens_current_project(self):
+        with mock.patch("devkit.cli._launch", return_value=0) as launch:
+            code = cli.main(["."])
+        self.assertEqual(code, 0)
+        launch.assert_called_once()
+
+    def test_dot_target_in_empty_directory_creates_project(self):
+        root = Path(tempfile.mkdtemp(prefix="devkit-dot-empty-"))
+        old = Path.cwd()
+        try:
+            os.chdir(root)
+            with mock.patch("devkit.cli._launch", return_value=0) as launch:
+                code = cli.main(["."])
+            self.assertEqual(code, 0)
+            launch.assert_called_once()
+            self.assertTrue((root / "trismind/config.yaml").is_file())
+        finally:
+            os.chdir(old)
+            shutil.rmtree(root, ignore_errors=True)
+
+
+def devkit_layout(root: Path):
+    from devkit.core.layout import ProjectLayout
+
+    return ProjectLayout(root)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -84,20 +84,13 @@ ALL_COMMANDS: List[Tuple[str, str]] = [
     ("/help", "Show all commands"),
     ("/alias", "Manage command aliases"),
     ("/config", "Configuration"),
-    ("/new", "Create new project"),
-    ("/open", "Open existing project"),
-    ("/close", "Close current project"),
-    ("/delete", "Delete project"),
     ("/init", "Initialize/repair project files"),
     ("/validate", "Validate project"),
-    ("/sync", "Regenerate platform-managed configs"),
-    ("/edit", "Edit file in DevKit editor"),
     ("/build", "Build project"),
     ("/run", "Run agent"),
     ("/mode", "Open Run mode picker"),
     ("/test", "Run tests"),
     ("/submit", "Submit for review"),
-    ("/review", "Review status"),
     ("/skill", "Manage skills"),
     ("/tool", "Manage tools"),
     ("/prompt", "Manage prompts"),
@@ -114,7 +107,7 @@ ALL_COMMANDS: List[Tuple[str, str]] = [
     ("/fork", "Fork new session"),
     ("/artifacts", "List workspace artifacts"),
     ("/error", "Jump to errors"),
-    ("/agent", "Develop and run Subagents"),
+    ("/node", "Develop and manage Nodes"),
     ("/workflow", "Develop and run Workflows"),
     ("/exit", "Exit DevKit"),
 ]
@@ -140,80 +133,55 @@ PARAM_SPECS: Dict[str, List[Tuple[str, str]]] = {
     ],
     "tool": [
         ("new <name>", "create tool source scaffold"),
-        ("import <path|registry-coordinate>", "import tool after inspection"),
         ("list", "list local tools"),
-        ("edit <name>", "edit tool source"),
         ("validate <name>", "validate local tool"),
-        ("test <name> --input <json|@file>", "invoke local tool mock"),
-        ("remove <name>", "remove local tool directory"),
+        ("delete <name>", "delete local tool directory"),
         ("mcp add", "add MCP server (HTTP or stdio)"),
         ("mcp list", "list installed MCP"),
         ("mcp discover <name>", "probe tools into config"),
         ("mcp connect <name>", "authenticate and connect MCP"),
         ("mcp schema <name> <tool>", "show MCP tool schema"),
-        ("mcp remove <name>", "remove MCP server"),
+        ("mcp delete <name>", "delete MCP server"),
     ],
     "prompt": [
         ("list", "show prompt stack with L5 editable"),
-        ("init system", "create prompts/system.md"),
-        ("edit system", "edit prompts/system.md"),
-        ("render-preview system", "preview L5 Agent system prompt"),
-        ("validate system", "validate prompts/system.md"),
-        ("remove system", "remove prompts/system.md"),
+        ("exit", "return to project"),
     ],
     "knowledge": [
         ("list", "list knowledge sources"),
         ("add <path>", "add file or directory source"),
-        ("edit <path>", "edit a knowledge file"),
-        ("remove <path>", "remove source"),
+        ("delete <path>", "delete source"),
         ("validate", "validate source readability"),
         ("preview <path>", "preview indexed text"),
-        ("reindex", "rebuild generated index"),
     ],
     "skill": [
         ("new <name>", "create skills/<name>/SKILL.md"),
-        ("import <path>", "import external skill without enabling it"),
         ("list", "list local skills"),
-        ("edit <name>", "edit skills/<name>/SKILL.md"),
         ("validate <name>", "validate SKILL.md"),
-        ("remove <name>", "remove local skill directory"),
+        ("delete <name>", "delete local skill directory"),
     ],
     "policy": [
-        ("show", "summarize policy controls"),
         ("validate", "validate control vocabulary"),
-        ("edit", "open policy.yaml in editor"),
         ("test <capability>", "test effective decision"),
     ],
     "workspace": [
         ("list", "list project workspaces"),
-        ("show <id>", "show workspace details"),
-        ("init", "open mode/path wizard"),
-        ("init <mode> --path <path>", "versioned | direct | readonly"),
-        ("switch <id>", "switch active workspace"),
-        ("mode <id> <mode>", "change workspace mode"),
+        ("new --mode <mode>", "create workspace with mode"),
+        ("new --path <path>", "create workspace at path"),
         ("delete <id>", "remove workspace record"),
-        ("prune-missing", "remove missing workspace records"),
         ("snapshot <message>", "capture current workspace state"),
         ("revert <snapshot>", "restore current workspace state"),
         ("diff <id>", "show workspace changes"),
     ],
     "session": [
         ("list", "list sessions for current project"),
-        ("show <id>", "show session metadata"),
         ("delete <id>", "delete a session after confirmation"),
     ],
     "config": [
-        ("list", "show all config"),
-        ("get run.default_plan_control", "show default plan control"),
-        ("get env.GITHUB_TOKEN", "show masked env reference"),
-        ("set run.default_plan_control <mode>", "none | locked | editable"),
-        ("set run.default_capability_tier <tier>", "basic | advanced | auto"),
-        ("set run.default_workspace_mode <mode>", "versioned | direct | readonly"),
-        ("set env.GITHUB_TOKEN <ref>", "update existing env ref"),
+        ("set <key> <value>", "update a nested config value"),
     ],
     "validate": [
         ("--all", "validate all project assets"),
-        ("metadata", "validate metadata.yaml"),
         ("config", "validate trismind/config.yaml"),
         ("policy", "validate trismind/policy.yaml"),
         ("prompt", "validate prompts/system.md"),
@@ -312,76 +280,87 @@ class CommandRegistry:
 def render_dropdown(completions: List[Completion], selected: int,
                     max_width: int = None, max_rows: int = 8,
                     indent: str = "        ") -> str:
-    """渲染补全下拉框。纯函数。终端宽度自适应。
+    """Render a scrolling completion dropdown (pure function).
 
-    高亮规则（§5.3）：
-      有效命令 绿 / 不可用 黄+删除线+原因 / 参数名 青
+    The window follows ``selected`` so Up/Down never moves the highlight into
+    an invisible "folded" row when there are more candidates than rows.
     """
     if not completions:
         return ""
 
-    # Terminal-width-aware sizing
     import os
     try:
         tw = os.get_terminal_size().columns
     except Exception:
         tw = 80
     if max_width is None:
-        max_width = min(68, tw - len(indent) - 2)
+        max_width = min(68, max(24, tw - len(indent) - 2))
+    inner = max(12, max_width - 2)
 
-    rows = completions[:max_rows]
-    inner = max_width - 2
+    total = len(completions)
+    selected = max(0, min(selected, total - 1))
+    visible_rows = max(1, max_rows)
+    if total <= visible_rows:
+        start = 0
+    else:
+        start = selected - visible_rows // 2
+        start = max(0, min(start, total - visible_rows))
+    end = min(total, start + visible_rows)
+
+    def plain(text: str, limit: int) -> str:
+        if limit <= 0:
+            return ""
+        if visible_width(text) <= limit:
+            return text
+        out = []
+        used = 0
+        for ch in text:
+            w = visible_width(ch)
+            if used + w > max(0, limit - 1):
+                break
+            out.append(ch)
+            used += w
+        return "".join(out) + "…"
 
     lines = [indent + "┌" + "─" * inner + "┐"]
-    for i, comp in enumerate(rows):
-        is_sel = (i == selected)
-        marker = f"{Color.green()}▸{Style.RESET}" if is_sel else " "
 
+    def boxed(content: str, pad_to: int = inner) -> str:
+        used = visible_width(content)
+        return indent + "│" + content + " " * max(0, pad_to - used) + "│"
+
+    if start > 0:
+        lines.append(boxed(f"  {Style.DIM}↑ {start} more…{Style.RESET}"))
+    for index in range(start, end):
+        comp = completions[index]
+        is_sel = index == selected
+        marker = f"{Color.green()}▸{Style.RESET}" if is_sel else " "
         name = comp.text
         desc = comp.description or comp.extra or ""
-
-        # Extra metadata for file completions
-        if comp.kind == "file" and comp.extra:
-            desc = comp.extra
-
-        if comp.kind == "command":
-            if comp.available:
-                name_c = Color.green() + name + Style.RESET
-            else:
-                name_c = Color.yellow() + Style.STRIKE + name + Style.RESET
-                if comp.reason:
-                    desc = f"({comp.reason})" + (f" {desc}" if desc else "")
+        if comp.kind == "command" and not comp.available:
+            desc = (f"({comp.reason}) {desc}").strip()
+        name_budget = min(max(10, inner // 2), max(10, inner - 14))
+        name = plain(name, name_budget)
+        name_w = visible_width(name)
+        gap = max(2, min(26, inner // 3) - name_w)
+        desc_budget = max(0, inner - (1 + 1 + 1 + name_w + gap))
+        desc = plain(desc, desc_budget)
+        if comp.kind == "command" and comp.available:
+            name_c = Color.green() + name + Style.RESET
+        elif comp.kind == "command":
+            name_c = Color.yellow() + Style.STRIKE + name + Style.RESET
         elif comp.kind == "param":
             name_c = Color.cyan() + name + Style.RESET
         elif comp.kind == "file":
-            # Files: show name in normal color, extra (size/time) in dim
             name_c = name + Style.RESET
         elif comp.kind == "bash":
             name_c = Color.gray() + name + Style.RESET
         else:
             name_c = name
-
-        # Layout: name (left) + desc (right-aligned if file, else left)
-        name_visible = visible_width(name)
-        if comp.kind == "file":
-            # Align desc to right side
-            desc_visible = visible_width(desc)
-            gap = max(1, inner - 3 - name_visible - desc_visible)
-            colored = f" {marker} {name_c}{' ' * gap}{Style.DIM}{desc}{Style.RESET}"
-        else:
-            gap = max(2, 26 - name_visible)
-            plain_len = 1 + 2 + name_visible + gap + visible_width(desc)
-            pad = max(0, inner - plain_len - 1)
-            colored = f" {marker} {name_c}{' ' * gap}{Style.DIM}{desc}{Style.RESET}{' ' * pad}"
-
+        content = f" {marker} {name_c}{' ' * gap}{Style.DIM}{desc}{Style.RESET}"
         if is_sel:
-            line = f"{indent}│{Style.BOLD}{colored}{Style.RESET}│"
-        else:
-            line = f"{indent}│{colored}│"
-        lines.append(line)
-
-    if len(completions) > max_rows:
-        remaining = len(completions) - max_rows
-        lines.append(indent + "│" + f"  {Style.DIM}↓ {remaining} more…{Style.RESET}".ljust(inner + 10) + "│")
+            content = f"{Style.BOLD}{content}{Style.RESET}"
+        lines.append(boxed(content))
+    if end < total:
+        lines.append(boxed(f"  {Style.DIM}↓ {total - end} more…{Style.RESET}"))
     lines.append(indent + "└" + "─" * inner + "┘")
     return "\n".join(lines)

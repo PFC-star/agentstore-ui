@@ -1,205 +1,169 @@
 ---
 title: 设计 Agent
-description: 设计agent，包括目标边界、功能拆解，工具、skill、权限等的设计【这个你在我说的基础上润色一下】。
+description: 写任何资源之前，先想清楚 Agent 的核心功能、拆成哪几个子功能（workflow）与环节（node），以及每个环节要挂哪些 skill、tool、知识库和权限。
 ---
 
 # 设计 Agent
 
-整章用 `travel-ppt-agent` 作为示例，设计agent，包括目标边界、功能拆解，工具、skill、权限等的设计【这个你在我说的基础上润色一下】。
----
+进行具体的开发之前，需要先明确：核心功能是什么，拆成哪几个子功能（workflow）与环节（node），每个环节挂哪些 skill、tool、知识库，权限如何设计。本章以「旅游攻略生成器」为例，介绍如何通过我们的devkit设计一个Agent。
 
 ## 3.2.1 定义核心功能
 
-第一件事：**这个 Agent的核心功能**。
+第一步，定义清楚Agent要解决什么问题、给谁用、做什么、不做什么、产出什么。
 
-落到磁盘的位置是两个文件：`prompts/system.md` 第一段 + `metadata.yaml` 的 `description`。【这个现在提很突兀，还没到具体的实现呢】
+**旅游攻略生成器**的核心功能：
 
+> 用户描述一次出行计划（目的地、天数、人数、预算、偏好），Agent 生成一份可直接使用的旅游攻略——含逐日行程、预算分项、天气/活动等真实信息，并标注来源。它不做酒店预订、不代付款、不生成行程外内容；信息不足处标"未获取"，不编造。
 
-【先描述agent的核心功能 几句话概述一下，从需求洞察出发，到功能设计，其中包括边界，但是不用具体单开下面的一小段内容】
-**travel-ppt-agent 的边界**：【这个融入到核心功能里面去】
+核心功能写进 `config.yaml` 的 `metadata`，会显示在 Agent 主页上。
 
-- 做：给外企市场部做一份企业级 PPT 提案（旅行提案 / 产品提案 / 团队介绍）
-- 不做：CV 排版设计、网页生成、数据分析报告
-- 听众：市场部决策人
-- 输出物：单页或多页 PPT，即点即用的 .pptx
+> 字段详解见 [config 字段](../resources/config-yaml.md)
 
+## 3.2.2 拆分子功能与环节
 
-> 落到 `prompts/system.md` 第一段 ≈ 【这个暂时不能写，需要等功能拆分之后，也就是3.2.3之后的新增3.2.4一个某个小章节或者小段落再写，现在写不够具体】
-> ```
-> 你是 travel-ppt-agent，一款为企业市场部生成 PPT 提案的 Agent。
-> 你的输出是结构化、可交付的 .pptx，目标读者是市场部决策人。
-> 你不负责排版设计、不做调研访谈、不产出长文档。
-> ```
+核心功能确定后，第二步把它拆成两层：
 
-【这个地方可以自然引入说要修改什么地方的文档，然后不用给出下面的写了什么内容了，这些全都放到资源页的页面里面即可，其中description肯定算metadata.yaml的一个小段落，所以直接给的是总metadata.yaml页面链接中的description小段链接】
-> 落到 `metadata.yaml` 的 `description` ≈
+- **子功能（Workflow）**：一段相对固定的流程，由一个或多个**环节（Node）串行**组成，如「意图识别」。
+- **环节（Node）**：流程里的一步，负责一件具体的事，如「需求解析」「审核」。Node 可复用——同一个「审核」节点能被多条 workflow 用；也可独立——不挂任何 workflow，供灵活模式让主 Agent 自己选择。
 
-> ```yaml
-> description: 为企业市场部生成结构化 PPT 提案的 Agent。输出 .pptx。
-> ```
+### 两种运行模式
 
-**能想清楚的标志**：你能用三行话回答 "这 Agent 解决什么问题、给 谁 看、不做什么"。
+- **功能模式**：走固定 workflow，一条链按顺序跑完，适合路径确定的场景。
+- **灵活模式**：主 Agent 按这次需求自己组合 node（含未被 workflow 使用的 node），适合用户需求灵活变化的场景。
 
-👉 写这段的落点：[prompts/system.md 写法](../resources/prompts.md) · [metadata.yaml 字段](../resources/metadata-yaml.md)【如上所述，要给到具体的小点的链接哈，不过此处可以先留空吧，占位符一下，知道之后要索引到什么地方即可】
+### 旅游攻略生成器的拆分
 
----
+拆成两条 workflow：
 
-## 3.2.2 拆 Workflow 还是拆 Node【这段不是这样定义的哈，你没理解什么是workflow和node，workflow是由node组成的哈，应该是对上述核心功能进行拆分，例如拆分出三个子功能，每个子功能（workflow）的由多个环节（node）串行组成，相对固定，所以首先就是拆分子功能，然后再对子功能拆分为node，node是可以复用的哈，以及也可以有一些不被任何workflow使用的node，这个会在灵活模式的时候由Agent自动读取，因为这个地方涉及到灵活模式和功能模式，所以说你还需要简要介绍一下我们的灵活模式和功能模式，只需要简要介绍即可，然后再展开具体的功能和node拆分】
+| 子功能（Workflow） | 环节（Node，串行） |
+|---|---|
+| 意图识别 | 需求解析 → 意图分类与补问 → 审核 |
+| 行程编排 | 信息采集 → 行程生成 → 审核（复用） |
 
-第二步是拆**做事的方式**。DevKit 提供两条路：【这个根据上述标注同步修正一下】
+对应五个 node：
 
-| 路径 | 怎么定义 | 什么时候用 |
+- `parse_requirements`（需求解析）
+- `classify_intent`（意图分类与补问）
+- `review`（审核，被两条 workflow 复用）
+- `collect_info`（信息采集）
+- `generate_itinerary`（行程生成）
+
+创建方式：
+
+| 命令 | 描述 | 示例 |
 |---|---|---|
-| **Workflow（串行线）** | `workflows/<id>.yaml` 里写 `steps[]` —— 一条串行线走到底 | 生产路径**已经定了**，要按这个顺序跑 |
-| **Node（动态组合）** | `nodes/<id>/node.yaml` 一颗一颗，主 Agent 自己组合 | 生产路径**不确定**，让主 Agent 现场编 |
+| `workflow` | 进入 workflow 页 | workflow |
+| `node` | 进入 node 页 | node |
+| `new <name>` | 在当前页新建一条资源 | `new intent_recognition` |
 
-**travel-ppt-agent 同时用了两条**：【改为两个子功能，第一个子功能3个node，第二个功能3个node，其中有两个node是复用的，外加一个不属于任何workflow独立node，所以总过是2+2+1+1=6个node，你可以在之前demo上完善，不用非常局限于之前写的】【这个地方在上面拆分的时候，就可以给出具体的文件名称了，然后给个资源页的子链接】
+资源文件的具体配置方式见：
 
-- `deck_production.yaml`（一条完整生产线：5 个 Node 串）—— 用它做"从需求到 PPT 交付"的产业化路径
-- `optimize_target_slides`（一颗独立 Node）—— 用它做"已有 PPT 改某一页"的精准调用（不进 Workflow）
+> - workflow → [workflows/<id>.yaml](../resources/workflow-yaml.md)
+> - node → [nodes/<id>/node.yaml](../resources/node-yaml.md)
 
-> travel-ppt-agent 的 `workflows/deck_production.yaml` ≈ 【这个实际属于资源页的一部分了哈，不用放到这里来，放到资源页里面去】
-> ```yaml
-> id: deck_production
-> steps:
->   - node_ref: prepare_trip_context
->   - node_ref: create_deck_proposal
->   - node_ref: build_and_review_deck
->   - node_ref: deliver_deck
-> ```
+## 3.2.3 资源拆解
 
-**怎么选**：
+拆完后，给每个 node 拆解所需：知识库、skill、tool、prompt等资源。
 
-- 你的拆法**每次跑顺序都一样** → Workflow（有 token_allocation 预算管理，稳定可控）
-- 你的拆法**取决于这次用户问什么** → Node（主 Agent 自己组合，灵活）
+- **主 Agent 有自己独有的prompt**（`prompts/` 下的 system 和 requirements）。
+- **知识库、skill、tool等都是统一定义，主Agent和node 均可使用**。
+- **每个 node 通过配置 node.yaml 的方式引用知识库、skill、tool 等项目级资源**。
 
-👉 每条 Workflow 怎么写：[workflows/<id>.yaml 字段](../resources/workflow-yaml.md) · [node.yaml 字段](../resources/node-yaml.md)
 
----
+node 的 prompt 拆成三份文件，都放在 `nodes/<id>/prompts/` 下，本质都是 prompt 的一部分，只是把角色、输入、完成标准分开写：
 
-## 3.2.3 拆到资源类型【我们主agent只有自己的prompt，node阶段拥有自己的知识库，skill，tool等，然后node也可以直接通过引用其它node资源的方式把对应的资源引用到自己的node里面，但是不需要重复写了，类似import那样哈】
+| 文件 | 作用 |
+|---|---|
+| `system.md` | 角色与职责：这个 node 是谁、做什么、遵守什么 |
+| `requirements.md` | 需要收集的信息：执行前要拿到哪些输入 |
+| `dod.md` | 结束条件（Definition of Done）：满足哪些条件才算做完 |
 
-第二条想清楚之后，**每个 Node 最终要它做什么** —— 拆到资源类型的粒度。【应该是想清楚功能和node后，就是拆解其所需要的资源（知识库，skill，tool】【这个地方又是一个叙述，其中拆解完了之后会附上具体的资源名称，还有具体的资源介绍页面的链接，注意要能拆为三个知识库，每个node都有独立的一个skill，其中一个node有两个，不过第二个是引用其它node的，有些node可以有自己的tool，每个node有自己的prompt】
+### 知识库
 
-### 拆 skill（写规则 / SOP）
+攻略生成器需要三个知识库：
 
-规则的、SOP 的、让 Node 一次一次学一次的"专业知识"，写成 `skills/<id>/SKILL.md`。
+| 知识库 | 内容与用途 |
+|---|---|
+| `rules`（规则约束） | 审核用：信息不编造、来源必标注、矛盾要打回 |
+| `guides`（攻略库） | 景点、交通、天气等真实素材，采集时用 |
+| `templates`（模板示例） | 好攻略的样式，生成时参考 |
 
-travel-ppt-agent 拆了 4 个：
+> 知识库怎么建、怎么配检索 → [knowledge 资源页](../resources/retrieval-yaml.md)
 
-- `research_planner` —— 接到需求后先产出调研计划的 SOP
-- `source_aware_writing` —— 写作时保持引用来源清晰
-- `ppt_information_design` —— PPT 信息分层原则
-- `visual_consistency_check` —— 视觉一致性自检规则
+### 每个 node 的资源清单
 
-每个 skill 给到 SKILL.md 一段清楚的 name + description，Node 按 `ref` 引用。
+| Node | skill | tool | 知识库 | system（职责） | requirements（收集信息） | dod（结束条件） |
+|---|---|---|---|---|---|---|
+| `parse_requirements` | `parse` | — | — | 从用户描述中抽取目的地、天数、人数、预算、偏好，结构化输出 | 用户出行描述 | 目的地/天数/人数/预算已抽取；缺失字段标"未提供"，不猜值 |
+| `classify_intent` | `intent` | — | — | 判断本次输入是新增行程、追问细节还是修改行程 | 用户输入 + 已抽取的行程要素 | 意图已归类；信息不足时已生成补问清单 |
+| `review` | `review` | `verify` | `rules` | 对行程内容做事实与自洽校验，输出通过或驳回 | 待审内容 + 来源标注 | 逐条给出通过/驳回；驳回项附原因与修改建议 |
+| `collect_info` | `collect` | `weather_query`、`activity_query` | `guides` | 按目的地与日期采集天气、活动、交通、住宿，登记来源 | 目的地、出行日期 | 四类信息已采集；每条附来源与获取日期；缺失项标 `information_gap` |
+| `generate_itinerary` | `plan` | — | `templates` | 把素材编排成逐日行程，含预算分项与备选方案 | collect_info 的素材包 + 用户偏好 | 逐日行程已排；预算已分项；至少一个备选方案 |
 
-👉 SKILL.md 怎么写：[skills/<id>/SKILL.md 章节约定](../resources/skill-md.md)
+资源创建方式：
 
-### 拆 tool（调外能力）
+| 命令 | 描述 |
+|---|---|
+| `skill` | 进入 skill 页 |
+| `tool` | 进入 tool 页 |
+| `knowledge` | 进入 knowledge 页 |
 
-要调外能力（搜索 / HTTP / 计算 / 文件操作）的，写成 `tools/<id>/tool.py + tool.yaml`。
+进入后 `new <name>` 新建，如 `new parse`、`new weather_query`、`new rules`。
 
-travel-ppt-agent 拆了 3 个私有 Tool：
+资源建好后，在 `nodes/<id>/node.yaml` 里声明 node 要引用哪些 tool、skill、knowledge：
 
-- `web_search` —— 用 SSE 搜目的地的资料
-- `image_search` —— 拿到 PPT 用的图片 URL
-- `research_planner` —— 把需求拆成调研子问题
+```yaml
+# nodes/generate_itinerary/node.yaml
+tools:
+  - verify
+skills:
+  - review
+knowledge:
+  - rules
+```
 
-> tools/yaml 关键字段 `id / name / description / timeout / retryable / hooks.PreToolUse|PostToolUse`。tool.py 用 `@tool(...)` 装饰器暴露接口。
+各类资源的具体配置见 [资源页总目录](../resources/index.md)
 
-👉 tool.yaml / tool.py 写法：[tools/<id>/tool.py + tool.yaml](../resources/tool-yaml.md)
+### 完善主 Agent 的 prompt
 
-### 拆 MCP（接远程服务）
+资源确定后，写主 Agent 的 prompt（`prompts/system.md`）：角色、行为准则，以及「哪种需求走哪条 workflow」。主 Agent 据此在功能 / 灵活模式间选择，并在灵活模式现场组合 node。
 
-要接外部 MCP 服务的（GitHub / 内网文档 / IM），写到 `tools/mcp/<name>/config.yaml`。
+配置修改示例：进入项目后使用 `config` 打开配置页，再执行 `set metadata.description "旅行规划助手"`；也可以直接执行 `config set metadata.description "旅行规划助手"`。
 
-travel-ppt-agent 挂了 `local_docs` 和 `github` 两个。
+> 主 Agent prompt 怎么写 → [prompts 资源页](../resources/prompts.md)
 
-> mcp 配置关键是 `type: remote / url / auth.connection_ref / capabilities / enabled / timeout`。
+## 3.2.4 权限与红线设计【待修正完善】
 
-👉 mcp config 字段：[tools/mcp/<name>/config.yaml](../resources/mcp-config-yaml.md)
+权限统一在 `trismind/policy.yaml` 里配置，分三层：
 
-### 拆 knowledge（挂参考资料）
+- **capability_permissions**：某类操作是否允许，四态——
+  - `allow`：恒定允许
+  - `auto_permissions`：允许，但还需叠加其它维度联合裁决（如 `web.read` 还要过 `network` 白名单）
+  - `user_confirm`：执行前需用户确认
+  - `deny`：红线，直接拒绝
+- **network**：网络访问控制，`default` + `deny_hosts`（黑名单）+ `allow_hosts`（白名单，按 method 控制）
+- **mcp_policy_refs**：允许被 node 引用的 MCP server 登记
 
-静态资料 / 检索库写到 `knowledge/` 配套 `retrieval.yaml`。
-
-travel-ppt-agent 挂的：
-
-- 单文件：`brand_usage_rules.md`（品牌规矩）+ `travel_proposal_method.md`（提案方法论）+ `budget_reference.csv`
-- 目录：`destinations/`（kyoto / tokyo 旅游资料）
-
-> retrieval.yaml 关键是 `sources[].id / type / path / format / priority / trigger_keywords`，检索命中后写进 prompt。
-
-👉 retrieval.yaml 字段：[knowledge/retrieval.yaml](../resources/retrieval-yaml.md)
-
-### 拆 prompt（主 Agent 行为）
-
-最后落 `prompts/system.md` 和 `prompts/requirements.md`。
-
-- `system.md` —— 定义 Agent 角色、行为准则、Plan 生成风格（决定主 Agent 现场怎么编 Plan）
-- `requirements.md` —— 需求收集模板，主 Agent 第一轮要先收集清楚哪些信息
-
-> travel-ppt-agent 的 `requirements.md` 收集：目的地、天数、预算、听众。
-
-👉 主 Agent prompt 写法：[prompts/system.md + requirements.md](../resources/prompts.md)
-
----
-
-## 3.2.4 权限与红线设计
-
-**policy 不是配置，是合约**——上架后被商店按这份运行。
-
-写到 `trismind/policy.yaml` 的核心是四态 + 网络 + MCP refs：
-
-- **capability_permissions**：四类能力
-  - `allow`（自动放行）
-  - `auto_permissions`（auto 模式放行，specialized 模式拦）
-  - `user_confirm`（必填用户审批）
-  - `deny`（直接拒绝）
-- **network**：`default` + `deny_hosts`（黑名单）+ `allow_hosts[<method>]`（白名单）
-- **mcp_policy_refs**：哪些 MCP server 允许被 Node 引用
-
-**先画红线再考虑业务**——`workspace.delete` / `external.delete` / `sandbox.execute` 这类**永远 deny**，最好写进每个新 Agent 的 policy.yaml 模板。
-
-travel-ppt-agent 的红线极简：
+攻略生成器的规则示例：
 
 ```yaml
 capability_permissions:
-  workspace.delete: deny
-  external.delete: deny
-  sandbox.execute: deny
-  workspace.write: user_confirm   # 写产物 approve 一次
-  web.read: allow                 # 查资料放行
+  workspace.delete: deny          # 禁止删除工作区文件
+  external.delete: deny           # 禁止删除外部资源
+  sandbox.execute: deny           # 不使用沙箱执行
+  workspace.write: user_confirm   # 写行程产物需确认
+  web.read: auto_permissions      # 查天气/活动，放行但叠加网络白名单
 ```
 
-👉 policy.yaml 字段：[trismind/policy.yaml 三层模型](../resources/policy-yaml.md)
+> policy.yaml 字段 → [policy-yaml](../resources/policy-yaml.md)
 
 ---
 
-## 总结
+至此，设计 Agent 的核心流程就完成了。
 
-设计 Agent 的四段循环：
+下一步：
 
-1. **定义边界** ———— 写在 `prompts/system.md` + `metadata.yaml`
-2. **拆 Workflow 或 Node** —— `workflows/<id>.yaml` 或 `nodes/<id>/node.yaml`
-3. **拆到资源类型** —— `skills/` `tools/` `tools/mcp/` `knowledge/` `prompts/`
-4. **画权限红线** —— `trismind/policy.yaml`
+- [3.4 调试与运行](3-4-debug-and-run.md)
+- [3.5 校验、打包与发布](3-5-validate-build-publish.md)
 
-想清楚了，下一章进入实现：resource-by-resource 把这棵树里每个文件写出来。
-
----
-
-## 实现章节导览
-
-| 你要做 | 跳到资源页 |
-|---|---|
-| 写主 Agent prompt | [prompts 详解](../resources/prompts.md) |
-| 写一个 skill | [skill 详解](../resources/skill-md.md) |
-| 写一个 tool | [tool 详解](../resources/tool-yaml.md) |
-| 挂一个 MCP | [mcp 详解](../resources/mcp-config-yaml.md) |
-| 配置 knowledge | [retrieval 详解](../resources/retrieval-yaml.md) |
-| 写一个 node | [node.yaml 详解](../resources/node-yaml.md) |
-| 写一条 workflow | [workflow.yaml 详解](../resources/workflow-yaml.md) |
-| 画 policy 红线 | [policy.yaml 详解](../resources/policy-yaml.md) |
-| 填 metadata | [metadata.yaml 详解](../resources/metadata-yaml.md) |
+> 命令详解见 [第 4 章 CLI 命令](../cli/4-5-resource-commands.md)，资源字段见 [资源页总目录](../resources/index.md)

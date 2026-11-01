@@ -9,6 +9,7 @@ import shutil
 import signal
 import sys
 import time
+from pathlib import Path
 
 from .state import AppState
 from .style import Style, Color, visible_width
@@ -21,6 +22,7 @@ from .input import line_editor as le
 from .input import prefixes as px
 from .input.terminal import TerminalInput
 from .commands.handlers import Handler
+from .commands.canonical import CanonicalCommands
 from . import VERSION
 
 
@@ -30,16 +32,34 @@ class DevKitApp:
         "waiting_user", "plan_review", "plan_paused", "interrupt_choice",
     }
     RUN_COMMANDS = {"help", "mode", "artifacts", "diff", "exit"}
+    NON_RUN_PENDING_FIELDS = (
+        "pending_new", "pending_open", "pending_init", "pending_delete",
+        "pending_workspace", "pending_test", "pending_mcp",
+        "pending_tool_import", "pending_knowledge_add", "pending_resource_action",
+        "pending_ide", "pending_object_picker",
+    )
+    PAGE_COMMANDS = {
+        "Node": {"list", "switch", "ide", "validate", "run", "delete", "help", "exit"},
+        "Workflow": {"list", "switch", "node", "ide", "validate", "run", "delete", "help", "exit"},
+        "Skill": {"new", "list", "validate", "delete", "help", "exit"},
+        "Tool": {"new", "list", "validate", "delete", "mcp", "help", "exit"},
+        "MCP": {"add", "add-json", "discover", "connect", "list", "schema", "delete", "help", "exit"},
+        "Prompt": {"list", "help", "exit"},
+        "Knowledge": {"list", "add", "delete", "validate", "preview", "help", "exit"},
+        "Policy": {"validate", "test", "help", "exit"},
+        "Config": {"set", "help", "exit"},
+        "Test": {"list", "run", "new", "help", "exit"},
+        "Session": {"list", "delete", "help", "exit"},
+        "IDE": {"status", "config", "help", "exit"},
+        "Workspace": {"list", "new", "delete", "snapshot", "revert", "diff", "help", "exit"},
+    }
 
     def __init__(self):
         self.state = AppState.load()
-        # Prototype sessions should start online by default. Offline behavior is
-        # still available when tests or manual flows explicitly set state.online.
-        self.state.online = True
-        self.state.save()
         self.stream = Stream()
         self.handler = Handler(self)
         self.registry = comp.CommandRegistry(self._cmd_available)
+        self.canonical = CanonicalCommands(self)
         self.running = True
 
         # 行编辑器状态
@@ -97,10 +117,10 @@ class DevKitApp:
     # ================================================================
     def _cmd_available(self, cmd: str):
         """Scope-aware command availability for execution, help, and completion."""
-        global_cmds = {"help", "version", "upgrade", "login", "logout", "exit"}
-        devkit_cmds = global_cmds | {"new", "open", "delete", "workspace"}
-        project_cmds = {"help", "exit"} | {
-            "init", "validate", "edit", "ide", "config", "build",
+        global_cmds = {"help", "login", "logout", "workspace", "session", "ide", "exit"}
+        devkit_cmds = global_cmds | {"init", "workspace"}
+        project_cmds = {"help", "exit", "login", "logout"} | {
+            "init", "validate", "ide", "config", "build",
             "knowledge", "skill", "tool", "prompt", "policy", "workspace",
             "session", "sessions", "test", "run", "submit",
             "node", "workflow",
@@ -125,7 +145,7 @@ class DevKitApp:
                 "Policy", "Prompt", "MCP", "Workspace",
             }
             if self.state.current_page in narrowed_pages:
-                allowed = {"help", "exit", "ide"}
+                allowed = {"help", "login", "logout", "workspace", "session", "ide", "exit"}
             else:
                 allowed = page_cmds
             scope_reason = "page scope"
@@ -150,6 +170,8 @@ class DevKitApp:
         return self.state.run_state in self.RUN_STATES
 
     def _prompt_label(self) -> str:
+        if not self._in_run_scope() and getattr(self, "canonical", None) is not None:
+            return self.canonical.prompt_label()
         if self.state.pending_object_picker:
             picker = self.state.pending_object_picker
             # A switch/list picker opened from an object page keeps that page's prompt
@@ -181,9 +203,9 @@ class DevKitApp:
                 return "Step debug"
             return "Workflow Debug"
         if self.state.pending_new:
-            return "New project"
+            return "Project setup"
         if self.state.pending_init:
-            return "Init project"
+            return "Project initialization"
         if self.state.pending_test:
             return "Test"
         if self.state.pending_tool_import:
@@ -219,7 +241,7 @@ class DevKitApp:
                 snapshots = info.get("snapshots", [])
                 current = info.get("current_snapshot") or (snapshots[-1].get("id") if snapshots else "")
                 if current:
-                    return f"Workspace({current})"
+                    return "Workspace"
             return "Workspace"
         if self._in_run_scope() and self.state.current_session:
             # 新角标体系：run 层只显示 sess id，mode（auto/specialized）交给 statusbar。
@@ -230,9 +252,9 @@ class DevKitApp:
             if owner_node and self.state.current_page in ("Skill", "Tool", "Knowledge"):
                 return f"Node {self.state.current_page.lower()}({owner_node})"
             if self.state.current_page == "Node" and self.state.current_node:
-                return self.state.current_node
+                return f"Node({self.state.current_node})"
             if self.state.current_page == "Workflow" and self.state.current_workflow:
-                return self.state.current_workflow
+                return f"Workflow({self.state.current_workflow})"
             if self.state.current_page == "Workspace":
                 ws_id = self.state.current_workspace
                 info = self.state.workspaces.get(ws_id, {}) if ws_id else {}
@@ -240,10 +262,95 @@ class DevKitApp:
                     snapshots = info.get("snapshots", [])
                     current = info.get("current_snapshot") or (snapshots[-1].get("id") if snapshots else "")
                     if current:
-                        return current
+                        return "Workspace"
             # 顶层资源页：目录名小写做角标（tool / prompt / knowledge / skill / mcp / policy / node / workflow / workspace / session）
             return self.state.current_page.lower()
+        if self.state.current_scope == "project":
+            return "project"
         return "project" if self.state.current_project else "devkit"
+
+    def _pending_panel_field(self):
+        """Return the active non-Run panel field, if any.
+
+        A single ownership check is used by rendering, key handling, and text
+        dispatch. This prevents a pending picker from falling through to the
+        normal editor or command history.
+        """
+        for field in self.NON_RUN_PENDING_FIELDS:
+            if getattr(self.state, field, None):
+                return field
+        return None
+
+    def _panel_owns_input(self) -> bool:
+        if getattr(self, "canonical", None) is not None and self.canonical.panel is not None:
+            return True
+        return self._pending_panel_field() is not None
+
+    def _clear_panel_input(self):
+        le.set_text(self.editor, "")
+        self.comp_open = False
+        self.completions = []
+        self.history_index = -1
+
+    def _resolve_pending_open(self, raw: str):
+        """Handle persisted legacy open state without leaving the footer."""
+        pending = self.state.pending_open or {}
+        options = pending.get("options") or []
+        value = (raw or "").strip().lower()
+        if value in ("up", "k"):
+            pending["index"] = (int(pending.get("index", 0)) - 1) % max(1, len(options))
+            self.state.pending_open = pending
+            self.state.save()
+            return
+        if value in ("down", "j"):
+            pending["index"] = (int(pending.get("index", 0)) + 1) % max(1, len(options))
+            self.state.pending_open = pending
+            self.state.save()
+            return
+        if value in ("esc", "cancel", "q"):
+            self.state.pending_open = None
+            self.state.save()
+            return
+        if value in ("", "enter") and options:
+            index = max(0, min(int(pending.get("index", 0)), len(options) - 1))
+            self.state.pending_open = None
+            self.state.save()
+            self.handler.cmd_open(options[index][0])
+
+    def _dispatch_pending_text(self, raw: str) -> bool:
+        """Dispatch text to the active non-Run panel without stream echo/history."""
+        field = self._pending_panel_field()
+        if not field:
+            return False
+        value = raw.strip()
+        if field == "pending_new":
+            self.handler.resolve_pending_new(value)
+        elif field == "pending_open":
+            self._resolve_pending_open(value)
+        elif field == "pending_init":
+            self.handler.resolve_pending_init(value)
+        elif field == "pending_delete":
+            self.handler.resolve_delete_answer(value.lower())
+        elif field == "pending_workspace":
+            self.handler.resolve_pending_workspace(value)
+        elif field == "pending_test":
+            self.handler.resolve_pending_test(value)
+        elif field == "pending_mcp":
+            self.handler.resolve_pending_mcp(value)
+        elif field == "pending_tool_import":
+            self.handler.resolve_pending_tool_import(value)
+        elif field == "pending_knowledge_add":
+            self.handler.resolve_pending_knowledge_add(value)
+        elif field == "pending_resource_action":
+            self.handler.resolve_pending_resource_action(value)
+        elif field == "pending_ide":
+            self.handler.resolve_pending_ide(value)
+        elif field == "pending_object_picker":
+            self.handler.resolve_pending_object_picker(value)
+        else:
+            return False
+        self._clear_panel_input()
+        return True
 
     def _resolve_pending_developer_input(self, raw: str) -> bool:
         """Route developer-page pickers and isolated/debug run controls."""
@@ -376,18 +483,29 @@ class DevKitApp:
         return buf.strip()
 
     def _picker_footer_lines(self, width: int) -> list:
-        """Live-updating picker list for the bottom reserved region.
-
-        Arrow/j/k selection is handled in _handle_pending_picker_key; this draws
-        the persistent highlighted list so the cursor movement is actually visible
-        (the stream echo alone left users thinking arrows did nothing).
-        """
+        """Live-updating picker list for the bottom reserved region."""
+        if getattr(self, "canonical", None) is not None and self.canonical.panel is not None:
+            return physical_lines("\n".join(self.canonical.panel_lines(width)))
         if self.state.pending_requirement:
             return self._requirement_footer_lines(width)
         if getattr(self.state, "pending_open", None):
             return self._open_picker_footer_lines(width)
         if self.state.pending_new:
             return self._new_wizard_footer_lines(width)
+        for field, title in (
+            ("pending_init", "Project initialization"),
+            ("pending_delete", "Delete confirmation"),
+            ("pending_workspace", "Workspace"),
+            ("pending_test", "Test"),
+            ("pending_mcp", "MCP"),
+            ("pending_tool_import", "Tool import"),
+            ("pending_knowledge_add", "Knowledge"),
+            ("pending_resource_action", "Resource"),
+            ("pending_ide", "IDE configuration"),
+        ):
+            pending = getattr(self.state, field, None)
+            if pending:
+                return self._generic_pending_footer_lines(title, pending, width)
         picker = self.state.pending_object_picker
         if not picker:
             return []
@@ -398,7 +516,7 @@ class DevKitApp:
             label = "Node" if kind == "agent" else "Workflow"
             typed = self.editor.buffer if self.editor else ""
             lines = [
-                f"{Color.cyan()}{Style.BOLD}New {label} ▸{Style.RESET}",
+                f"{Color.cyan()}{Style.BOLD}New {label}{Style.RESET}",
                 f"  {Style.DIM}输入新 {label} id（snake_case）：{Style.RESET}{typed}",
                 f"  {Style.DIM}Enter 创建 · Esc 取消{Style.RESET}",
             ]
@@ -410,12 +528,12 @@ class DevKitApp:
             opts = [("Open existing", f"打开已存在的 {object_id}"),
                     ("Rename", f"改用 {picker.get('renamed_id','')}"),
                     ("Cancel", "保留现状")]
-            lines = [f"{Color.cyan()}{Style.BOLD}{object_id} 已存在 ▸{Style.RESET}"]
+            lines = [f"{Color.cyan()}{Style.BOLD}{object_id} 已存在{Style.RESET}"]
             for pos, (lab, desc) in enumerate(opts):
                 marker = "●" if pos == idx else "○"
                 color = Color.green() if pos == idx else Style.DIM
                 lines.append(f"  {color}{marker} {lab:<16}{Style.RESET} {Style.DIM}{desc}{Style.RESET}")
-            lines.append(f"  {Style.DIM}↑↓/jk select · Enter confirm · Esc cancel{Style.RESET}")
+            lines.append(f"  {Style.DIM}↑↓ select · Enter confirm · Esc cancel{Style.RESET}")
             return physical_lines("\n".join(lines))
         items = list(picker.get("items") or [])
         include_new = picker.get("include_new", kind != "workflow_agent")
@@ -430,7 +548,7 @@ class DevKitApp:
 
         kind_label = {"agent": "Node", "workflow": "Workflow", "workflow_agent": "Node"}.get(kind, kind.title())
         options = ([f"New {kind_label}"] if include_new else []) + items
-        lines = [f"{Color.cyan()}{Style.BOLD}{title} ▸{Style.RESET}"]
+        lines = [f"{Color.cyan()}{Style.BOLD}{title}{Style.RESET}"]
         for pos, option in enumerate(options):
             marker = "●" if pos == index else "○"
             color = Color.green() if pos == index else Style.DIM
@@ -441,10 +559,65 @@ class DevKitApp:
             lines.append(f"  {color}{marker} {text}{Style.RESET}")
         typed = self.editor.buffer.strip() if self.editor else ""
         if include_new and kind in ("agent", "workflow"):
-            hint = "↑↓/jk select · Enter open · type a new id to create · Esc cancel"
+            hint = "↑↓ select · Enter open · type a new id to create · Esc cancel"
         else:
-            hint = "↑↓/jk select · Enter open · Esc cancel"
+            hint = "↑↓ select · Enter open · Esc cancel"
         lines.append(f"  {Style.DIM}{hint}{Style.RESET}")
+        return physical_lines("\n".join(lines))
+
+    def _generic_pending_footer_lines(self, title: str, pending: dict, width: int) -> list:
+        """Render non-Run pending state without creating a second prompt."""
+        stage = pending.get("stage", "")
+        typed = self.editor.buffer if self.editor else ""
+        options = []
+        if stage in ("template", "init_mode", "mode", "transport"):
+            options = {
+                "template": ["minimal", "full", "empty"],
+                "init_mode": ["versioned", "direct", "readonly"],
+                "mode": ["versioned", "direct", "readonly"],
+                "transport": ["remote", "stdio"],
+            }[stage]
+        elif stage == "confirm_overwrite":
+            options = ["Keep existing", "Overwrite"]
+        elif stage == "delete":
+            options = ["Cancel", "Delete"]
+        elif stage == "init_nonempty":
+            options = ["Cancel", "Continue"]
+        elif stage == "conflict":
+            options = ["Open existing", "Rename", "Replace", "Cancel"]
+        elif stage in ("new_case", "failed"):
+            candidates = pending.get("candidates") or []
+            options = [str(item.get("id", item)) if isinstance(item, dict) else str(item)
+                       for item in candidates]
+            if stage == "failed":
+                options = options or ["Run failed", "Create new"]
+        elif stage == "switch":
+            options = [str(item[0]) for item in self.handler._workspace_project_candidates()]
+        elif stage == "revert":
+            info = self.state.workspaces.get(pending.get("id"), {})
+            options = [str(item.get("id", "")) for item in reversed(info.get("snapshots", [])[-6:])]
+        elif pending.get("action"):
+            options = []
+        elif pending.get("options"):
+            options = [str(option) for option in pending.get("options", [])]
+        if title == "Delete confirmation" and not options:
+            options = ["Cancel", "Delete"]
+        if options:
+            index_key = "index"
+            if stage == "execution_mode":
+                index_key = "execution_index"
+            index = max(0, min(int(pending.get(index_key, 0)), len(options) - 1))
+            lines = [f"{Color.cyan()}{Style.BOLD}{title}{Style.RESET}"]
+            for pos, option in enumerate(options):
+                marker = "●" if pos == index else "○"
+                color = Color.green() if pos == index else Style.DIM
+                lines.append(f"  {color}{marker} {option}{Style.RESET}")
+            lines.append(f"  {Style.DIM}↑↓ select · Enter confirm · Esc cancel{Style.RESET}")
+            return physical_lines("\n".join(lines))
+        prompt = pending.get("prompt") or pending.get("title") or stage or "value"
+        lines = [f"{Color.cyan()}{Style.BOLD}{title}{Style.RESET}",
+                 f"  {Style.DIM}{prompt}{Style.RESET}  {typed}",
+                 f"  {Style.DIM}Enter confirm · Esc cancel{Style.RESET}"]
         return physical_lines("\n".join(lines))
 
     def _open_picker_footer_lines(self, width: int) -> list:
@@ -452,12 +625,12 @@ class DevKitApp:
         picker = self.state.pending_open or {}
         options = picker.get("options") or []
         index = max(0, min(int(picker.get("index", 0)), len(options) - 1)) if options else 0
-        lines = [f"{Color.cyan()}{Style.BOLD}Open project ▸{Style.RESET}"]
+        lines = [f"{Color.cyan()}{Style.BOLD}Open project{Style.RESET}"]
         for pos, (_id, label, desc) in enumerate(options):
             marker = "●" if pos == index else "○"
             color = Color.green() if pos == index else Style.DIM
             lines.append(f"  {color}{marker} {label:<32}{Style.RESET} {Style.DIM}{desc}{Style.RESET}")
-        lines.append(f"  {Style.DIM}↑↓/jk select · Enter open · Esc cancel{Style.RESET}")
+        lines.append(f"  {Style.DIM}↑↓ select · Enter open · Esc cancel{Style.RESET}")
         return physical_lines("\n".join(lines))
 
     def _new_wizard_footer_lines(self, width: int) -> list:
@@ -467,51 +640,63 @@ class DevKitApp:
         typed = self.editor.buffer if self.editor else ""
         if stage == "name":
             lines = [
-                f"{Color.cyan()}{Style.BOLD}New project ▸ name{Style.RESET}",
+                f"{Color.cyan()}{Style.BOLD}Project name{Style.RESET}",
                 f"  {Style.DIM}输入项目名（snake-case 或 kebab-case）：{Style.RESET}{typed}",
                 f"  {Style.DIM}Enter 继续 · Esc 取消{Style.RESET}",
             ]
             return physical_lines("\n".join(lines))
         if stage == "template":
             opts = [
-                ("minimal", "metadata.yaml + trismind/ + test/"),
+                ("minimal", "config + trismind/ + test/ + workspace/"),
                 ("full", "+ skills/ tools/ prompts/ knowledge/"),
-                ("empty", "metadata.yaml + trismind/"),
+                ("empty", "config + trismind/"),
             ]
             index = int(pending.get("index", 1))
             index = max(0, min(index, len(opts) - 1))
-            lines = [f"{Color.cyan()}{Style.BOLD}New project ▸ template{Style.RESET}"]
+            lines = [f"{Color.cyan()}{Style.BOLD}Project template{Style.RESET}"]
             for i, (name, desc) in enumerate(opts):
                 marker = "●" if i == index else "○"
                 color = Color.green() if i == index else Style.DIM
                 lines.append(f"  {color}{marker} {name:<10}{Style.RESET} {Style.DIM}{desc}{Style.RESET}")
-            lines.append(f"  {Style.DIM}↑↓/jk select · Enter confirm · Esc cancel · 或直接输入 minimal/full/empty{Style.RESET}")
+            lines.append(f"  {Style.DIM}↑↓ select · Enter confirm · Esc cancel · 或直接输入 minimal/full/empty{Style.RESET}")
             return physical_lines("\n".join(lines))
         if stage == "path":
             default_path = f"$(pwd)/{pending.get('name','<name>')}"
             lines = [
-                f"{Color.cyan()}{Style.BOLD}New project ▸ path{Style.RESET}",
+                f"{Color.cyan()}{Style.BOLD}Project path{Style.RESET}",
                 f"  {Style.DIM}项目落盘目录（留空 = {default_path}）：{Style.RESET}{typed}",
                 f"  {Style.DIM}Enter 继续 · Esc 取消{Style.RESET}",
             ]
             return physical_lines("\n".join(lines))
         if stage == "overwrite":
+            options = ["Cancel", "Overwrite", "Choose another path"]
+            index = max(0, min(int(pending.get("index", 0)), len(options) - 1))
             lines = [
-                f"{Color.cyan()}{Style.BOLD}New project ▸ overwrite?{Style.RESET}",
+                f"{Color.cyan()}{Style.BOLD}Project path is not empty{Style.RESET}",
                 f"  {Style.DIM}目标目录非空：{pending.get('path','')}{Style.RESET}",
-                f"  {Style.DIM}y 覆盖 · n 换路径 · Esc 取消{Style.RESET} {typed}",
             ]
+            for pos, option in enumerate(options):
+                marker = "●" if pos == index else "○"
+                color = Color.green() if pos == index else Style.DIM
+                lines.append(f"  {color}{marker} {option}{Style.RESET}")
+            lines.append(f"  {Style.DIM}↑↓ select · Enter confirm · Esc cancel{Style.RESET}")
             return physical_lines("\n".join(lines))
         if stage == "open":
+            options = [("Open now", "进入当前项目"), ("Stay here", "留在项目层")]
+            index = max(0, min(int(pending.get("index", 0)), len(options) - 1))
             lines = [
-                f"{Color.cyan()}{Style.BOLD}New project ▸ open now?{Style.RESET}",
+                f"{Color.cyan()}{Style.BOLD}Project created{Style.RESET}",
                 f"  {Style.DIM}项目已创建：{pending.get('name','')}{Style.RESET}",
-                f"  {Style.DIM}y 立即打开 · n 留在 devkit 层{Style.RESET} {typed}",
             ]
+            for pos, (option, desc) in enumerate(options):
+                marker = "●" if pos == index else "○"
+                color = Color.green() if pos == index else Style.DIM
+                lines.append(f"  {color}{marker} {option:<12}{Style.RESET} {Style.DIM}{desc}{Style.RESET}")
+            lines.append(f"  {Style.DIM}↑↓ select · Enter confirm · Esc cancel{Style.RESET}")
             return physical_lines("\n".join(lines))
         # 兜底：任何未识别 stage 至少显示一行提示，避免"敲了 new 屏幕啥都没有"
         lines = [
-            f"{Color.cyan()}{Style.BOLD}New project ▸{Style.RESET}",
+            f"{Color.cyan()}{Style.BOLD}Project setup{Style.RESET}",
             f"  {Style.DIM}stage={stage!r} · typed={typed!r}{Style.RESET}",
         ]
         return physical_lines("\n".join(lines))
@@ -535,41 +720,79 @@ class DevKitApp:
             self.state.run_structure = "automatic"
             self.state.selected_workflow = None
             self.state.save()
-        if not self.state.current_project and os.path.exists(os.path.join(os.getcwd(), "agent.yaml")):
-            name = os.path.basename(os.getcwd()) or "agent"
-            self.state.add_project(name, os.getcwd(), "detected")
+        cwd = Path.cwd().resolve()
+        config_path = cwd / "trismind" / "config.yaml"
+        # The shell entry point has already resolved the current directory
+        # (existing project, or an atomically created minimal project).  Never
+        # resurrect a different persisted project, and never auto-create a
+        # session/workspace here: chapter 4.3 requires explicit creation.
+        if self.state.project_path != str(cwd):
+            name = self.handler._metadata_project_name(cwd) if config_path.exists() else (cwd.name or "project")
+            self.state.add_project(name, str(cwd), "detected" if config_path.exists() else "pending")
             self.state.current_project = name
-            self.state.project_path = os.getcwd()
-            if not self.state.current_session:
-                self.state.new_session()
+            self.state.project_path = str(cwd)
+            self.state.current_scope = "project"
+            self.state.current_page = "Project"
+            self.state.current_session = None
+            self.state.current_workspace = None
             self.state.save()
+        self.canonical.refresh_scope_state()
 
-        if not self.state.logged_in and not self.state.current_project:
+        # Transient interaction state must never survive a restart; a stale
+        # picker would otherwise capture every keystroke before the canonical
+        # command layer sees it.
+        for field in self.NON_RUN_PENDING_FIELDS:
+            if getattr(self.state, field, None):
+                setattr(self.state, field, None)
+        for field in ("pending_mode", "pending_requirement", "pending_node_run",
+                      "pending_workflow_run", "pending_editor"):
+            if getattr(self.state, field, None):
+                setattr(self.state, field, None)
+        self.state.save()
+
+        migration = self.canonical.offer_migration()
+        if migration is not None and self.canonical.panel is None:
+            self.canonical.emit(migration)
+
+        if not config_path.exists():
+            s.add(f"{Color.yellow()}⚠{Style.RESET} 当前目录不是 TrisMind 项目", navigable=False)
+            s.add(f"  {Style.DIM}{cwd}{Style.RESET}", navigable=False)
+            s.add("", navigable=False)
+            s.add("  请在一个空目录运行 `trismind` 自动创建最小项目，", navigable=False)
+            s.add("  或进入包含 trismind/config.yaml 的已有项目目录。", navigable=False)
+            s.add("", navigable=False)
+        elif not self.state.logged_in:
             s.add(f"{Color.cyan()}{Style.BOLD}TrisMind DevKit v{VERSION}{Style.RESET}", navigable=False)
             s.add("", navigable=False)
             s.add(f"{Style.DIM}DevKit 是 TrisMind Agent Store 的本地开发台。{Style.RESET}", navigable=False)
             s.add("", navigable=False)
-            s.add(f"  {Color.cyan()}Agent{Style.RESET}      一个可被调用的智能体，定义于 agent.yaml", navigable=False)
-            s.add(f"  {Color.cyan()}Session{Style.RESET}    一次连续对话的上下文（可恢复）", navigable=False)
-            s.add(f"  {Color.cyan()}Workspace{Style.RESET}  一次运行的产物目录（可追加或重写）", navigable=False)
+            s.add(f"  {Color.cyan()}Ability{Style.RESET}   管理可被 Manager Agent 选择的执行单元", navigable=False)
+            s.add(f"  {Color.cyan()}Workspace{Style.RESET} 运行产物目录（支持快照/对比/回滚）", navigable=False)
+            s.add(f"  {Color.cyan()}Session{Style.RESET}   一次连续对话的上下文", navigable=False)
             s.add("", navigable=False)
-            cwd = os.getcwd()
             s.add(f"  {Style.DIM}当前目录：{cwd}{Style.RESET}", navigable=False)
             s.add("", navigable=False)
             s.add(f"{Style.DIM}下一步：{Style.RESET}", navigable=False)
-            s.add(f"  {Color.green()}/login{Style.RESET}     连接到开发者中心", navigable=False)
-            s.add(f"  {Color.green()}/new{Style.RESET}       新建 Agent 项目", navigable=False)
-            s.add(f"  {Color.green()}/help{Style.RESET}      查看完整命令", navigable=False)
+            s.add(f"  {Color.green()}login{Style.RESET}     连接到开发者中心", navigable=False)
+            s.add(f"  {Color.green()}ability{Style.RESET}   管理 Ability / Node", navigable=False)
+            s.add(f"  {Color.green()}help{Style.RESET}      查看当前层完整命令", navigable=False)
             s.add("", navigable=False)
-        elif self.state.current_project:
-            s.add(f"{Color.green()}✓{Style.RESET} Detected project: {self.state.current_project}", navigable=False)
-            ctx = self.state.session_ctx
-            ws = self.state.current_workspace or "(none)"
-            s.add(f"  Session: {self.state.current_session}  ·  ctx {ctx}%  ·  Workspace: {ws}", navigable=False)
+        else:
+            s.add(f"{Color.green()}✓{Style.RESET} Project: {self.state.current_project}", navigable=False)
+            layout = self.canonical.layout()
+            abilities = layout.ability_ids()
+            s.add(f"  abilities {len(abilities)}  ·  nodes "
+                  f"{sum(len(layout.node_ids(a)) for a in abilities)}  ·  "
+                  f"logged in as {self.state.account}", navigable=False)
             s.add("", navigable=False)
-            s.add(f"{Style.DIM}  /run           Start or continue a run{Style.RESET}", navigable=False)
-            s.add(f"{Style.DIM}  /validate      Check project state{Style.RESET}", navigable=False)
-            s.add(f"{Style.DIM}  /test          Run project tests{Style.RESET}", navigable=False)
+            s.add(f"{Style.DIM}  ability        select or create an Ability{Style.RESET}", navigable=False)
+            s.add(f"{Style.DIM}  validate       check project consistency{Style.RESET}", navigable=False)
+            s.add(f"{Style.DIM}  build          validate and package{Style.RESET}", navigable=False)
+            s.add(f"{Style.DIM}  run            start an agent run{Style.RESET}", navigable=False)
+            s.add(f"{Style.DIM}  help           list commands for this scope{Style.RESET}", navigable=False)
+            s.add("", navigable=False)
+        if getattr(self.state, "persistence_error", ""):
+            s.add(f"{Color.yellow()}⚠ {self.state.persistence_error}{Style.RESET}", navigable=False)
             s.add("", navigable=False)
 
     # ================================================================
@@ -585,59 +808,15 @@ class DevKitApp:
                 nav = self.stream.navigable_ops()
                 self.cursor_msg_idx = nav[-1] if nav else -1
             return
-        if not raw.strip() and self.state.pending_new:
-            self.stream.add(f"{Color.green()}{Style.BOLD}New project ▸{Style.RESET} ",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
-            self.handler.resolve_pending_new("")
-            nav = self.stream.navigable_ops()
-            self.cursor_msg_idx = nav[-1] if nav else -1
-            return
-        if not raw.strip() and self.state.pending_init:
-            self.stream.add(f"{Color.green()}{Style.BOLD}Init project ▸{Style.RESET} ",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
-            self.handler.resolve_pending_init("")
-            nav = self.stream.navigable_ops()
-            self.cursor_msg_idx = nav[-1] if nav else -1
-            return
-        if not raw.strip() and self.state.pending_workspace:
-            self.stream.add(f"{Color.green()}{Style.BOLD}Workspace ▸{Style.RESET} ",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
-            self.handler.resolve_pending_workspace("")
-            nav = self.stream.navigable_ops()
-            self.cursor_msg_idx = nav[-1] if nav else -1
-            return
-        if not raw.strip() and self.state.pending_test:
-            self.stream.add(f"{Color.green()}{Style.BOLD}Test ▸{Style.RESET} ",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
-            self.handler.resolve_pending_test("")
-            nav = self.stream.navigable_ops()
-            self.cursor_msg_idx = nav[-1] if nav else -1
-            return
-        if not raw.strip() and self.state.pending_mcp:
-            self.stream.add(f"{Color.green()}{Style.BOLD}MCP add ▸{Style.RESET} ",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
-            self.handler.resolve_pending_mcp("")
-            nav = self.stream.navigable_ops()
-            self.cursor_msg_idx = nav[-1] if nav else -1
-            return
-        if not raw.strip() and self.state.pending_tool_import:
-            self.stream.add(f"{Color.green()}{Style.BOLD}Tool import ▸{Style.RESET} ",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
-            self.handler.resolve_pending_tool_import("")
-            nav = self.stream.navigable_ops()
-            self.cursor_msg_idx = nav[-1] if nav else -1
-            return
-        if not raw.strip() and self.state.pending_knowledge_add:
-            self.stream.add(f"{Color.green()}{Style.BOLD}Knowledge add ▸{Style.RESET} ",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
-            self.handler.resolve_pending_knowledge_add("")
+        # Non-Run panels own the complete input lifecycle.  Handle this before
+        # command history and before the normal command echo so a panel answer
+        # cannot become a second command-line interaction.
+        if self._panel_owns_input():
+            if self.canonical.panel is not None:
+                # Keys are handled in _handle_pending_picker_key; a stray text
+                # submission must never become a command.
+                return
+            self._dispatch_pending_text(raw)
             nav = self.stream.navigable_ops()
             self.cursor_msg_idx = nav[-1] if nav else -1
             return
@@ -662,10 +841,11 @@ class DevKitApp:
         if not raw.strip():
             return
 
-        # 保存到命令历史（避免重复）
-        if raw.strip() and (not self.command_history or self.command_history[-1] != raw):
+        # 保存到命令历史（canonical 只记录被识别的非 Run 命令；Run 层保留本地历史）
+        if self._in_run_scope() and raw.strip() and (
+                not self.command_history or self.command_history[-1] != raw):
             self.command_history.append(raw)
-            if len(self.command_history) > 100:  # 限制历史长度
+            if len(self.command_history) > 100:
                 self.command_history.pop(0)
         self.history_index = -1  # 重置历史指针
 
@@ -702,91 +882,6 @@ class DevKitApp:
             self.cursor_msg_idx = nav[-1] if nav else -1
             return
 
-        if self.state.pending_new:
-            self.stream.add(f"{Color.green()}{Style.BOLD}New project ▸{Style.RESET} {raw}",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
-            self.handler.resolve_pending_new(raw)
-            nav = self.stream.navigable_ops()
-            self.cursor_msg_idx = nav[-1] if nav else -1
-            return
-
-        if getattr(self.state, "pending_open", None):
-            typed = raw.strip()
-            self.stream.add(f"{Color.green()}{Style.BOLD}Open project ▸{Style.RESET} {typed}",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
-            self.state.pending_open = None
-            self.state.save()
-            if typed:
-                self.handler.cmd_open(typed)
-            nav = self.stream.navigable_ops()
-            self.cursor_msg_idx = nav[-1] if nav else -1
-            return
-
-        if self.state.pending_init:
-            self.stream.add(f"{Color.green()}{Style.BOLD}Init project ▸{Style.RESET} {raw}",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
-            self.handler.resolve_pending_init(raw)
-            nav = self.stream.navigable_ops()
-            self.cursor_msg_idx = nav[-1] if nav else -1
-            return
-
-        if self.state.pending_delete and not raw.startswith("/"):
-            self.stream.add(f"{Color.green()}{Style.BOLD}delete.confirm ▸{Style.RESET} {raw}",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
-            self.handler.resolve_delete_answer(raw.strip().lower())
-            nav = self.stream.navigable_ops()
-            self.cursor_msg_idx = nav[-1] if nav else -1
-            return
-
-        if self.state.pending_workspace:
-            self.stream.add(f"{Color.green()}{Style.BOLD}Workspace ▸{Style.RESET} {raw}",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
-            self.handler.resolve_pending_workspace(raw)
-            nav = self.stream.navigable_ops()
-            self.cursor_msg_idx = nav[-1] if nav else -1
-            return
-
-        if self.state.pending_test:
-            self.stream.add(f"{Color.green()}{Style.BOLD}Test ▸{Style.RESET} {raw}",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
-            self.handler.resolve_pending_test(raw)
-            nav = self.stream.navigable_ops()
-            self.cursor_msg_idx = nav[-1] if nav else -1
-            return
-
-        if self.state.pending_mcp:
-            self.stream.add(f"{Color.green()}{Style.BOLD}MCP add ▸{Style.RESET} {raw}",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
-            self.handler.resolve_pending_mcp(raw)
-            nav = self.stream.navigable_ops()
-            self.cursor_msg_idx = nav[-1] if nav else -1
-            return
-
-        if self.state.pending_tool_import:
-            self.stream.add(f"{Color.green()}{Style.BOLD}Tool import ▸{Style.RESET} {raw}",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
-            self.handler.resolve_pending_tool_import(raw)
-            nav = self.stream.navigable_ops()
-            self.cursor_msg_idx = nav[-1] if nav else -1
-            return
-
-        if self.state.pending_knowledge_add:
-            self.stream.add(f"{Color.green()}{Style.BOLD}Knowledge add ▸{Style.RESET} {raw}",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
-            self.handler.resolve_pending_knowledge_add(raw)
-            nav = self.stream.navigable_ops()
-            self.cursor_msg_idx = nav[-1] if nav else -1
-            return
-
         if self.state.pending_mode:
             self.stream.add(f"{Color.green()}{Style.BOLD}Mode ▸{Style.RESET} {raw}",
                             msg_type="command", navigable=False)
@@ -808,14 +903,47 @@ class DevKitApp:
 
         if prefix == "slash":
             self._dispatch_slash(raw)
-        elif prefix == "at":
-            self._dispatch_at(raw)
-        elif prefix == "bang":
-            self._dispatch_bang(raw)
-        elif prefix == "hash":
-            self._dispatch_hash(raw)
+        elif self._in_run_scope():
+            if prefix in ("at", "bang", "hash"):
+                enabled = os.environ.get("TRISMIND_ENABLE_SHELL_PREFIX") == "1"
+                if enabled and prefix == "at":
+                    self._dispatch_at(raw)
+                elif enabled and prefix == "bang":
+                    self._dispatch_bang(raw)
+                else:
+                    from .core.result import OperationResult, ErrorCode
+                    self.canonical.emit(OperationResult.failure(
+                        ErrorCode.INVALID_INPUT,
+                        f"'{raw[0]}' prefix is disabled",
+                        remediation=["type the prompt directly",
+                                     "set TRISMIND_ENABLE_SHELL_PREFIX=1 to enable the prototype extension"],
+                    ))
+            else:
+                self._dispatch_text(raw)
         else:
-            self._dispatch_text(raw)
+            # !/@/# are prototype extensions and are disabled by default.  They
+            # may only run when explicitly enabled; arbitrary shell execution
+            # must not be reachable from ordinary command input.
+            if prefix in ("at", "bang", "hash"):
+                enabled = os.environ.get("TRISMIND_ENABLE_SHELL_PREFIX") == "1"
+                if enabled and prefix in ("at", "bang"):
+                    if prefix == "at":
+                        self._dispatch_at(raw)
+                    else:
+                        self._dispatch_bang(raw)
+                    return
+                from .core.result import OperationResult, ErrorCode
+                self.canonical.emit(OperationResult.failure(
+                    ErrorCode.INVALID_INPUT,
+                    f"'{raw[0]}' prefix is disabled",
+                    remediation=["use a documented command",
+                                 "set TRISMIND_ENABLE_SHELL_PREFIX=1 to enable the prototype extension"],
+                ))
+            else:
+                recognized, result = self.canonical.dispatch(raw)
+                if recognized and (result is None or result.data.get("__executed__")):
+                    self.canonical.record_history(raw)
+                self.canonical.emit(result)
 
         # 命令后把光标移到末尾可导航 OP
         nav = self.stream.navigable_ops()
@@ -851,6 +979,9 @@ class DevKitApp:
                 f"command.blocked  scope=run  command=/{name}  "
                 f"{_S.DIM}{reason} · Run commands: /help /mode /artifacts /diff /exit{_S.RESET}")
             self.stream.add("", navigable=False)
+            return
+        if name == "exit":
+            self.canonical.open_run_exit()
             return
         method = getattr(self.handler, f"cmd_{name}", None)
         if method:
@@ -939,7 +1070,47 @@ class DevKitApp:
         self.handler.ok("memo added to session", [f'"{memo}"',
                         f"total {len(self.state.session_memo)} memo(s)"])
 
+    def _dispatch_page_global(self, raw: str) -> bool:
+        """Run documented global commands from any resource page.
+
+        Returns True when the command was consumed. Page-specific commands such
+        as Node/Workflow `ide` keep their page semantics; all other pages may
+        enter the global Workspace, Session and IDE pages without losing their
+        current page, so `exit` returns to the page the user came from.
+        """
+        if self.state.current_scope != "page":
+            return False
+        parts = raw.strip().split(maxsplit=1)
+        if not parts:
+            return False
+        name = parts[0].lower()
+        args = parts[1] if len(parts) > 1 else ""
+        page = self.state.current_page
+        if page == "Editor":
+            return False
+        if name in ("login", "logout"):
+            getattr(self.handler, f"cmd_{name}")(args)
+            return True
+        if name in ("workspace", "session"):
+            target = "Workspace" if name == "workspace" else "Session"
+            if page == target:
+                return False
+            self.handler._push_page()
+            self.handler._set_page(target)
+            getattr(self.handler, f"cmd_{name}")(args)
+            return True
+        if name == "ide" and page not in ("Node", "Workflow"):
+            if page == "IDE":
+                return False
+            if not args:
+                self.handler._push_page()
+            self.handler.cmd_ide(args)
+            return True
+        return False
+
     def _dispatch_text(self, raw: str):
+        if self._dispatch_page_global(raw):
+            return
         if self.state.current_scope == "page" and self.state.current_page == "Workspace":
             self.handler.cmd_workspace(raw)
             return
@@ -952,11 +1123,20 @@ class DevKitApp:
                 return
             page = self.state.current_page
             sub = raw.strip()
-            if sub in ("back", "exit"):
+            if sub == "exit":
                 self.handler.navigate_back()
                 return
             if sub in ("?", "help"):
                 sub = "help"
+            command_name = sub.split(maxsplit=1)[0] if sub else "help"
+            allowed_page_commands = self.PAGE_COMMANDS.get(page)
+            if allowed_page_commands and command_name not in allowed_page_commands:
+                self.handler.error(
+                    f"{page.lower()}.command.unsupported",
+                    f"{command_name} is not available on the {page} page.",
+                    [("help", "show commands for this page"), ("exit", "return to project")],
+                )
+                return
             page_routes = {
                 "Prompt": self.handler.cmd_prompt,
                 "Knowledge": self.handler.cmd_knowledge,
@@ -966,13 +1146,17 @@ class DevKitApp:
                 "MCP": self.handler._tool_mcp,
                 "Node": self.handler.cmd_node,
                 "Workflow": self.handler.cmd_workflow,
+                "Config": self.handler.cmd_config,
+                "Test": self.handler.cmd_test,
+                "Session": self.handler.cmd_session,
+                "IDE": self.handler.cmd_ide,
             }
             route = page_routes.get(page)
             if route:
                 route(sub)
                 return
         if raw.strip().lower() == "exit" and self._in_run_scope():
-            self.handler.cmd_exit("")
+            self.canonical.open_run_exit()
             return
         if self.state.run_state in ("plan_review", "plan_paused") and self.pending_plan:
             self.handler.resolve_plan_panel_action(raw)
@@ -1202,8 +1386,9 @@ class DevKitApp:
             todo_lines=todo_lines,
             input_frame_top=input_frame_top,
             input_frame_bottom=input_frame_bottom,
+            show_input=not self._panel_owns_input(),
         )
-        input_row_from_bottom = (len(bottom_lines) - 1) - input_index
+        input_row_from_bottom = 0 if input_index is None else (len(bottom_lines) - 1) - input_index
 
         anchor_line = None
         if normal and self.viewport_offset == 0 and self.cursor_msg_idx in message_ranges:
@@ -1218,6 +1403,7 @@ class DevKitApp:
             anchor_line=anchor_line,
             input_cursor_col=input_cursor_col,
             input_row_from_bottom=input_row_from_bottom,
+            show_cursor=not self._panel_owns_input(),
         )
         self.last_frame = frame
         sys.stdout.write(frame_to_ansi(frame))
@@ -1230,6 +1416,8 @@ class DevKitApp:
 
     def _input_line(self):
         """Return the fixed bottom row and the cursor's visible column."""
+        if self._panel_owns_input():
+            return "", 0
         if self.state.edit_mode == "INSERT":
             prefix = self._input_prefix()
             line = f"{prefix}{self.editor.buffer}"
@@ -1263,7 +1451,23 @@ class DevKitApp:
     def _refresh_completions(self):
         text = self.editor.buffer
         prefix = px.detect_prefix(text)
+        if not self._in_run_scope():
+            if prefix in ("text", "empty") and text.strip():
+                try:
+                    self.completions = self.canonical.complete(text)
+                except Exception:
+                    self.completions = []
+            else:
+                self.completions = []
+            self.comp_open = bool(self.completions)
+            self.comp_index = 0
+            return
         if prefix == "slash":
+            if not self._in_run_scope():
+                self.completions = []
+                self.comp_open = False
+                self.comp_index = 0
+                return
             # Check if after space (parameter mode) — also handle path args
             if " " in text:
                 parts = text.split(maxsplit=1)
@@ -1342,6 +1546,13 @@ class DevKitApp:
         if self._handle_pending_picker_key(key):
             return
 
+        # Enter on an open suggestion executes the selected command candidate;
+        # Tab only inserts it.  This is the documented interaction contract.
+        if self.comp_open and self.completions and key in (le.KEY_ENTER, "\n"):
+            chosen = self.completions[self.comp_index]
+            self._accept_completion(execute=(chosen.kind == "command"))
+            return
+
         act = le.process_key(self.editor, key, now=time.time(),
                              completion_open=self.comp_open)
 
@@ -1359,24 +1570,28 @@ class DevKitApp:
             if self.comp_open:
                 self.comp_index = (self.comp_index + 1) % len(self.completions)
             else:
-                # 无补全：向下导航历史（更新的命令）
-                if self.history_index > 0:
-                    self.history_index -= 1
-                    le.set_text(self.editor, self.command_history[self.history_index])
-                elif self.history_index == 0:
-                    self.history_index = -1
-                    le.set_text(self.editor, "")
+                if self._in_run_scope():
+                    if self.history_index > 0:
+                        self.history_index -= 1
+                        le.set_text(self.editor, self.command_history[self.history_index])
+                    elif self.history_index == 0:
+                        self.history_index = -1
+                        le.set_text(self.editor, "")
+                else:
+                    le.set_text(self.editor, self.canonical.history_next())
         elif act.kind == "nav_up":
             if self.comp_open:
                 self.comp_index = (self.comp_index - 1) % len(self.completions)
             else:
-                # 无补全：向上导航历史（更旧的命令）
-                if self.history_index == -1 and self.command_history:
-                    self.history_index = len(self.command_history) - 1
-                    le.set_text(self.editor, self.command_history[self.history_index])
-                elif self.history_index > 0:
-                    self.history_index -= 1
-                    le.set_text(self.editor, self.command_history[self.history_index])
+                if self._in_run_scope():
+                    if self.history_index == -1 and self.command_history:
+                        self.history_index = len(self.command_history) - 1
+                        le.set_text(self.editor, self.command_history[self.history_index])
+                    elif self.history_index > 0:
+                        self.history_index -= 1
+                        le.set_text(self.editor, self.command_history[self.history_index])
+                else:
+                    le.set_text(self.editor, self.canonical.history_previous(self.editor.buffer))
         elif act.kind == "scroll_up":
             self._scroll_viewport(+1)
         elif act.kind == "scroll_down":
@@ -1407,48 +1622,50 @@ class DevKitApp:
         elif act.kind == "clear_screen":
             # Ctrl+L: 清屏重绘
             self.render()
+        elif key == " ":
+            # Space is literal input, never a completion trigger.
+            self.comp_open = False
+            self.completions = []
         else:
             # 普通编辑：刷新补全
             self._refresh_completions()
 
     def _handle_pending_picker_key(self, key: str) -> bool:
-        # pending_open：直接在此处处理（简单 picker，不走 stage 表）
-        if getattr(self.state, "pending_open", None):
-            picker = self.state.pending_open
-            options = picker.get("options") or []
-            index = int(picker.get("index", 0))
-            if key == le.KEY_UP or (key == "k" and not self.editor.buffer.strip()):
-                picker["index"] = (index - 1) % max(1, len(options))
-                self.state.save()
+        # Canonical panels (select / input / confirm) own input before any
+        # legacy pending state or the line editor.
+        if self.canonical.panel is not None:
+            result = self.canonical.panel_key(key)
+            if result is not None:
+                self.canonical.emit(result)
+            self.comp_open = False
+            self.completions = []
+            nav = self.stream.navigable_ops()
+            self.cursor_msg_idx = nav[-1] if nav else -1
+            return True
+        # All non-Run panels consume printable input, backspace, navigation,
+        # Enter and Esc here.  The normal line editor must never see these keys.
+        panel_field = self._pending_panel_field()
+        if panel_field:
+            if key == le.KEY_UP:
+                self._dispatch_pending_text("up")
                 return True
-            if key == le.KEY_DOWN or (key == "j" and not self.editor.buffer.strip()):
-                picker["index"] = (index + 1) % max(1, len(options))
-                self.state.save()
+            if key == le.KEY_DOWN:
+                self._dispatch_pending_text("down")
                 return True
             if key == le.KEY_ESC:
-                self.state.pending_open = None
-                self.state.save()
-                self.stream.add(f"{Color.green()}{Style.BOLD}Open project ▸{Style.RESET} esc",
-                                msg_type="command", navigable=False)
-                self.stream.add("", navigable=False)
+                self._dispatch_pending_text("esc")
                 return True
             if key in (le.KEY_ENTER, "\n"):
-                typed = self.editor.buffer.strip()
-                if typed:
-                    return False  # 让用户直接输入名字命中默认 dispatch
-                if not options:
-                    return True
-                pick = options[max(0, min(index, len(options) - 1))]
-                target = pick[0]
-                self.state.pending_open = None
-                self.state.save()
-                self.stream.add(f"{Color.green()}{Style.BOLD}Open project ▸{Style.RESET} {target}",
-                                msg_type="command", navigable=False)
-                self.stream.add("", navigable=False)
-                self.handler.cmd_open(target)
-                nav = self.stream.navigable_ops()
-                self.cursor_msg_idx = nav[-1] if nav else -1
+                value = self.editor.buffer or "enter"
+                self._dispatch_pending_text(value)
                 return True
+            if key in (le.KEY_BACKSPACE, "\x7f", "\b"):
+                le.set_text(self.editor, self.editor.buffer[:-1])
+                return True
+            if isinstance(key, str) and len(key) == 1 and key.isprintable():
+                le.set_text(self.editor, self.editor.buffer + key)
+                return True
+            return True
 
         picker_stages = {
             "new": {"template"},
@@ -1491,9 +1708,6 @@ class DevKitApp:
                 # Name-input stage: let normal line editing + submit handle it;
                 # only intercept Esc to cancel back to the list.
                 if key == le.KEY_ESC:
-                    self.stream.add(f"{Color.green()}{Style.BOLD}New ▸{Style.RESET} esc",
-                                    msg_type="command", navigable=False)
-                    self.stream.add("", navigable=False)
                     self.handler.resolve_pending_object_picker("esc")
                     return True
                 return False
@@ -1510,8 +1724,6 @@ class DevKitApp:
             picker_input = "up"
         elif key == le.KEY_DOWN:
             picker_input = "down"
-        elif key in ("j", "k") and not typed_text:
-            picker_input = key
         elif key in (le.KEY_ENTER, "\n"):
             if typed_text:
                 return False
@@ -1523,19 +1735,10 @@ class DevKitApp:
             return False
 
         if pending_kind == "new":
-            self.stream.add(f"{Color.green()}{Style.BOLD}New project ▸{Style.RESET} {picker_input or 'Enter'}",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
             self.handler.resolve_pending_new(picker_input)
         elif pending_kind == "init":
-            self.stream.add(f"{Color.green()}{Style.BOLD}Init project ▸{Style.RESET} {picker_input or 'Enter'}",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
             self.handler.resolve_pending_init(picker_input)
         elif pending_kind == "workspace":
-            self.stream.add(f"{Color.green()}{Style.BOLD}Workspace ▸{Style.RESET} {picker_input or 'Enter'}",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
             self.handler.resolve_pending_workspace(picker_input)
         elif pending_kind == "object":
             # Navigation is reflected live in the footer picker; don't spam the
@@ -1554,9 +1757,6 @@ class DevKitApp:
             self.handler.resolve_pending_workflow_run(picker_input)
         else:
             if pending_kind == "mcp":
-                self.stream.add(f"{Color.green()}{Style.BOLD}MCP add ▸{Style.RESET} {picker_input or 'Enter'}",
-                                msg_type="command", navigable=False)
-                self.stream.add("", navigable=False)
                 self.handler.resolve_pending_mcp(picker_input)
                 le.set_text(self.editor, "")
                 self.comp_open = False
@@ -1564,9 +1764,6 @@ class DevKitApp:
                 self.cursor_msg_idx = nav[-1] if nav else -1
                 return True
             if pending_kind == "tool_import":
-                self.stream.add(f"{Color.green()}{Style.BOLD}Tool import ▸{Style.RESET} {picker_input or 'Enter'}",
-                                msg_type="command", navigable=False)
-                self.stream.add("", navigable=False)
                 self.handler.resolve_pending_tool_import(picker_input)
                 le.set_text(self.editor, "")
                 self.comp_open = False
@@ -1574,18 +1771,12 @@ class DevKitApp:
                 self.cursor_msg_idx = nav[-1] if nav else -1
                 return True
             if pending_kind == "knowledge_add":
-                self.stream.add(f"{Color.green()}{Style.BOLD}Knowledge add ▸{Style.RESET} {picker_input or 'Enter'}",
-                                msg_type="command", navigable=False)
-                self.stream.add("", navigable=False)
                 self.handler.resolve_pending_knowledge_add(picker_input)
                 le.set_text(self.editor, "")
                 self.comp_open = False
                 nav = self.stream.navigable_ops()
                 self.cursor_msg_idx = nav[-1] if nav else -1
                 return True
-            self.stream.add(f"{Color.green()}{Style.BOLD}Test ▸{Style.RESET} {picker_input or 'Enter'}",
-                            msg_type="command", navigable=False)
-            self.stream.add("", navigable=False)
             self.handler.resolve_pending_test(picker_input)
 
         le.set_text(self.editor, "")
@@ -1595,19 +1786,30 @@ class DevKitApp:
         self.cursor_msg_idx = nav[-1] if nav else -1
         return True
 
-    def _accept_completion(self):
+    def _accept_completion(self, execute: bool = False):
         chosen = self.completions[self.comp_index]
+        text = chosen.text
         if chosen.kind == "command":
-            le.set_text(self.editor, chosen.text + " ")
+            text = chosen.text + " "
         elif chosen.kind == "param":
-            # 替换最后一个 token
+            # Replace the token being edited and keep exactly one separator.
             parts = self.editor.buffer.split()
             base = " ".join(parts[:-1]) if not self.editor.buffer.endswith(" ") else self.editor.buffer.rstrip()
-            le.set_text(self.editor, f"{base} {chosen.text} ")
+            # Directory completions must not gain a trailing space, otherwise
+            # the next Tab can no longer descend into the directory.
+            suffix = "" if chosen.text.endswith("/") else " "
+            text = f"{base} {chosen.text}{suffix}"
         elif chosen.kind in ("file", "bash"):
-            le.set_text(self.editor, chosen.text)
+            text = chosen.text
+            if chosen.text.endswith("/"):
+                text = chosen.text
+        le.set_text(self.editor, text)
         self.comp_open = False
         self.completions = []
+        if execute and chosen.kind == "command":
+            command = text.strip()
+            le.set_text(self.editor, "")
+            self.dispatch(command)
 
     def _normal_loop(self, readchar):
         # ex 命令行激活时，先处理 ex 输入

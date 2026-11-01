@@ -1,12 +1,15 @@
 """全局应用状态（§2.1 Topbar 字段 + session/workspace 模型）。"""
 
 import json
+import os
+import tempfile
 import time
 from dataclasses import dataclass, field, asdict
 from typing import Optional, List, Dict, Any
 from pathlib import Path
 
 STATE_FILE = Path.home() / ".devkit_v04_state.json"
+STATE_VERSION = 2
 
 
 @dataclass
@@ -65,6 +68,7 @@ class AppState:
     pending_tool_import: Optional[Dict[str, Any]] = None     # Tool import conflict picker block
     pending_knowledge_add: Optional[Dict[str, Any]] = None   # Knowledge add conflict picker block
     pending_resource_action: Optional[Dict[str, Any]] = None # Tool/Skill/Knowledge page action input
+    pending_ide: Optional[Dict[str, Any]] = None             # IDE selection/config panel
     pending_editor: Optional[Dict[str, Any]] = None          # built-in editor block
     pending_mode: Optional[Dict[str, Any]] = None            # Run Mode picker block
     pending_object_picker: Optional[Dict[str, Any]] = None   # Agent / Workflow / referenced Agent picker
@@ -106,22 +110,58 @@ class AppState:
     # 最近编辑文件（@ 补全用）
     recent_files: List[List[str]] = field(default_factory=list)  # [[path, when], ...]
 
+    # ---- canonical command layer -------------------------------------
+    # Current canonical scope: {"kind": "...", "id": "...", "ability": "..."}
+    canonical_scope: Optional[Dict[str, Any]] = None
+    # Bounded command history per canonical project path (never project files).
+    command_history: Dict[str, List[str]] = field(default_factory=dict)
+    # IDE preference per canonical project path (local-only, not committed).
+    ide_preferences: Dict[str, str] = field(default_factory=dict)
+    # Persistence diagnostics: never fail silently in the UI.
+    persistence_error: str = ""
+    state_version: int = STATE_VERSION
+
     def save(self):
+        """Atomically persist state and record (never hide) failures."""
         try:
-            STATE_FILE.write_text(json.dumps(asdict(self), indent=2, ensure_ascii=False))
-        except Exception:
-            pass
+            STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            payload = json.dumps(asdict(self), indent=2, ensure_ascii=False)
+            fd, tmp_name = tempfile.mkstemp(prefix=".devkit-state-", dir=str(STATE_FILE.parent))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(payload)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(tmp_name, STATE_FILE)
+            except BaseException:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+                raise
+            self.persistence_error = ""
+        except Exception as exc:
+            self.persistence_error = f"cannot save state: {exc}"
 
     @classmethod
     def load(cls):
         if STATE_FILE.exists():
             try:
-                data = json.loads(STATE_FILE.read_text())
+                data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
                 allowed = {f.name for f in cls.__dataclass_fields__.values()}
                 data = {k: v for k, v in data.items() if k in allowed}
-                return cls(**data)
-            except Exception:
-                pass
+                state = cls(**data)
+                return state
+            except Exception as exc:
+                # Keep the broken file for diagnosis instead of overwriting it.
+                try:
+                    backup = STATE_FILE.with_suffix(f".corrupt-{int(time.time())}.json")
+                    STATE_FILE.replace(backup)
+                except OSError:
+                    pass
+                state = cls()
+                state.persistence_error = f"state file was corrupt and has been backed up: {exc}"
+                return state
         return cls()
 
     # ---- helpers ----

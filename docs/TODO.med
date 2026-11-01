@@ -1,5 +1,117 @@
 删掉new命令，改为在某项目目录下输入trismind即可进入当前项目，然后如果是空项目，可以输入init，初始化模版，这会跳转交互选择区，按ESC可以取消，相关的命令提示放到交互区右下角，
   淡黑颜色展示，注意交互区就是交互区，不能有输入框的哈，然后删掉devkit层，相关的命令放到project层，也就是进入就是project
 
+---
 
+# 3.2 设计 Agent —— 文档与实现的出入点
+
+## 示例
+- 文档示例已从旧的 PPT 示例切换到「旅游攻略生成器」，demo 目录为 `travel-guide-agent`；resources/* 字段字典、CLI 示例已同步。
+
+## 概念需对齐实现
+- Workflow 由 Node 串行组成；node 可复用、可独立（不挂 workflow 的供灵活模式自动读取）。
+- 两种模式：功能模式（走固定 workflow）/ 灵活模式（主 Agent 现场组合 node）。
+- **资源归属（已改语义，3.2.3 现写）**：知识库 / skill / tool 项目级**统一定义**，主 Agent 和 node **均可使用**；node 通过 `node.yaml` 的 ref 导入所需资源。主 Agent 有自己独有的 prompt。
+  - 代码现状：`_resource_source_root()` 有 node owner 时指向 `nodes/<id>/`（存在 node 私有目录）；`_node_shared_refs()` 从 node.yaml 读 `{ref:xxx}` 字典形式；`_node_inherited_tool_refs()` 读 `nodes/<id>/tools/main_tools.yaml` 黑白名单。**「统一定义 + ref 引用」与「node 私有目录」两套并存，需定最终模型**。
+  - node.yaml 里引用资源的格式未定：文档 3-2 写纯字符串列表（`tool:\n  - verify`），代码读的是 `{ref:xxx}` 字典；demo 的 node.yaml 里根本没有 skills/tools 段。
+
+## 关键出入（不一致）
+1. **没有独立 `metadata.yaml`**：`metadata` 是 `trismind/config.yaml` 里的一个字段（demo 已验证）。文档 3.2.1 已改成 `config.yaml`，但 resources/ 目录里的「metadata-yaml.md」要删掉/改名成「config-yaml.md」。
+2. **`sync` 命令**：文档已删，代码里 `cmd_sync` 仍存在（stub 提示 removed）。需确认到底要不要从代码删。
+3. **`review` 命令**：同上，文档已删，代码仍有 `cmd_review`。
+4. **`new` vs `init`**：文档走 `init`（当前目录初始化），代码里 `cmd_new`（向导）和 `cmd_init`（补缺）都还在，语义不同。需确认 `init` 是不是要重做成「当前目录建项目」。
+5. **`delete` 命令**：第 4 章已删（不再有项目删除命令），代码里 `cmd_delete` 仍在。需确认从代码删。
+6. **`workspace` 命令**：归入全局层（不再区分作用域，除 run/调试外各层可用），代码里 `workspace` 在 project 与 page 层都有路由。需对齐。
+
+## 第 4 章命令体系变动（已定，同步代码）
+- **删 devkit 层**：进入即 project 层（角标 `project ▸`）。
+- **删命令**：`new`（新建项目）、`delete`（删除项目）、`upgrade`、`version`。
+- **全局命令**：`help` / `login` / `logout` / `workspace` / `session` / `ide` / `exit` —— 除 run 与调试外各层可用，单开 4.2 一节。
+- **`version` / `upgrade`** 归入 1.1 安装与登录。
+- **带参命令统一 `--` 风格**：除 `ide` 外（见第 5 条，ide 是子页面模型）。代码里 workspace 子命令仍是裸词，需改。
+- **4.x 分节**：4.1 命令体系总览 → 4.2 全局命令 → 4.3 project 层 → 4.4 子资源界面 → 4.5 run 层（含调试）。
+
+## 第 4 章命令逐条出入（文档已定，代码待改）
+1. **`back` → `exit`**：代码 `handlers.py` 里 `workspace back`（`sub == "back"`）、`_workspace_help` 帮助表、`navigate_back` 仍是 `back`。文档统一写 `exit`，代码需把 workspace 页退回改成 `exit`。
+2. **workspace 子命令**：
+   - 删 `mode [id] [versioned|direct|readonly]`（代码 `cmd_workspace` 里 `sub in ("mode","switch-mode")` 分支）—— mode 改由 `workspace new` 的参数承担。
+   - 删 `prune-missing`（代码有 `sub == "prune-missing"`）。
+   - `diff [id]` → `diff <id1> <id2>`（代码 `sub == "diff"` 只取单 id，需支持双 id，缺省用当前版本）。
+   - `init` → `new`（代码 `sub in ("init","new")`，需把 `init` 别名去掉、统一 `new`；参数 `mode` `path`，都不填进交互面板，填了 mode 跳过 mode 面板、填了 path 跳过 path 面板）。
+   - 删 `switch [id]`（代码有 `sub == "switch"`）。
+3. **session 子命令**：删 `show <id>`（代码 `cmd_session` 里 `sub == "show"` 分支）。保留 `list`、`delete`。session 需进入子页面（像 workspace 那样）。
+4. **删 `edit` 命令**：文档从全局层删去 `edit`（代码 `cmd_edit` 仍在）。需确认是完全删除还是归到别处。
+5. **`ide` 改为子页面**：输入 `ide` 进入 IDE 配置页，页内子命令 `status`（查连接状态）、`config`（进交互区选绑定的 IDE）；直接 `ide <file>` 则用外部 IDE 打开文件。代码 `cmd_ide` 是裸词（`ide status` / `ide vscode` / `ide <file>`），需改成「进页 + 页内 status/config + 直接 ide <file>」。`ide <file>` 支持文件名（默认查当前项目目录，重名取第一个）或路径。
+6. **`validate` 多目标**：文档要求 `validate <config|policy|knowledge|tool|node|workflow|prompt|skill>`，以及 `validate node.<id>` / `tool.<name>` / `skill.<name>` 这种「资源.具体名」只校验单个；只传资源名则校验该类全部。代码 `cmd_validate` 目前只支持 `--all` / `--knowledge`，需扩展目标解析。
+7. **`config` 子页面化**：文档要求 `config` 进入子页面，页内 `set <key> <value>`（key 支持多层，如 `metadata.name`）；删 `list`、`get`。代码 `cmd_config` 是扁平 `config list|get|set`，且 `set` 只接受三个白名单 key，需改成子页面 + 多层 key。
+8. **`test` 子页面化**：文档要求 `test` 进入子页面。代码 `cmd_test` 是扁平 `test|test list|test --case|test --failed|test new`，需改成子页面 + 页内子命令。
+9. **node 页删私有资源入口**：文档已删 node 页内 `skill` / `tool` / `knowledge`（不再进 node 私有资源页）。代码 `cmd_node` 里仍有 `sub in ("skill","tool","knowledge") → _open_node_resource_page`，且 `_resource_source_root()` 有 node owner 时仍指向 `nodes/<id>/`。需确认是否一并删 node 私有目录机制。
+10. **MCP 退出层级**：文档 4-4 写 MCP 页 `exit` 退回 tool 页。代码 `_tool_mcp` 的 MCP 页没有显式 `exit` 子命令（`cmd_mcp` 顶层只是迁移提示）。需对齐 MCP 页退回目标。
+
+## 第 3 章 / 其它出入（文档与代码/设计不一致）
+- **node.yaml 资源引用格式**：文档 3-2 写纯字符串列表 `tool:\n  - verify`；代码 `_node_shared_refs` 读 `{ref:xxx}` 字典；demo node.yaml 无 skills/tools 段。需统一格式并补 demo。
+- **node 资源拆解表格与实际不符**：文档 3-2 每个 node 列了 skill/tool/知识库；若按「统一定义 + node.yaml ref 导入」，表头含义要重新对齐（知识库/skill/tool 是项目级，node 只 ref）。
+- **3-1 模板表**：文档写 `config.yaml`（minimal/empty 都是 config.yaml + trismind/）；代码 `_project_seed_files` 生成的是顶层 `metadata.yaml`。与「metadata 是 config.yaml 字段」的定论冲突，需统一。
+
+## 写作待办
+- [ ] 3.2.4「回补 system.prompt」小节已加，需和 3.2.1 的"见 3.2.4"指向对齐（现指向权限红线，编号要顺延）。
+- [ ] resources/* 字段字典页：建好后回填锚点链接（现在 `config-yaml.md#metadata` 等还是占位）。
+- [ ] 3.4 / 3.5 是占位，后续正式写。
+
+
+
+
+删除debug专用的角标
+sess角标改为sess（XXX) XXX是sess的名称或者id
+看输入框左侧的角标，就知道当前在哪层、能用哪些命令：
+
+| 角标 | 层 |
+|---|---|
+| `project ▸` | 项目层 |
+| `Node(xxx) ▸` / `Workflow(xxx) ▸` /`skill ▸` / `tool ▸`/ `knowldege ▸` / `prompt ▸` / `policy ▸`/ `config ▸`| 子资源层 |
+| `sess(xxx) ▸` | 运行层 |
+
+
+project ▸ session
+
+Session List
+
+  (none)
+
+Usage: run --session <id> · session show <id> · session delete <id>
+
+这个命令还有很多问题
+按理说要进入session子页面，和workspace那样
+session下有list，delete
+删去 show <id>
+
+| `help schema <skill\|tool\|agent>` | 查看某类资源的文件结构 | `help schema skill` |删掉
+删掉 workspace下面的| `show <id>` | 查看工作区元数据与快照 | `show ws_001` |
   
+| `edit <source>` | 打开 node 的某个源文件 | `edit node.yaml` |
+删掉
+| `policy` | 打开 `nodes/<id>/policy.yaml` | `policy` | 删掉
+
+| `delete` | 删除当前 node | `delete` | remove改为delete
+| `edit` / `workflow` | 打开 `workflows/<id>/workflow.yaml` | `edit` | 删掉
+
+| `agent` | 打开 node 选择器，进入某个节点 | `agent` | 改为node命令
+| `remove` | 删除当前 workflow | `remove` | 改为delete
+
+| `import <path>` | 从其它agent导入 skill 文件夹 | `import ./my-skill` | 删掉
+| `edit <name>` | 打开 `SKILL.md` | `edit research_planner` | 删掉
+
+所有的remove命令都改为delete
+| `import <path\|registry>` | 导入 tool（按路径或 registry 坐标） | `import ./tools/custom` | 删掉
+
+| `test <name> [--input <json\|@file>]` | 测试 tool | `test weather_query --input '{"city":"东京"}'` | 删掉
+
+| `reindex` | 重建索引 | `reindex` | 删掉
+| `edit` | 编辑 `trismind/policy.yaml` | `edit` |删掉
+| `show` | 查看 `policy.yaml` 全文 | `show` | 删掉
+
+
+| `skill` | 进入该 node 私有的 skill 页 | `skill` |
+| `tool` | 进入该 node 私有的 tool 页 | `tool` |
+| `knowledge` | 进入该 node 私有的 knowledge 页 | `knowledge` |
+这些功能都删掉

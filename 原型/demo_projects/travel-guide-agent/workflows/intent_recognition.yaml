@@ -1,0 +1,16 @@
+id: intent_recognition
+name: 意图识别
+description: 需求解析 → 意图分类与补问 → 审核。
+version: 0.1.0
+budget:
+  max_tokens: 50000
+  max_cost: 5.0
+steps:
+  - name: 需求解析
+    node_ref: parse_requirements
+  - name: 意图分类与补问
+    node_ref: classify_intent
+  - name: 审核
+    node_ref: review
+specialized:
+  enabled: false

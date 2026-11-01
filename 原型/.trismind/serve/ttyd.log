@@ -1,0 +1,15 @@
+[2026/10/18 11:54:31:0974] N: ttyd 1.7.7-unknown (libwebsockets 5.0.0-unknown)
+[2026/10/18 11:54:31:0978] N: tty configuration:
+[2026/10/18 11:54:31:0978] N:   credential: YWRtaW46ZGV2a2l0
+[2026/10/18 11:54:31:0978] N:   start command: /Users/amstroy/Downloads/agentstore-ui/原型/.venv/bin/python3 /Users/amstroy/Downloads/agentstore-ui/原型/devkit_v04.py
+[2026/10/18 11:54:31:0978] N:   close signal: SIGHUP (1)
+[2026/10/18 11:54:31:0978] N:   terminal type: xterm-256color
+[2026/10/18 11:54:31:0991] N: lws_create_context: LWS: 5.0.0-unknown, OpenSSL 4.0.3 29 Sep 2026, NET CLI SRV H1 H2 WS SS-JSON-POL ConMon IPV6-off
+[2026/10/18 11:54:31:0991] W: lws_create_context: capping max http header data to 32KB
+[2026/10/18 11:54:31:1006] N: elops_init_pt_uv:  Using foreign event loop...
+[2026/10/18 11:54:31:1059] N:  Listening on port: 3000
+[2026/10/18 11:54:38:6032] N: HTTP / - 192.168.1.4
+[2026/10/18 11:54:43:7065] N: HTTP / - 192.168.1.4 (swallowed 1 dupes)
+[2026/10/18 11:54:45:5223] N: HTTP / - 192.168.1.4 (swallowed 1 dupes)
+[2026/10/18 11:55:05:3618] N: received signal: SIGTERM (15), exiting...
+[2026/10/18 11:55:05:3618] N: send ^C to force exit.

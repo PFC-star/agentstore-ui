@@ -1,0 +1,10 @@
+id: case
+name: Case
+description: TODO describe the fixed specialist capability.
+version: 0.1.0
+budget:
+  max_tokens: 50000
+  max_cost: 5.00
+steps: []
+specialized:
+  enabled: false

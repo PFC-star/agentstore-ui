@@ -1,5 +1,0 @@
-name: pricing-csv
-prompt: Build pricing CSV for AI coding assistants.
-variables:
-  default_market: "AI coding assistants"
-  output_format: csv

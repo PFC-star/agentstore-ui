@@ -1,0 +1,6 @@
+# 私有 Tool 元数据
+id: weather_query
+name: Weather Query
+description: 查询目的地天气与季节建议。
+timeout: 30s
+retryable: true

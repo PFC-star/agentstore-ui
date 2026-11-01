@@ -1,0 +1,12 @@
+name = "agentstore-docs"
+compatibility_date = "2026-10-18"
+workers_dev = false
+
+routes = [
+  { pattern = "amstroy.com.co", custom_domain = true },
+  { pattern = "www.amstroy.com.co", custom_domain = true }
+]
+
+[assets]
+directory = "../dist/docs"
+not_found_handling = "404-page"

@@ -1,0 +1,6 @@
+name: itinerary-facts
+prompt: 生成东京三日游并核对每一个事实性陈述的来源。
+variables:
+  default_destination: 东京
+  default_days: 3
+  citation_required: true

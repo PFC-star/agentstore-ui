@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "trismind-devkit"
+version = "0.6.1"
+description = "TrisMind DevKit terminal prototype"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Proprietary" }
+authors = [{ name = "TrisMind" }]
+dependencies = [
+    "textual>=0.47.0",
+    "rich>=13.7.0",
+    "pyyaml>=6.0",
+    "readchar>=4.0",
+]
+
+[project.scripts]
+trismind = "devkit.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["devkit"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"demo_projects" = "devkit/demo_projects"
+
+[tool.hatch.build]
+exclude = [
+    "**/__pycache__",
+    "**/*.pyc",
+]

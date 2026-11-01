@@ -1,0 +1,72 @@
+2026-10-18T02:12:35Z DBG Loading configuration from /Users/panfuchang.1/.cloudflared/config.yml
+2026-10-18T02:12:35Z INF Starting tunnel tunnelID=592e00f2-19d0-4dde-9dae-5c7076322059
+2026-10-18T02:12:35Z INF Version 2026.7.1 (Checksum 14e89b4df9142c8c89a780056c8b309de0cc35a81e4e7ed9bdda2c076cf96e18)
+2026-10-18T02:12:35Z INF GOOS: darwin, GOVersion: go1.26.5, GoArch: arm64
+2026-10-18T02:12:35Z INF Settings: map[cred-file:/Users/panfuchang.1/.cloudflared/592e00f2-19d0-4dde-9dae-5c7076322059.json credentials-file:/Users/panfuchang.1/.cloudflared/592e00f2-19d0-4dde-9dae-5c7076322059.json loglevel:debug]
+2026-10-18T02:12:35Z INF cloudflared will not automatically update if installed by a package manager.
+2026-10-18T02:12:35Z INF Generated Connector ID: cedf70ff-2c47-40fa-9a13-3710a0ba9f5c
+2026-10-18T02:12:35Z DBG Fetched protocol: quic
+2026-10-18T02:12:35Z INF Initial protocol quic
+2026-10-18T02:12:35Z INF ICMP proxy will use 100.124.224.241 as source for IPv4
+2026-10-18T02:12:35Z INF ICMP proxy will use fe80::7ef3:4dff:fee2:e81f in zone utun7 as source for IPv6
+2026-10-18T02:12:35Z INF Created ICMP proxy listening on 100.124.224.241:0
+2026-10-18T02:12:35Z DBG failed to create ICMPv6 proxy, only ICMPv4 proxy is created error="bind: can't assign requested address"
+2026-10-18T02:12:35Z DBG edge discovery: looking up edge SRV record domain=_v2-origintunneld._tcp.argotunnel.com event=0
+2026-10-18T02:12:35Z DBG edge discovery: looking up edge SRV record domain=_v2-origintunneld._tcp.argotunnel.com event=0
+2026-10-18T02:12:45Z ERR edge discovery: error looking up Cloudflare edge IPs: the DNS query failed error="lookup _v2-origintunneld._tcp.argotunnel.com on 114.114.114.114:53: no such host" event=0
+2026-10-18T02:12:45Z ERR Please try the following things to diagnose this issue: event=0
+2026-10-18T02:12:45Z ERR   1. ensure that argotunnel.com is returning "origintunneld" service records. event=0
+2026-10-18T02:12:45Z ERR      Run your system's equivalent of: dig srv _origintunneld._tcp.argotunnel.com event=0
+2026-10-18T02:12:45Z ERR   2. ensure that your DNS resolver is not returning compressed SRV records. event=0
+2026-10-18T02:12:45Z ERR      See GitHub issue https://github.com/golang/go/issues/27546 event=0
+2026-10-18T02:12:45Z ERR edge discovery: error looking up Cloudflare edge IPs: the DNS query failed error="lookup _v2-origintunneld._tcp.argotunnel.com on 114.114.114.114:53: no such host" event=0
+2026-10-18T02:12:45Z ERR      For example, you could use Cloudflare's 1.1.1.1 as your resolver: event=0
+2026-10-18T02:12:45Z ERR      https://developers.cloudflare.com/1.1.1.1/setting-up-1.1.1.1/ event=0
+2026-10-18T02:12:45Z ERR Please try the following things to diagnose this issue: event=0
+2026-10-18T02:12:45Z ERR   1. ensure that argotunnel.com is returning "origintunneld" service records. event=0
+2026-10-18T02:12:45Z ERR      Run your system's equivalent of: dig srv _origintunneld._tcp.argotunnel.com event=0
+2026-10-18T02:12:45Z ERR   2. ensure that your DNS resolver is not returning compressed SRV records. event=0
+2026-10-18T02:12:45Z ERR      See GitHub issue https://github.com/golang/go/issues/27546 event=0
+2026-10-18T02:12:45Z ERR      For example, you could use Cloudflare's 1.1.1.1 as your resolver: event=0
+2026-10-18T02:12:45Z ERR      https://developers.cloudflare.com/1.1.1.1/setting-up-1.1.1.1/ event=0
+2026-10-18T02:12:45Z INF +----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+2026-10-18T02:12:45Z INF |                                                                                            CONNECTIVITY PRE-CHECKS                                                                                             |
+2026-10-18T02:12:45Z INF +----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+2026-10-18T02:12:45Z INF |  COMPONENT         TARGET                     STATUS  DETAILS                                                                                                                                                  |
+2026-10-18T02:12:45Z INF |  DNS Resolution    region1.v2.argotunnel.com  FAIL    Could not lookup srv records on _v2-origintunneld._tcp.argotunnel.com: lookup _v2-origintunneld._tcp.argotunnel.com on 114.114.114.114:53: no such host  |
+2026-10-18T02:12:45Z INF |  DNS Resolution    region2.v2.argotunnel.com  FAIL    Could not lookup srv records on _v2-origintunneld._tcp.argotunnel.com: lookup _v2-origintunneld._tcp.argotunnel.com on 114.114.114.114:53: no such host  |
+2026-10-18T02:12:45Z INF |  UDP Connectivity  region1.v2.argotunnel.com  SKIP    DNS prerequisite failed                                                                                                                                  |
+2026-10-18T02:12:45Z INF |  UDP Connectivity  region2.v2.argotunnel.com  SKIP    DNS prerequisite failed                                                                                                                                  |
+2026-10-18T02:12:45Z INF |  TCP Connectivity  region1.v2.argotunnel.com  SKIP    DNS prerequisite failed                                                                                                                                  |
+2026-10-18T02:12:45Z INF |  TCP Connectivity  region2.v2.argotunnel.com  SKIP    DNS prerequisite failed                                                                                                                                  |
+2026-10-18T02:12:45Z INF |  Cloudflare API    api.cloudflare.com:443     FAIL    API Connection failed                                                                                                                                    |
+2026-10-18T02:12:45Z INF |  ERROR: Ensure your DNS resolver can resolve 'region1.v2.argotunnel.com'. Run: dig A region1.v2.argotunnel.com @1.1.1.1. If that fails, contact your network administrator.                                    |
+2026-10-18T02:12:45Z INF |  ERROR: Ensure your DNS resolver can resolve 'region2.v2.argotunnel.com'. Run: dig A region2.v2.argotunnel.com @1.1.1.1. If that fails, contact your network administrator.                                    |
+2026-10-18T02:12:45Z INF |  ERROR: cloudflared will still run, but automatic software updates are unavailable. Ensure port 443 TCP to api.cloudflare.com is open if you want auto-updates.                                                |
+2026-10-18T02:12:45Z INF |                                                                                                                                                                                                                |
+2026-10-18T02:12:45Z INF |  SUMMARY: Environment has critical failures. cloudflared may not be able to establish a tunnel.                                                                                                                |
+2026-10-18T02:12:45Z INF +----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+2026-10-18T02:12:45Z INF precheck component="DNS Resolution" details="Could not lookup srv records on _v2-origintunneld._tcp.argotunnel.com: lookup _v2-origintunneld._tcp.argotunnel.com on 114.114.114.114:53: no such host" run_id=53044b42-9738-45c1-9abc-7f63e0b9c575 status=fail target=region1.v2.argotunnel.com
+2026-10-18T02:12:45Z INF precheck component="DNS Resolution" details="Could not lookup srv records on _v2-origintunneld._tcp.argotunnel.com: lookup _v2-origintunneld._tcp.argotunnel.com on 114.114.114.114:53: no such host" run_id=53044b42-9738-45c1-9abc-7f63e0b9c575 status=fail target=region2.v2.argotunnel.com
+2026-10-18T02:12:45Z INF precheck component="UDP Connectivity" details="DNS prerequisite failed" run_id=53044b42-9738-45c1-9abc-7f63e0b9c575 status=skip target=region1.v2.argotunnel.com
+2026-10-18T02:12:45Z INF precheck component="UDP Connectivity" details="DNS prerequisite failed" run_id=53044b42-9738-45c1-9abc-7f63e0b9c575 status=skip target=region2.v2.argotunnel.com
+2026-10-18T02:12:45Z INF precheck component="TCP Connectivity" details="DNS prerequisite failed" run_id=53044b42-9738-45c1-9abc-7f63e0b9c575 status=skip target=region1.v2.argotunnel.com
+2026-10-18T02:12:45Z INF precheck component="TCP Connectivity" details="DNS prerequisite failed" run_id=53044b42-9738-45c1-9abc-7f63e0b9c575 status=skip target=region2.v2.argotunnel.com
+2026-10-18T02:12:45Z INF precheck component="Cloudflare API" details="API Connection failed" run_id=53044b42-9738-45c1-9abc-7f63e0b9c575 status=fail target=api.cloudflare.com:443
+2026-10-18T02:12:45Z INF precheck complete hard_fail=true run_id=53044b42-9738-45c1-9abc-7f63e0b9c575
+2026-10-18T02:12:45Z DBG edge discovery: looking up edge SRV record domain=_v2-origintunneld._tcp.argotunnel.com event=0
+2026-10-18T02:12:45Z INF ICMP proxy will use 100.124.224.241 as source for IPv4
+2026-10-18T02:12:45Z INF ICMP proxy will use fe80::7ef3:4dff:fee2:e81f in zone utun7 as source for IPv6
+2026-10-18T02:12:45Z INF Starting metrics server on 127.0.0.1:20241/metrics
+2026-10-18T02:12:55Z ERR edge discovery: error looking up Cloudflare edge IPs: the DNS query failed error="lookup _v2-origintunneld._tcp.argotunnel.com on 114.114.114.114:53: no such host" event=0
+2026-10-18T02:12:55Z ERR Please try the following things to diagnose this issue: event=0
+2026-10-18T02:12:55Z ERR   1. ensure that argotunnel.com is returning "origintunneld" service records. event=0
+2026-10-18T02:12:55Z ERR      Run your system's equivalent of: dig srv _origintunneld._tcp.argotunnel.com event=0
+2026-10-18T02:12:55Z ERR   2. ensure that your DNS resolver is not returning compressed SRV records. event=0
+2026-10-18T02:12:55Z ERR      See GitHub issue https://github.com/golang/go/issues/27546 event=0
+2026-10-18T02:12:55Z ERR      For example, you could use Cloudflare's 1.1.1.1 as your resolver: event=0
+2026-10-18T02:12:55Z ERR      https://developers.cloudflare.com/1.1.1.1/setting-up-1.1.1.1/ event=0
+2026-10-18T02:12:55Z INF Tunnel server stopped
+2026-10-18T02:12:55Z ERR Initiating shutdown error="Could not lookup srv records on _v2-origintunneld._tcp.argotunnel.com: lookup _v2-origintunneld._tcp.argotunnel.com on 114.114.114.114:53: no such host"
+2026-10-18T02:12:55Z INF Metrics server stopped
+Could not lookup srv records on _v2-origintunneld._tcp.argotunnel.com: lookup _v2-origintunneld._tcp.argotunnel.com on 114.114.114.114:53: no such host

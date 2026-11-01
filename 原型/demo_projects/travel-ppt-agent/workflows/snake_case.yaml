@@ -1,9 +1,0 @@
-id: snake_case
-name: Snake Case
-description: TODO describe the fixed specialist capability.
-budget:
-  max_tokens: 50000
-  max_cost: 5.00
-steps: []
-specialized:
-  enabled: false

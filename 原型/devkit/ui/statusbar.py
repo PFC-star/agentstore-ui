@@ -174,37 +174,37 @@ def render_statusbar(state, width: int = None, flash: str = "", flash_kind: str 
     if getattr(state, "pending_new", None):
         stage = state.pending_new.get("stage", "wizard")
         if stage == "template":
-            hint = f"{Color.cyan()}New project picker: ↑↓/j/k select · Enter confirm · Esc cancel{Style.RESET}"
+            hint = f"{Color.cyan()}Template picker: ↑↓ select · Enter confirm · Esc cancel{Style.RESET}"
         else:
-            hint = f"{Color.cyan()}New project wizard: type value · Enter continue · y/n confirm{Style.RESET}"
+            hint = f"{Color.cyan()}Project setup: type value · Enter continue{Style.RESET}"
     elif getattr(state, "pending_init", None):
         stage = state.pending_init.get("stage", "wizard")
         if stage == "template":
-            hint = f"{Color.cyan()}Init project picker: ↑↓/j/k select · Enter confirm · Esc cancel{Style.RESET}"
+            hint = f"{Color.cyan()}Template picker: ↑↓ select · Enter confirm · Esc cancel{Style.RESET}"
         elif stage == "confirm_overwrite":
-            hint = f"{Color.cyan()}Init overwrite: y overwrite · n keep existing · Esc cancel{Style.RESET}"
+            hint = f"{Color.cyan()}Overwrite panel: ↑↓ select · Enter confirm · Esc cancel{Style.RESET}"
         else:
-            hint = f"{Color.cyan()}Init project wizard: type value · Enter continue{Style.RESET}"
+            hint = f"{Color.cyan()}Project initialization: type value · Enter continue{Style.RESET}"
     elif getattr(state, "pending_test", None):
-        hint = f"{Color.cyan()}Test picker: ↑↓/j/k select · Enter confirm · Esc cancel{Style.RESET}"
+        hint = f"{Color.cyan()}Test picker: ↑↓ select · Enter confirm · Esc cancel{Style.RESET}"
     elif getattr(state, "pending_mcp", None):
         stage = state.pending_mcp.get("stage", "wizard")
         if stage in ("transport", "preset"):
-            hint = f"{Color.cyan()}MCP add picker: ↑↓/j/k select · Enter confirm · Esc cancel{Style.RESET}"
+            hint = f"{Color.cyan()}MCP picker: ↑↓ select · Enter confirm · Esc cancel{Style.RESET}"
         else:
-            hint = f"{Color.cyan()}MCP add wizard: type value · Enter continue · Esc cancel{Style.RESET}"
+            hint = f"{Color.cyan()}MCP setup: type value · Enter continue · Esc cancel{Style.RESET}"
     elif getattr(state, "pending_tool_import", None):
-        hint = f"{Color.cyan()}Tool import picker: ↑↓/j/k select · Enter confirm · Esc cancel{Style.RESET}"
+        hint = f"{Color.cyan()}Tool import picker: ↑↓ select · Enter confirm · Esc cancel{Style.RESET}"
     elif getattr(state, "pending_knowledge_add", None):
-        hint = f"{Color.cyan()}Knowledge add picker: ↑↓/j/k select · Enter confirm · Esc cancel{Style.RESET}"
+        hint = f"{Color.cyan()}Knowledge add picker: ↑↓ select · Enter confirm · Esc cancel{Style.RESET}"
     elif getattr(state, "pending_mode", None):
         hint = f"{Color.cyan()}Mode picker: set structure=automatic|specialized · set workflow=<id> · set plan=editable · Enter apply · Esc cancel{Style.RESET}"
     elif getattr(state, "pending_workspace", None):
         stage = state.pending_workspace.get("stage", "wizard")
         if stage in ("init_mode", "mode", "switch", "revert"):
-            hint = f"{Color.cyan()}Workspace picker: ↑↓/j/k select · Enter confirm · Esc cancel{Style.RESET}"
+            hint = f"{Color.cyan()}Workspace picker: ↑↓ select · Enter confirm · Esc cancel{Style.RESET}"
         else:
-            hint = f"{Color.cyan()}Workspace wizard: type value · Enter continue · y/n confirm{Style.RESET}"
+            hint = f"{Color.cyan()}Workspace setup: type value · Enter continue · Esc cancel{Style.RESET}"
     elif state.edit_mode == "INSERT":
         if run_state == "executing":
             hint = f"{Style.DIM}/diff 查看变更 · /exit 退出 run · Ctrl+C 中断{Style.RESET}"
@@ -218,7 +218,7 @@ def render_statusbar(state, width: int = None, flash: str = "", flash_kind: str 
         elif run_state == "interrupt_choice":
             hint = f"{Color.red()}K=Keep · R=Revert · D=Diff · C=Continue · E=Exit{Style.RESET}"
         else:
-            hint = f"{Style.DIM}Tab=补全 · ↑↓=历史 · @file · !bash · #memo · Esc=NORMAL · ?=帮助{Style.RESET}"
+            hint = f"{Style.DIM}Tab=补全 · Enter=执行选中项 · ?=帮助 · Esc=NORMAL{Style.RESET}"
     else:
         hint = f"{Style.DIM}j↑ k↓ · Enter=展开 · c=折叠 · E=✗错误 · W=⚠警告 · T=trace · /=搜索 · :=ex · i=INSERT{Style.RESET}"
 

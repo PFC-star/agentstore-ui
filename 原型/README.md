@@ -1,5 +1,7 @@
 # DevKit 终端原型 v0.5.1
 
+> **本 README 是旧版原型的历史说明。** 当前版本的安装、uv 环境和启动方式请看 [docs/GETTING-STARTED.md](../docs/GETTING-STARTED.md)。
+
 Mac 终端可运行的 DevKit 完整交互原型。
 
 ## 最新修复（2026-06-01）
