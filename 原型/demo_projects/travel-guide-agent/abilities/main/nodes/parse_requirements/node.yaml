@@ -2,9 +2,8 @@ id: parse_requirements
 name: 需求解析
 description: 从用户描述中抽取目的地、天数、人数、预算与偏好，结构化输出。
 version: 0.1.0
-prompt: prompts/system.md
-requirements: prompts/requirements.md
-dod: prompts/dod.md
-skills: [parse]
+prompt: prompt.md
+skills:
+- parse
 tools: []
 knowledge: []

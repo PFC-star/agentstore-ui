@@ -2,9 +2,8 @@ id: classify_intent
 name: 意图分类与补问
 description: 判断本轮输入是新增行程、追问细节还是修改行程，并生成补问清单。
 version: 0.1.0
-prompt: prompts/system.md
-requirements: prompts/requirements.md
-dod: prompts/dod.md
-skills: [intent]
+prompt: prompt.md
+skills:
+- intent
 tools: []
 knowledge: []

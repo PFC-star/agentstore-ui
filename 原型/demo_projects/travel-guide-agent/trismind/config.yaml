@@ -14,10 +14,18 @@ variables:
   report_language: zh-CN
   citation_required: true
 model_tiers:
-  # Node model.capability 档位 → 具体模型（build 时解析）
-  fast:     {provider: anthropic, id: claude-haiku-4-5,  max_output_tokens: 4000}
-  normal:   {provider: anthropic, id: claude-sonnet-4-6, max_output_tokens: 8000}
-  advanced: {provider: anthropic, id: claude-opus-4-8,   max_output_tokens: 16000}
+  fast:
+    provider: anthropic
+    id: claude-haiku-4-5
+    max_output_tokens: 4000
+  normal:
+    provider: anthropic
+    id: claude-sonnet-4-6
+    max_output_tokens: 8000
+  advanced:
+    provider: anthropic
+    id: claude-opus-4-8
+    max_output_tokens: 16000
 main_agent:
   model:
     provider: anthropic
@@ -32,3 +40,5 @@ run:
 env:
   BING_API_KEY: ${local_secure_store:BING_API_KEY}
   WEATHER_API_KEY: ${local_secure_store:WEATHER_API_KEY}
+runtime:
+  default_ability: main

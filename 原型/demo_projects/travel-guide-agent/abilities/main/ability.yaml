@@ -1,0 +1,20 @@
+id: main
+name: Main
+description: Migrated from the legacy nodes/ layout.
+entry: classify_intent
+nodes:
+- id: classify_intent
+  name: 意图分类与补问
+  description: 判断本轮输入是新增行程、追问细节还是修改行程，并生成补问清单。
+- id: collect_info
+  name: 信息采集
+  description: 按目的地与日期采集天气、活动、交通、住宿，登记来源。
+- id: generate_itinerary
+  name: 行程生成
+  description: 把素材编排成逐日行程，含预算分项与备选方案。
+- id: parse_requirements
+  name: 需求解析
+  description: 从用户描述中抽取目的地、天数、人数、预算与偏好，结构化输出。
+- id: review
+  name: 审核
+  description: 对行程内容做事实与自洽校验，输出通过或驳回。
