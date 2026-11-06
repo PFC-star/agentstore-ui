@@ -15,9 +15,9 @@
 
 ## validate
 
-`validate` 检查项目结构、必需文件、配置格式和资源引用。它只读取项目源码，不修改任何文件。
+`validate` 检查项目结构、格式。它只读取项目源码，不修改任何文件。【注意提示只会校验修改的文件或者新增的啥的】
 
-完整签名是 `validate [target]`。省略 `target` 时，校验范围由当前提示符决定；在 `project ▸` 下也可以用 `target` 缩小范围，例如 `validate ability.guide_planning` 只校验一个 Ability。
+完整签名是 `validate [target]`。省略 `target` 时，校验范围由当前提示符决定；在 `project ▸` 下也可以用 `target` 缩小范围，例如 `validate ability.guide_planning` 只校验一个 Ability。【啥玩意完整签名哇，应该是用法是吧？看不懂这个在说啥，说不清楚，下面不是说了省略target了嘛，所以这里应该是简要总结一下，然后超链接给到下面去】
 
 ### 默认校验范围
 
@@ -37,11 +37,11 @@
 | `Config ▸` | Config |
 | `Test ▸` | 全部测试用例 |
 
-集合资源还可以指定名称，例如在 `Skill ▸` 输入 `validate parse_intent`，只校验这一项。Ability 和 Node 的校验对象由提示符确定，不接受额外名称。
+集合资源还可以指定名称，例如在 `Skill ▸` 输入 `validate parse_intent`，只校验这一项。Ability 和 Node 的校验对象由提示符确定，不接受额外名称。【这个压根看不懂，太乱了，上面说的是省略target时候，那下面应该说的是不省略target的时候，】
 
-### 在项目根指定目标
+### 指定target
 
-在 `project ▸` 下，可以用 `<target>` 缩小校验范围：
+在 `project ▸` 下，可以用 `<target>` 缩小校验范围：【不一定全部都是在project下才能缩小校验范围吧，在具体的子资源层也可以的吧，例如skill下，所以下面这个得重新梳理，一定要说清晰了】
 
 | 目标 | 校验范围 | 格式说明 |
 |---|---|---|
@@ -69,12 +69,12 @@ Prompt 当前只有 `prompts/system.md`，因此只使用 `prompt`，不区分�
 输出按“范围 → 文件 → 检查项”展开。每一项只有两种状态：
 
 - `✅ successful`
-- `❎ error`
+- `❎ error`【error得是红色】
 
-完整项目校验示例：
+校验示例：
 
 ```text
-project ▸ validate
+project ▸ validate【log细节你得再设计一下，确保用户能够看懂哈，这里的说明也要尽量细致，但是不能天马行空搞一些无法log的东西】
 
 project
   ✅ trismind/config.yaml
@@ -88,7 +88,7 @@ config
 ability · guide_planning
   ✅ abilities/guide_planning/ability.yaml
   ✅ abilities/guide_planning/ability.md
-  ❎ node references
+  ❎ node references【得是红色的哈】
      [unresolved_reference]
      abilities/guide_planning/ability.yaml:18
      node does not exist: review
@@ -120,11 +120,11 @@ summary
   status      successful
 ```
 
-### 什么情况会产生 error
+### 什么情况会产生 error【log细节你得再设计一下，确保用户能够看懂哈，这里的说明也要尽量细致，但是不能天马行空搞一些无法log的东西】
 
 | 错误类型 | 什么时候出现 | 如何定位 |
 |---|---|---|
-| `missing_file` | 必需文件不存在 | 显示缺失文件应在的路径 |
+| `missing_file` | 必需文件不存在 | 显示缺失文件应在的路径 |【这个如何显示，需要设计】
 | `missing_field` | 必填字段缺失或为空 | 显示文件和字段路径 |
 | `invalid_type` | 字段类型不符合定义 | 显示文件和字段路径 |
 | `invalid_value` | 枚举、格式或取值范围不合法 | 显示文件和字段路径 |
@@ -162,7 +162,7 @@ Test ▸ list
 
   id                   name              file                              last result
   ───────────────────  ────────────────  ────────────────────────────────  ───────────
-  basic-travel-guide   基础旅游攻略      test/basic-travel-guide.test.yaml  successful
+  basic-travel-guide   基础旅游攻略      test/basic-travel-guide.test.yaml  successful 【显示这个successful没用的哇，应该是给出运行记录的链接，然后用户可以选择，也就是说这个地方实际上会进入一个交互区，这个你重新设计一下哈】
 ```
 
 ### 新建用例
@@ -176,14 +176,14 @@ Test ▸ new 东京路线
   file  test/tokyo-route.test.yaml
 ```
 
-名称会转换为小写 id，并生成 `test/<id>.test.yaml`。同名文件已存在时不覆盖。文件格式见[测试用例](../resources/test-yaml.md)。创建成功后停在 `Test ▸`，不会自动打开编辑器。
+名称会转换为小写 id，并生成 `test/<id>.test.yaml`。同名文件已存在时不覆盖，并提示重新输入或者取消创建。文件格式见[测试用例](../resources/test-yaml.md)。创建成功后停在 `Test ▸`，不会自动打开编辑器。
 
-### 运行用例
+### 运行用例 【与run命令相关，暂时不设计】【注意保留标注】
 
 `run` 按 id 排序运行全部用例。每条结果显示用例 id、`successful` 或 `error`、耗时；失败时紧跟实际结果与预期结果的差异。
 
 ```text
-Test ▸ run
+Test ▸ run 
 
 basic-travel-guide  successful  1.2s
 tokyo-route         error       0.8s
@@ -205,7 +205,7 @@ status  error
 
 `exit` 回到 `project ▸`。
 
-## build
+## build 【这个设计的超级烂，首先build应该是先校验吧，也就是执行的validate，那么需要显示validate的log哇，这个需要计入TODO哈，注意提示说如果validate成功了，且后面没有修改，则validate环节会直接提示成功，不会重复校验】
 
 `build` 校验当前源码，并生成可以检查或提交的本地产物。
 
@@ -216,7 +216,7 @@ status  error
 3. 收集 Config、Policy、Ability、Ability 下的 Node、Skill、Tool、MCP、Knowledge、Prompt 和测试用例。
 4. 写出 manifest 和 package。
 
-成功输出：
+成功输出：【这个log要重新设计，太烂了，根本不是落地的东西】
 
 ```text
 project ▸ build
@@ -234,9 +234,9 @@ status    successful
 
 `build` 不修改源文件，也不修改项目版本。需要改变版本时，先在 Config 中修改项目版本，再重新构建。
 
-## submit
+## submit 【这个log要重新设计，太烂了，根本不是落地的东西，然后注意提示说如果build成功了，且后面没有修改，则会跳过build环节会直接提示成功】
 
-`submit` 生成一个新版本并提交到智能体商店。完整签名是：
+`submit` 生成一个新版本并提交到智能体商店。完整签名是【完整用法应该是哈】：
 
 ```text
 submit [--bump <patch|minor|major>] [--version <x.y.z>] [--note "<text>"]
@@ -299,7 +299,7 @@ review       https://agent-store.example/submissions/sub_001
 
 提交成功后，Config、manifest、package 和远端记录使用同一个版本。需要撤回待审核版本时打开 `review` 链接操作；删除本地 package 不会撤回远端提交。
 
-## run
+## run【待对齐后完善】【注意这个标注不要删除】
 
 `run` 启动 Agent。会话选择、能力模式、Ultra 模式、运行命令和退出规则见[运行命令](4-6-run.md)。
 
@@ -318,57 +318,3 @@ review       https://agent-store.example/submissions/sub_001
 | [`config`](4-5-resource-commands.md#config) | 查看和修改 Config |
 
 Node 只能从选定的 Ability 进入。MCP 只能从 `Tool ▸` 进入。项目根不提供 `node` 或 `mcp` 入口。
-
-## 完整示例：校验、测试、构建、发布【待完善，勿看】
-
-```text
-project ▸ validate ability.general
-✓ validation successful · checks 14  successful 14  error 0  status successful
-  ✅ abilities/general/ability.yaml
-  ✅ abilities/general/ability.md
-  ✅ abilities/general/nodes/respond
-
-project ▸ test
-Test ▸ new smoke
-✓ created test case smoke
-  path test/smoke.test.yaml
-
-Test ▸ run
-✓ test run successful
-  basic   successful   1ms
-  smoke   successful   1ms
-  cases 2  successful 2  error 0  status successful
-  runtime prototype (deterministic adapter)
-
-Test ▸ exit
-project ▸ build
-building · validating then packaging
-✓ build successful
-  validation   checks 27  successful 27  error 0  status successful
-  resources    abilities 1 · nodes 1 · skills 0 · tools 0 · mcp 0 · knowledge 0 · tests 2
-  manifest     /Users/alice/agents/my-travel/.trismind/builds/manifest.yaml
-  package      /Users/alice/agents/my-travel/.trismind/builds/my-travel-0.1.0.zip
-  version      0.1.0
-
-project ▸ login
-✓ successfully logged in as alice@example.com
-
-project ▸ submit --bump minor --note "add smoke test"
-submitting · validating, packaging, preflight, upload
-✓ submitted for review
-  project      my-travel
-  version      0.2.0
-  submission   sub_7f3a91c2
-  status       pending_review
-  manifest     .trismind/builds/manifest.yaml
-  package      .trismind/builds/my-travel-0.2.0.zip
-  review       https://store.trismind.local/projects/my-travel/submissions/sub_7f3a91c2
-  note         add smoke test
-```
-
-提交失败时 Config 版本和上一次成功构建都保持不变：
-
-```text
-project ▸ submit --bump minor --version 0.2.0
-✗ --bump and --version are mutually exclusive
-```

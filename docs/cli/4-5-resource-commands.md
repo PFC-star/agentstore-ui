@@ -7,6 +7,7 @@
 | 可以增删的资源 | Ability、Node、Skill、Tool、MCP、Knowledge | 新建、列出、校验、删除 |
 | 固定文件 | Prompt | 列出、校验；编辑时使用 `ide <path>` |
 | 项目配置 | Policy、Config | 列出、读取、修改、校验 |
+【这个看不懂，详细解释哈，用户导向哇】
 
 资源的提示符与文件位置：
 
@@ -62,7 +63,7 @@ id 只能包含小写字母、数字和下划线，必须以字母开头，在�
 
 创建完成后进入 `Ability(<id>) ▸`。`nodes/` 初始为空，Ability 可以先存在，加入 Node 后再通过校验和运行。
 
-```text
+```text 【注意这个地方好像是有bug还是node创建有bug，就是这些创建就必须英文名称下划线链接，不能数字开头，id也就是那个名称，所以就删掉id的概念，只保留name概念即可】
 project ▸ ability
 Ability(guide_review) ▸ new guide_planning
 successfully created ability guide_planning
@@ -72,7 +73,7 @@ files  ability.yaml · ability.md
 
 ### 列出 Ability
 
-`list` 列出项目中的全部 Ability，按 id 排序，显示名称、说明、Node 数量和目录。
+`list` 列出项目中的全部 Ability，按 id【注意是name概念】 排序，显示名称、说明、Node 数量和目录。
 
 ```text
 Ability(guide_planning) ▸ list
@@ -956,182 +957,3 @@ Config ▸ ide trismind/config.yaml
 ### 退出 Config
 
 `exit` 回到 `project ▸`。
-
-
-## 完整示例：一条可复现的资源管理链路【待完善，勿看】
-
-以下示例假设项目由 `trismind` 在空目录初始化。
-
-### Ability 与 Node
-
-```text
-project ▸ ability
-  Select Ability
-  ● general          General
-    New Ability      create a new Ability
-
-→ 选择 general
-
-Ability(general) ▸ node
-  Select Node
-  ● respond          Respond
-    New Node         create a Node in this Ability
-
-→ 选择 New Node
-  New Node
-  Node id: review
-  Enter confirm · Esc cancel
-
-✓ created Node(review) in Ability(general)
-  path abilities/general/nodes/review
-  files node.yaml, prompt.md, description.md
-```
-
-创建后可立即校验：
-
-```text
-Node(review) ▸ validate
-✓ validation successful · checks 7  successful 7  error 0  status successful
-```
-
-### Skill
-
-```text
-Node(review) ▸ exit
-Ability(general) ▸ exit
-project ▸ skill
-Skill ▸ new review_rules
-✓ created Skill review_rules
-  path skills/review_rules
-  directories scripts/ templates/ references/ assets/
-
-Skill ▸ validate
-Skill ▸ list
-  name          scripts  templates  references  assets  path                  used_by
-  ────────────  ───────  ─────────  ──────────  ──────  ────────────────────  ───────
-  review_rules  0        0          0           0       skills/review_rules   -
-```
-
-### Tool
-
-```text
-Skill ▸ exit
-project ▸ tool
-Tool ▸ new weather_query
-✓ created Tool weather_query
-  entry tools/local/weather_query/tool.py
-
-Tool ▸ validate weather_query
-Tool ▸ list
-Local tools
-  name           entry                              function       refs
-  ─────────────  ─────────────────────────────────  ─────────────  ─────
-  weather_query  tools/local/weather_query/tool.py  weather_query  -
-
-MCP servers
-  (none)
-```
-
-### MCP：完整交互输入
-
-```text
-Tool ▸ mcp
-MCP ▸ add github
-  Select transport
-  ● Remote        HTTPS endpoint
-    Local         spawn a local command
-
-→ Enter
-
-  Add MCP github · HTTPS URL
-  URL: https://mcp.github.example/mcp
-
-→ Enter
-
-✓ added MCP server github
-  type    remote
-  config  tools/mcp/github/config.yaml
-  state   not_connected
-  next    `connect github`
-
-MCP ▸ discover github
-✓ discovery successful (prototype adapter)
-  found     3
-  added     3
-  updated   0
-  disabled  3
-
-MCP ▸ connect github
-✓ status connected
-  server  github
-  address https://mcp.github.example/mcp
-
-MCP ▸ schema github weather
-  description: ...
-  input_schema: ...
-```
-
-### Knowledge：项目内复制与外部原地引用
-
-项目内目录会被复制：
-
-```text
-MCP ▸ exit
-Tool ▸ exit
-project ▸ knowledge
-Knowledge ▸ add travel_guides ./source/guides
-✓ added Knowledge travel_guides
-  source      knowledge/travel_guides
-  files       18
-  mode        copied 18 file(s)
-  config      knowledge/retrieval.yaml
-```
-
-外部绝对路径只登记，不复制：
-
-```text
-Knowledge ▸ add rust /Users/alice/shared/rust-learn
-✓ added Knowledge rust
-  source      /Users/alice/shared/rust-learn
-  files       42
-  mode        registered in place (not copied)
-  config      knowledge/retrieval.yaml
-
-Knowledge ▸ list
-  name             files  format    external  modified           path
-  ───────────────  ─────  ────────  ────────  ─────────────────  ────────────────────────────
-  rust             42     markdown  yes       2026-10-25 17:10   /Users/alice/shared/rust-learn
-  travel_guides    18     markdown  no        2026-10-25 17:05   knowledge/travel_guides
-
-Knowledge ▸ preview rust --query ownership
-/Users/alice/shared/rust-learn/src/ownership.md:12-24  score=0.82
-  Rust ownership means each value has exactly one owner.
-```
-
-### Policy 与 Config
-
-```text
-Knowledge ▸ exit
-project ▸ policy
-Policy ▸ list
-  key                    value    source
-  ─────────────────────  ───────  ────────────────────
-  permissions.tools.local 'ask'   trismind/policy.yaml
-  permissions.tools.mcp   'ask'   trismind/policy.yaml
-
-Policy ▸ set permissions.tools.local deny
-✓ updated permissions.tools.local
-  previous 'ask'
-  value    'deny'
-  validation successful
-
-Policy ▸ exit
-project ▸ config
-Config ▸ set metadata.description "旅行规划助手"
-✓ updated metadata.description
-  value      '旅行规划助手'
-  validation successful
-
-Config ▸ set integrations.github.token
-  value (masked):
-```
