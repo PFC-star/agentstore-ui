@@ -278,15 +278,17 @@ class CommandFlowTests(CanonicalHarness):
         self.run_cmd("knowledge")
         result = self.run_cmd("add guides docs/nested")
         self.assertTrue(result.ok, result.details)
-        self.assertTrue((self.project / "knowledge/guides/guide.md").is_file())
+        # Registered in place: nothing is copied into knowledge/.
+        self.assertFalse((self.project / "knowledge/guides").exists())
+        self.assertTrue((source / "guide.md").is_file())
         retrieval = load_yaml(self.project / "knowledge/retrieval.yaml")
-        self.assertIn("guides", retrieval)
+        self.assertEqual(retrieval["guides"]["path"], "docs/nested")
         preview = self.run_cmd("preview guides --query Kyoto")
         self.assertTrue(preview.ok)
         self.assertTrue(any("guide.md" in line for line in preview.details))
         self.run_cmd("delete guides")
         self.confirm()
-        self.assertFalse((self.project / "knowledge/guides").exists())
+        self.assertTrue((source / "guide.md").is_file())
         retrieval = load_yaml(self.project / "knowledge/retrieval.yaml", default={})
         self.assertNotIn("guides", retrieval)
 
@@ -339,7 +341,7 @@ class CommandFlowTests(CanonicalHarness):
         note.write_text("hello\n")
         diff = self.run_cmd("diff ws_001 snap_001")
         self.assertTrue(diff.ok)
-        self.assertTrue(any("note.txt" in line and "A" in line for line in diff.details))
+        self.assertTrue(any("note.txt" in line and "added" in line for line in diff.details))
         self.run_cmd("revert ws_001 snap_001")
         self.confirm()
         self.assertFalse(note.exists())
@@ -389,7 +391,7 @@ class CommandFlowTests(CanonicalHarness):
         manifest = Path(result.data.get("manifest", "")) if result.data else None
         self.assertIsNotNone(manifest)
 
-    def test_workspace_nonempty_requires_clear_confirmation(self):
+    def test_workspace_nonempty_keeps_files_after_confirmation(self):
         target = self.project / "existing"
         target.mkdir()
         note = target / "note.txt"
@@ -397,9 +399,13 @@ class CommandFlowTests(CanonicalHarness):
         self.run_cmd("workspace")
         result = self.run_cmd("new existing")
         self.assertIsNotNone(self.app.canonical.panel)
-        self.assertIn("Directory is not empty", self.app.canonical.panel.title)
+        self.assertEqual(self.app.canonical.panel.title, "Create workspace")
+        panel_text = "\n".join(self.app.canonical.panel.impact)
+        self.assertIn("Agent runtime may modify files", panel_text)
         self.confirm()
-        self.assertFalse(note.exists())
+        # Continuing keeps every existing file; nothing is deleted.
+        self.assertTrue(note.exists())
+        self.assertEqual(note.read_text(encoding="utf-8"), "old\n")
         self.assertEqual(len(self.app.state.workspaces), 1)
 
     def test_mcp_add_discover_connect_delete(self):
@@ -435,13 +441,16 @@ class CommandFlowTests(CanonicalHarness):
         data = load_yaml(self.project / "trismind/config.yaml")
         self.assertEqual(data["integrations"]["github"]["token"], "super-secret")
 
-    def test_question_mark_is_help_and_validate_target_rejected_on_ability(self):
+    def test_question_mark_is_help_and_validate_accepts_targets_everywhere(self):
         result = self.run_cmd("?")
         self.assertTrue(any("project ▸" in line for line in result.details))
         self.enter_ability("general")
+        # A target is valid on a resource page too.
+        result = self.run_cmd("validate skill")
+        self.assertTrue(result.ok, result.details)
         result = self.run_cmd("validate extra")
         self.assertFalse(result.ok)
-        self.assertEqual(result.code, "invalid_input")
+        self.assertEqual(result.code, "invalid_value")
 
     def test_run_exit_confirmation_returns_to_project(self):
         self.run_cmd('run "hello"')
@@ -571,13 +580,19 @@ class DispatchTests(CanonicalHarness):
             other_app.stream.clear()
             rec, result = other_app.canonical.dispatch("workspace")
             other_app.stream.clear()
+            # Workspaces are not bound to a project: ``list`` shows every
+            # workspace on the machine, including the other project's ws_001.
             rec, result = other_app.canonical.dispatch("list")
             self.assertTrue(result.ok)
-            self.assertFalse(any("ws_001" in line for line in result.details))
-            other_app.canonical.dispatch("exit")
-            rec, result = other_app.canonical.dispatch("session")
-            rec, result = other_app.canonical.dispatch("new demo")
-            self.assertFalse(result.ok)
+            self.assertTrue(any("ws_001" in line for line in result.details))
+            # Sessions, by contrast, stay scoped to their own project.
+            rec, sessions = other_app.canonical.dispatch("session")
+            rec, sessions = other_app.canonical.dispatch("list")
+            self.assertTrue(sessions.ok)
+            self.assertFalse(any("sess_" in line for line in sessions.details))
+            # A session may still bind a workspace created by another project.
+            rec, result = other_app.canonical.dispatch("new demo --workspace ws_001")
+            self.assertTrue(result.ok, result.details)
         finally:
             os.chdir(old)
             shutil.rmtree(other, ignore_errors=True)
@@ -816,20 +831,20 @@ class DispatchTests(CanonicalHarness):
             self.run_cmd("knowledge")
             result = self.run_cmd(f"add rust {external}")
             self.assertTrue(result.ok, result.details)
-            self.assertTrue(result.data.get("external", False))
-            self.assertFalse((self.project / "knowledge/rust/guide.md").exists())
-            self.assertTrue((self.project / "knowledge/rust/SOURCE.md").is_file())
+            self.assertFalse((self.project / "knowledge").joinpath("rust").exists())
             entry = load_yaml(self.project / "knowledge/retrieval.yaml")["rust"]
-            self.assertTrue(entry["external"])
             self.assertEqual(entry["path"], str(external.resolve()))
+            self.assertNotIn("external", entry)
             listed = self.run_cmd("list")
-            self.assertTrue(any("rust" in line and "yes" in line for line in listed.details))
+            text = "\n".join(listed.details)
+            self.assertIn("rust", text)
+            self.assertFalse(any(line.strip().startswith("external") for line in listed.details))
+            self.assertIn(str(external.resolve()), text)
             self.assertTrue(self.run_cmd("validate").ok)
             preview = self.run_cmd("preview rust --query ownership")
             self.assertTrue(any("guide.md" in line for line in preview.details))
             self.run_cmd("delete rust")
             self.confirm()
-            self.assertFalse((self.project / "knowledge/rust").exists())
             self.assertTrue((external / "guide.md").is_file())
         finally:
             shutil.rmtree(external, ignore_errors=True)
@@ -869,20 +884,22 @@ class DispatchTests(CanonicalHarness):
         self.run_cmd("new workspace/ws_a")
         result = self.run_cmd("list")
         text = "\n".join(result.details)
-        for token in ("field", "created", "modified", "files", "snapshots", "sessions"):
+        for token in ("path", "created", "modified", "files", "snapshots", "sessions"):
             self.assertIn(token, text)
+        self.assertIn("0 files · 0 B", text)
         self.assertTrue(all(len(line) <= 140 for line in result.details))
         self.run_cmd("exit")
         self.run_cmd("session")
         self.run_cmd("new demo --workspace ws_001")
         result = self.run_cmd("list")
-        self.assertIn("last input", "\n".join(result.details))
+        self.assertIn("last", "\n".join(result.details))
         self.run_cmd("exit")
         self.enter_ability("general")
         result = self.run_cmd("list")
         text = "\n".join(result.details)
-        for token in ("id", "name", "nodes", "description"):
+        for token in ("description", "nodes", "path"):
             self.assertIn(token, text)
+        self.assertIn("1 node · respond", text)
 
     def test_explicit_project_path_opens_existing_project(self):
         root = Path(tempfile.mkdtemp(prefix="devkit-explicit-"))

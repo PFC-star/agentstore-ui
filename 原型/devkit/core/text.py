@@ -132,6 +132,5 @@ def format_table(headers: list, rows: list, *, indent: str = "  ",
         cells = [pad_visible(row[i] if i < len(row) else "", widths[i]) for i in range(cols)]
         return (indent + gap.join(cells)).rstrip()
     lines = [render(headers)]
-    lines.append(indent + gap.join("─" * width for width in widths))
     lines.extend(render(row) for row in data)
     return lines

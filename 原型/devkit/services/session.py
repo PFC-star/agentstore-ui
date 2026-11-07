@@ -60,8 +60,12 @@ def _latest_workspace(workspaces: Store) -> str:
 
 
 def _project_workspaces(layout: ProjectLayout, workspaces: Store) -> Store:
-    return {ws_id: record for ws_id, record in workspaces.items()
-            if belongs_to_project(record, layout)}
+    """Every registered workspace, whichever project created it.
+
+    Workspaces are machine-wide: a session in this project may bind a
+    workspace that another project created.
+    """
+    return dict(workspaces)
 
 
 def _binding_error(ws_id: str, path: Path | None) -> CommandError:

@@ -19,7 +19,6 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -32,7 +31,6 @@ from ..core.paths import (
     workspace_path_allowed,
 )
 from ..core.result import CommandError, ErrorCode
-from .base import belongs_to_project
 
 Store = dict[str, dict[str, Any]]
 Save = Callable[[], None]
@@ -244,12 +242,15 @@ def _snapshot_commit(snap: dict[str, Any]) -> str:
 
 def list_workspaces(layout: ProjectLayout, workspaces: Store,
                     sessions: Store) -> list[dict[str, Any]]:
-    """Return a read-only description of every registered workspace."""
+    """Return a read-only description of every registered workspace.
+
+    Workspaces are not bound to a project: every registered workspace is
+    listed, including ones created from other projects.  Paths are absolute so
+    the output is unambiguous outside the current project.
+    """
     out: list[dict[str, Any]] = []
     for ws_id in sorted(workspaces):
         record = workspaces[ws_id]
-        if not belongs_to_project(record, layout):
-            continue
         path = _workspace_abs(layout, record)
         created = str(record.get("created") or "")
         file_count, size_bytes, newest = _dir_stats(path)
@@ -265,19 +266,24 @@ def list_workspaces(layout: ProjectLayout, workspaces: Store,
         snapshots = [
             {
                 "id": str(snap.get("id", "")),
-                "time": str(snap.get("time") or snap.get("created_at") or ""),
+                "created": str(snap.get("time") or snap.get("created_at") or ""),
                 "message": str(snap.get("message") or ""),
             }
             for snap in _snapshots(record)
         ]
         bound = [
-            {"id": sid, "name": str(info.get("name") or sid)}
+            {
+                "id": sid,
+                "project": str(info.get("project") or ""),
+                "name": str(info.get("name") or sid),
+                "workspace": ws_id,
+            }
             for sid, info in sorted(sessions.items())
             if str(info.get("workspace") or "") == ws_id
         ]
         out.append({
             "id": ws_id,
-            "path": _display(layout, path),
+            "path": str(path),
             "created": created,
             "modified": modified,
             "file_count": file_count,
@@ -294,13 +300,13 @@ def list_workspaces(layout: ProjectLayout, workspaces: Store,
 
 def create_workspace(layout: ProjectLayout, workspaces: Store, save: Save,
                      path: str | os.PathLike[str] | None = None,
-                     clear: bool = False) -> dict[str, Any]:
+                     confirm: bool = False) -> dict[str, Any]:
     """Create (and register) a workspace directory.
 
-    ``path`` is resolved from the project root when relative.  Existing
-    non-empty directories need an explicit ``clear=True``; without it a
-    ``CONFIRM_REQUIRED`` error carries the file count and size so the caller can
-    render a confirmation panel.
+    ``path`` is resolved from the project root when relative.  An existing
+    non-empty directory is used as-is and never modified or cleared; without
+    ``confirm=True`` a ``CONFIRM_REQUIRED`` error carries the file count and
+    size so the caller can render a confirmation panel.
     """
     ws_id = _next_workspace_id(workspaces)
 
@@ -310,11 +316,13 @@ def create_workspace(layout: ProjectLayout, workspaces: Store, save: Save,
         raw = Path(str(path)).expanduser()
         target = resolve(raw if raw.is_absolute() else layout.root / raw, strict=False)
 
-    # The project root and every ancestor of it are off limits.
+    # The project root, every ancestor of it, and the project's source trees
+    # are off limits.
     if not workspace_path_allowed(target, layout.root):
         raise CommandError(
             ErrorCode.FORBIDDEN_PATH,
-            f"workspace path must not be the project root or its ancestor: {target}",
+            "workspace path must not be the project root, an ancestor, or project source: "
+            f"{target}",
             remediation=["choose a subdirectory of the project or a directory outside it"],
         )
 
@@ -340,13 +348,13 @@ def create_workspace(layout: ProjectLayout, workspaces: Store, save: Save,
         _check_writable(target, existing=False)
 
     nonempty = existed and _nonempty(target)
-    if nonempty and not clear:
+    if nonempty and not confirm:
         file_count, size_bytes, _ = _dir_stats(target)
         error = CommandError(
             ErrorCode.CONFIRM_REQUIRED,
             f"{_display(layout, target)} is not empty ({file_count} files, {size_bytes} bytes)",
-            details=["continuing will permanently delete the existing files"],
-            remediation=["clear the directory", "cancel"],
+            details=["continuing will leave the existing files in place"],
+            remediation=["continue", "cancel"],
         )
         # CommandError has no data field; attach the panel payload explicitly.
         error.data = {  # type: ignore[attr-defined]
@@ -356,31 +364,17 @@ def create_workspace(layout: ProjectLayout, workspaces: Store, save: Save,
         }
         raise error
 
-    backup: Path | None = None
     created_target = False
-    preexisting_empty = existed and not nonempty
     try:
-        if nonempty:
-            # Move the whole directory aside; it is restored if anything fails.
-            backup = Path(tempfile.mkdtemp(
-                prefix=f".{target.name}.devkit-backup-",
-                dir=str(target.parent),
-            ))
-            backup.rmdir()
-            os.replace(target, backup)
         if not target.exists():
             target.mkdir(parents=True, exist_ok=True)
             created_target = True
         _init_git(target)
     except BaseException:
         try:
-            if backup is not None:
-                if target.exists():
-                    shutil.rmtree(target, ignore_errors=True)
-                os.replace(backup, target)
-            elif created_target and target.exists():
+            if created_target and target.exists():
                 shutil.rmtree(target, ignore_errors=True)
-            elif preexisting_empty and target.exists():
+            elif existed and not nonempty and target.exists():
                 # The directory was empty before; anything inside now came from
                 # git init, so restore the empty pre-call state.
                 for child in target.iterdir():
@@ -391,9 +385,6 @@ def create_workspace(layout: ProjectLayout, workspaces: Store, save: Save,
         except OSError:
             pass
         raise
-    else:
-        if backup is not None:
-            shutil.rmtree(backup, ignore_errors=True)
 
     now = time.strftime(_TIME_FORMAT)
     record = {

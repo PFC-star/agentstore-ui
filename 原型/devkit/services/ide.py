@@ -30,7 +30,7 @@ from ..core.result import CommandError, ErrorCode
 
 # Ordered as the spec lists them; order is also the "first installed" fallback.
 SUPPORTED_IDES: tuple[tuple[str, str], ...] = (
-    ("code", "VS Code"),
+    ("code", "Visual Studio Code"),
     ("cursor", "Cursor"),
     ("zed", "Zed"),
     ("subl", "Sublime Text"),

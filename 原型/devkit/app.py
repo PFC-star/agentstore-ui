@@ -1330,7 +1330,8 @@ class DevKitApp:
         width = max(1, size.columns)
         height = max(1, size.lines)
         normal = self.state.edit_mode == "NORMAL"
-        top_lines = []  # Topbar 已删；顶部区域完全让给 content viewport
+        # 常驻 Topbar：logo + 产品名 + 项目 + 账号/在线状态（宽度不够时自动省略尾部字段）
+        top_lines = physical_lines(render_topbar(self.state, width=width))
         content_lines, message_ranges = self.stream.render_rows(
             cursor_msg_idx=self.cursor_msg_idx,
             normal_mode=normal,
@@ -1374,8 +1375,9 @@ class DevKitApp:
         input_frame_top = [sep]
         input_frame_bottom = [sep]
         if self.state.current_project:
+            hint = "↑↓ history · Tab complete · Ctrl+D exit"
             input_frame_bottom.append(
-                f"{Color.cyan()}{Style.BOLD}{self.state.current_project}{Style.RESET}"
+                f"  {Style.DIM}{hint}{Style.RESET}"
             )
         bottom_lines, input_index = compose_footer(
             run_status,

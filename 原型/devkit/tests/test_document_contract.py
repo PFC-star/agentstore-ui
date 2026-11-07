@@ -83,7 +83,7 @@ class DocumentContractTests(unittest.TestCase):
             self.app._handle_pending_picker_key(le.KEY_DOWN)
         self.assertEqual(len(self.app.stream.messages), before)
         footer = strip_ansi("\n".join(self.app._picker_footer_lines(100)))
-        self.assertIn("Select Ability", footer)
+        self.assertIn("Select ability", footer)
         self.assertNotIn("project ▸", footer)
         with self.quiet():
             self.app._handle_pending_picker_key(le.KEY_ESC)

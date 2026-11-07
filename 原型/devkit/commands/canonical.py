@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from ..core.layout import ProjectLayout, ResourceRecord
+from ..core import validate_cache
 from ..core.paths import display_path, find_named_files, is_relative_to, resolve
 from ..core.result import CommandError, ErrorCode, OperationResult
 from ..core.spec import (
@@ -42,6 +43,73 @@ from ..services import workspace as workspace_service
 from ..services.auth import PrototypeAuth
 from ..services.base import ProjectService, belongs_to_project
 from ..style import Color, Style, visible_width
+
+
+_IDE_SOURCES = {
+    "project": "project setting",
+    "visual": "VISUAL",
+    "editor": "EDITOR",
+    "running": "detected",
+    "installed": "detected",
+    "none": "detected",
+}
+
+
+VALIDATE_TARGETS = (
+    "config", "policy", "prompt", "knowledge", "skill", "tool", "ability", "test",
+)
+
+
+def _is_known_target(target: str) -> bool:
+    base = target.split(".", 1)[0]
+    return base in VALIDATE_TARGETS
+
+
+def _entry_node(record: Any) -> str:
+    """The Node that ``ability.yaml`` marks as the entry point.
+
+    The Ability declares it as an ``entry`` field; a Node's own ``node.yaml``
+    may also carry ``entry: true``.  Everything else is not an entry Node.
+    """
+    data = getattr(record, "data", {}) or {}
+    entry = data.get("entry")
+    if isinstance(entry, str) and entry.strip():
+        return entry.strip()
+    return ""
+
+
+def _declared_nodes(record: Any) -> set[str]:
+    """Node names declared in ``ability.yaml`` (list of names or of mappings)."""
+    values = getattr(record, "data", {}).get("nodes") or []
+    out: set[str] = set()
+    if not isinstance(values, list):
+        return out
+    for item in values:
+        if isinstance(item, str):
+            out.add(item)
+        elif isinstance(item, dict):
+            name = item.get("id") or item.get("name")
+            if name:
+                out.add(str(name))
+    return out
+
+
+def _ide_source(value: Any) -> str:
+    """Map the internal source key to the wording the docs promise."""
+    return _IDE_SOURCES.get(str(value or "").lower(), str(value or ""))
+
+
+def _plain(value: Any) -> str:
+    """Render a scalar for list/get output without Python's ``repr`` quoting."""
+    if value is None:
+        return "-"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (list, tuple)):
+        return ", ".join(_plain(item) for item in value) or "-"
+    if isinstance(value, dict):
+        return ", ".join(f"{key}: {_plain(item)}" for key, item in value.items()) or "-"
+    return str(value)
 
 
 # ---------------------------------------------------------------------------
@@ -76,7 +144,10 @@ class Panel:
     index: int = 0
     prompt: str = ""
     masked: bool = False
+    required: bool = False
     buffer: str = ""
+    cursor: int = 0
+    error: str = ""
     impact: list[str] = field(default_factory=list)
     data: dict[str, Any] = field(default_factory=dict)
     on_submit: Optional[Callable[[Any], Optional[OperationResult]]] = None
@@ -462,7 +533,8 @@ class CanonicalCommands:
     # ------------------------------------------------------------------
     def _open_panel(self, panel: Panel) -> OperationResult:
         self.panel = panel
-        return OperationResult.info(panel.title)
+        # The panel renders its own title; don't echo it into the transcript.
+        return OperationResult.info("")
 
     def close_panel(self) -> None:
         self.panel = None
@@ -474,44 +546,94 @@ class CanonicalCommands:
             return ""
         return text if len(text) <= width else text[: max(1, width - 1)] + "…"
 
+    @staticmethod
+    def _fit_width(text: str, width: int) -> str:
+        """Truncate by *display* width so CJK text never breaks a box border."""
+        text = str(text)
+        if width <= 0:
+            return ""
+        if visible_width(text) <= width:
+            return text
+        out = ""
+        for char in text:
+            if visible_width(out + char) > width - 1:
+                break
+            out += char
+        return out + "…"
+
+    CURSOR_BLOCK = "\033[7m \033[0m"
+
+    def _input_row(self, panel: Panel, inner: int) -> str:
+        """The panel's own input line, with a visible block cursor at the caret."""
+        text = "*" * len(panel.buffer) if panel.masked else panel.buffer
+        budget = max(4, inner - 4)
+        if visible_width(text) > budget:
+            # Keep the end of the text visible, like a scrolling text field.
+            while text and visible_width(text) > budget - 1:
+                text = text[1:]
+            text = "…" + text
+            caret = len(text)
+        else:
+            caret = max(0, min(panel.cursor, len(text)))
+        before, after = text[:caret], text[caret:]
+        return f"  {Color.blue()}{Style.BOLD}▏{Style.RESET}{before}{self.CURSOR_BLOCK}{after}"
+
     def panel_lines(self, width: int) -> list[str]:
         panel = self.panel
         if panel is None:
             return []
-        budget = max(12, width - 4)
-        lines = [f"{Color.cyan()}{Style.BOLD}{self._fit(panel.title, budget)}{Style.RESET}"]
-        for line in panel.impact[:5]:
-            lines.append(f"  {Style.DIM}{self._fit(line, budget)}{Style.RESET}")
+        inner = max(12, min(width - 6, 74))
+        rows: list[str] = []
+        for line in panel.impact[:6]:
+            rows.append(f"{Style.DIM}{self._fit_width(line, inner)}{Style.RESET}")
+        if panel.impact:
+            rows.append(f"{Color.gray()}{'─' * inner}{Style.RESET}")
         if panel.kind in ("select", "confirm"):
             total = len(panel.options)
-            rows = 6
+            limit = 6
             index = max(0, min(panel.index, max(0, total - 1)))
-            if total <= rows:
+            if total <= limit:
                 start = 0
             else:
-                start = max(0, min(index - rows // 2, total - rows))
-            end = min(total, start + rows)
+                start = max(0, min(index - limit // 2, total - limit))
+            end = min(total, start + limit)
             if start > 0:
-                lines.append(f"  {Style.DIM}↑ {start} more…{Style.RESET}")
+                rows.append(f"{Style.DIM}↑ {start} more…{Style.RESET}")
             for pos in range(start, end):
                 label, description, _value = panel.options[pos]
                 marker = "●" if pos == index else "○"
                 color = Color.green() if pos == index else Style.DIM
-                label = self._fit(label, max(8, budget // 2))
-                desc_budget = max(4, budget - len(label) - 3)
+                label = self._fit_width(label, max(8, inner // 2))
+                desc_budget = max(4, inner - visible_width(label) - 3)
                 plain = f"{marker} {label}"
                 if description:
-                    plain += f"  {self._fit(description, desc_budget)}"
-                lines.append(f"  {color}{self._fit(plain, budget)}{Style.RESET}")
+                    plain += f"  {self._fit_width(description, desc_budget)}"
+                rows.append(f"{color}{self._fit_width(plain, inner)}{Style.RESET}")
             if end < total:
-                lines.append(f"  {Style.DIM}↓ {total - end} more…{Style.RESET}")
+                rows.append(f"{Style.DIM}↓ {total - end} more…{Style.RESET}")
             hint = "↑↓ select · Enter confirm · Esc cancel"
         else:
-            shown = "*" * min(len(panel.buffer), 40) if panel.masked else self._fit(panel.buffer, budget)
-            lines.append(f"  {Style.DIM}{self._fit(panel.prompt, budget)}{Style.RESET}  {shown}")
+            rows.append(f"{Style.DIM}{self._fit_width(panel.prompt, inner)}{Style.RESET}")
+            rows.append(self._input_row(panel, inner))
+            if panel.error:
+                rows.append(f"{Color.red()}{self._fit_width(panel.error, inner)}{Style.RESET}")
             hint = "Enter confirm · Esc cancel"
-        lines.append(f"  {Style.DIM}{hint}{Style.RESET}")
-        return lines
+        rows.append(f"{Color.gray()}{'─' * inner}{Style.RESET}")
+        rows.append(f"{Style.DIM}{self._fit_width(hint, inner)}{Style.RESET}")
+
+        lead = "  "
+        title = self._fit_width(panel.title, max(8, inner - 8))
+        label = f" {Color.cyan()}{Style.BOLD}{title}{Style.RESET} " if title else ""
+        prefix = f"{Color.gray()}┌─{Style.RESET}{label}"
+        dashes = max(0, inner + 3 - visible_width(prefix))
+        top = f"{prefix}{Color.gray()}{'─' * dashes}┐{Style.RESET}"
+        bottom = f"{Color.gray()}└" + "─" * (inner + 2) + f"┘{Style.RESET}"
+        out = [f"{lead}{top}"]
+        for row in rows:
+            pad = " " * max(0, inner - visible_width(row))
+            out.append(f"{lead}{Color.gray()}│{Style.RESET} {row}{pad} {Color.gray()}│{Style.RESET}")
+        out.append(f"{lead}{bottom}")
+        return out
 
     def panel_key(self, key: str) -> Optional[OperationResult]:
         panel = self.panel
@@ -541,22 +663,29 @@ class CanonicalCommands:
         # input panel
         if key in (le.KEY_BACKSPACE, "\x7f", "\b"):
             panel.buffer = panel.buffer[:-1]
+            panel.cursor = len(panel.buffer)
+            panel.error = ""
             return None
         if key in (le.KEY_ENTER, "\n"):
             value = panel.buffer
+            if panel.required and not value.strip():
+                panel.error = "This field is required."
+                return None
             self.panel = None
             if panel.on_submit:
                 return panel.on_submit(value)
             return None
         if isinstance(key, str) and len(key) == 1 and key.isprintable():
             panel.buffer += key
+            panel.cursor = len(panel.buffer)
         return None
 
     def _input(self, title: str, prompt: str, on_submit: Callable[[str], Optional[OperationResult]],
-               *, masked: bool = False, data: Optional[dict[str, Any]] = None) -> OperationResult:
+               *, masked: bool = False, required: bool = False,
+               data: Optional[dict[str, Any]] = None) -> OperationResult:
         return self._open_panel(Panel(
             title=title, stage="input", kind="input", prompt=prompt,
-            masked=masked, data=dict(data or {}), on_submit=on_submit,
+            masked=masked, required=required, data=dict(data or {}), on_submit=on_submit,
         ))
 
     def _choose(self, title: str, options: list[tuple[str, str, Any]],
@@ -569,7 +698,8 @@ class CanonicalCommands:
         ))
 
     def _confirm(self, title: str, lines: list[str], confirm_label: str,
-                 on_confirm: Callable[[], Optional[OperationResult]]) -> OperationResult:
+                 on_confirm: Callable[[], Optional[OperationResult]],
+                 *, hint: str = "this cannot be undone") -> OperationResult:
         def submit(value: Any) -> Optional[OperationResult]:
             if value == "confirm":
                 return on_confirm()
@@ -578,7 +708,7 @@ class CanonicalCommands:
         return self._open_panel(Panel(
             title=title, stage="confirm", kind="confirm",
             options=[("Cancel", "leave everything unchanged", "cancel"),
-                     (confirm_label, "this cannot be undone", "confirm")],
+                     (confirm_label, hint, "confirm")],
             impact=lines, on_submit=submit, on_cancel=lambda: OperationResult.cancelled(),
         ))
 
@@ -595,7 +725,10 @@ class CanonicalCommands:
                 suggested.append((item, ""))
             handler.error(result.message, "", suggested or None)
             for detail in result.details:
-                handler.msg(f"  {Style.DIM}{detail}{Style.RESET}")
+                if detail.startswith("❎"):
+                    handler.msg(f"  {Color.red()}{detail}{Style.RESET}")
+                else:
+                    handler.msg(f"  {Style.DIM}{detail}{Style.RESET}")
             handler.msg("")
             return
         if result.severity == "success":
@@ -609,84 +742,236 @@ class CanonicalCommands:
             if result.message:
                 handler.info(result.message)
             for detail in result.details:
-                handler.msg(f"    {detail}")
+                if detail.startswith("✅"):
+                    handler.msg(f"    {Color.green()}{detail}{Style.RESET}")
+                elif detail.startswith("❎"):
+                    handler.msg(f"    {Color.red()}{detail}{Style.RESET}")
+                else:
+                    handler.msg(f"    {detail}")
             if result.message or result.details:
                 handler.msg("")
     @staticmethod
     def _report_result(report: ValidationReport, title: str = "",
                        layout: Optional[ProjectLayout] = None,
                        scope: str = "") -> OperationResult:
-        lines = []
-        for issue in report.issues:
-            lines.append(f"❎ {issue.as_line()}")
+        lines: list[str] = []
         if title:
-            lines.insert(0, title)
-        summary = report.summary()
+            lines.append(title)
         if report.ok:
             if layout is not None:
                 lines.extend(CanonicalCommands._success_tree(layout, scope or report.scope))
-            return OperationResult.success(
-                f"validation successful · {summary}",
-                details=lines,
-            )
+        else:
+            lines.extend(CanonicalCommands._issue_tree(report))
+        lines.append("")
+        lines.extend(CanonicalCommands._summary_block(report))
+        message = "validation successful" if report.ok else "validation error"
+        if report.ok:
+            return OperationResult.success(message, details=lines)
         return OperationResult.failure(
-            ErrorCode.VALIDATION_FAILED,
-            f"validation error · {summary}",
-            details=lines,
+            ErrorCode.VALIDATION_FAILED, message, details=lines,
         )
 
     @staticmethod
-    def _success_tree(layout: ProjectLayout, scope: str) -> list[str]:
-        """A compact ✅ tree for a successful validation run."""
-        if scope in ("project", ""):
-            lines = [
-                "✅ trismind/config.yaml",
-                "✅ trismind/policy.yaml",
-                "✅ prompts/system.md",
-            ]
+    def _summary_block(report: ValidationReport) -> list[str]:
+        return [
+            "summary",
+            f"  checked      {report.checks}",
+            f"  successful   {report.checks - report.error_count}",
+            f"  error        {report.error_count}",
+            f"  status       {'successful' if report.ok else 'error'}",
+        ]
+
+    FIX_HINTS = {
+        "missing_file": "create the file at the expected path",
+        "missing_field": "add the field and give it a value",
+        "invalid_type": "use the type the field expects",
+        "invalid_value": "pick one of the allowed values",
+        "invalid_syntax": "fix the syntax at the reported line",
+        "invalid_path": "point the path inside the project",
+        "duplicate_name": "rename one of the two conflicting items",
+        "unresolved_reference": "create the missing object, or remove the reference",
+        "load_error": "fix the import or configuration error, then validate again",
+    }
+
+    @staticmethod
+    def _issue_tree(report: ValidationReport) -> list[str]:
+        """Group issues by scope, then file, and print locators per issue."""
+        groups: dict[str, dict[str, list[ValidationIssue]]] = {}
+        for issue in report.issues:
+            group = CanonicalCommands._issue_group(issue.path)
+            groups.setdefault(group, {}).setdefault(issue.path, []).append(issue)
+        lines: list[str] = []
+        for group, files in groups.items():
+            if lines:
+                lines.append("")
+            lines.append(group)
+            for path, issues in files.items():
+                for issue in issues:
+                    lines.append(f"  ❎ {issue.message or issue.code}")
+                    lines.append(f"     error     {issue.code}")
+                    if issue.message:
+                        lines.append(f"     message   {issue.message}")
+                    lines.append(f"     file      {path}")
+                    if issue.line:
+                        lines.append(f"     line      {issue.line}")
+                    if issue.field:
+                        lines.append(f"     field     {issue.field}")
+                    fix = CanonicalCommands.FIX_HINTS.get(issue.code)
+                    if fix:
+                        lines.append(f"     fix       {fix}")
+        return lines
+
+    @staticmethod
+    def _issue_group(path: str) -> str:
+        parts = Path(path).as_posix().split("/")
+        if "abilities" in parts:
+            index = parts.index("abilities")
+            ability = parts[index + 1] if len(parts) > index + 1 else "?"
+            if "nodes" in parts[index:]:
+                node_index = parts.index("nodes", index)
+                node = parts[node_index + 1] if len(parts) > node_index + 1 else "?"
+                return f"ability · {ability} / node · {node}"
+            return f"ability · {ability}"
+        if parts and parts[0] == "skills":
+            return f"skill · {parts[1]}" if len(parts) > 1 else "skill"
+        if parts[:2] == ["tools", "local"]:
+            return f"tool · {parts[2]}" if len(parts) > 2 else "tool"
+        if parts[:2] == ["tools", "mcp"]:
+            return f"mcp · {parts[2]}" if len(parts) > 2 else "mcp"
+        if parts and parts[0] == "knowledge":
+            return f"knowledge · {parts[1]}" if len(parts) > 1 else "knowledge"
+        if parts and parts[0] == "test":
+            return f"test · {parts[1].replace('.test.yaml', '')}" if len(parts) > 1 else "test"
+        if parts and parts[0] == "trismind":
+            return "project" if Path(path).name == "config.yaml" else "policy"
+        if parts and parts[0] == "prompts":
+            return "prompt"
+        return "project"
+
+    @staticmethod
+    def _collection_tree(layout: ProjectLayout, scope: str) -> list[str]:
+        """The ✅ tree for a whole resource type (``validate skill`` etc.)."""
+        if scope == "ability":
+            out: list[str] = []
             for ability_id in layout.ability_ids():
-                record = layout.load_ability(ability_id)
-                nodes = layout.node_ids(ability_id)
-                lines.append(f"✅ Ability({ability_id})  {record.name}  nodes={len(nodes)}")
-                for node_id in nodes:
-                    lines.append(f"    ✅ Node({node_id})")
+                if out:
+                    out.append("")
+                out.append(f"ability · {ability_id}")
+                out.append(f"  ✅ abilities/{ability_id}/ability.yaml")
+                out.append(f"  ✅ abilities/{ability_id}/ability.md")
+                for node_id in layout.node_ids(ability_id):
+                    out.append(f"  ✅ abilities/{ability_id}/nodes/{node_id}")
+            return out or ["(none)"]
+        if scope == "skill":
+            return CanonicalCommands._tree_entries(
+                "skill", layout.skill_names(), lambda n: f"skills/{n}/SKILL.md")
+        if scope == "tool":
+            out = CanonicalCommands._tree_entries(
+                "tool", layout.tool_names(), lambda n: f"tools/local/{n}/tool.py")
+            mcp = CanonicalCommands._tree_entries(
+                "mcp", layout.mcp_names(), lambda n: f"tools/mcp/{n}/config.yaml")
+            if out and mcp:
+                out.append("")
+            return out + mcp or ["(none)"]
+        if scope == "mcp":
+            return CanonicalCommands._tree_entries(
+                "mcp", layout.mcp_names(), lambda n: f"tools/mcp/{n}/config.yaml") or ["(none)"]
+        if scope == "knowledge":
+            return CanonicalCommands._tree_entries(
+                "knowledge", layout.knowledge_names(), lambda n: f"knowledge/{n}/") or ["(none)"]
+        if scope == "test":
+            return CanonicalCommands._tree_entries(
+                "test", layout.test_case_ids(), lambda n: f"test/{n}.test.yaml") or ["(none)"]
+        return [f"✅ {scope}"]
+
+    @staticmethod
+    def _tree_entries(label: str, names: list[str], path_of) -> list[str]:
+        out: list[str] = []
+        for name in names:
+            if out:
+                out.append("")
+            out.append(f"{label} · {name}")
+            out.append(f"  ✅ {path_of(name)}")
+        return out
+
+    @staticmethod
+    def _success_tree(layout: ProjectLayout, scope: str) -> list[str]:
+        """A compact, grouped ✅ tree for a successful validation run."""
+        def file_line(path: str) -> str:
+            return f"  ✅ {path}"
+
+        if scope in ("project", ""):
+            lines = ["project", file_line("trismind/config.yaml"),
+                     file_line("trismind/policy.yaml"), file_line("prompts/system.md")]
+            for ability_id in layout.ability_ids():
+                lines.append("")
+                lines.append(f"ability · {ability_id}")
+                lines.append(file_line(f"abilities/{ability_id}/ability.yaml"))
+                lines.append(file_line(f"abilities/{ability_id}/ability.md"))
+                for node_id in layout.node_ids(ability_id):
+                    lines.append("")
+                    lines.append(f"  node · {node_id}")
+                    lines.append(f"    ✅ node.yaml")
+                    lines.append(f"    ✅ prompt.md")
+                    lines.append(f"    ✅ description.md")
             groups = [
-                ("skills", layout.skill_names()),
-                ("tools/local", layout.tool_names()),
-                ("tools/mcp", layout.mcp_names()),
-                ("knowledge", layout.knowledge_names()),
-                ("test", layout.test_case_ids()),
+                ("skill", "skills", layout.skill_names(), "SKILL.md"),
+                ("tool", "tools/local", layout.tool_names(), "tool.py"),
+                ("mcp", "tools/mcp", layout.mcp_names(), "config.yaml"),
+                ("knowledge", "knowledge", layout.knowledge_names(), ""),
+                ("test", "test", layout.test_case_ids(), ""),
             ]
-            for label, names in groups:
+            for label, base, names, leaf in groups:
                 for name in names:
-                    lines.append(f"✅ {label}/{name}")
+                    lines.append("")
+                    lines.append(f"{label} · {name}")
+                    if leaf:
+                        lines.append(file_line(f"{base}/{name}/{leaf}"))
+                    elif label == "test":
+                        lines.append(file_line(f"test/{name}.test.yaml"))
+                    else:
+                        lines.append(file_line(f"{base}/{name}/"))
             return lines
+        if scope in ("ability", "skill", "tool", "mcp", "knowledge", "test"):
+            return CanonicalCommands._collection_tree(layout, scope)
         if scope.startswith("ability.") and ".node." in scope:
-            return [f"✅ {scope}"]
+            _, ability_id, _, node_id = scope.split(".", 3)
+            return [f"ability · {ability_id}", f"  node · {node_id}",
+                    "    ✅ node.yaml", "    ✅ prompt.md", "    ✅ description.md"]
         if scope.startswith("ability."):
             ability_id = scope.split(".", 1)[1]
-            lines = [f"✅ abilities/{ability_id}/ability.yaml",
-                     f"✅ abilities/{ability_id}/ability.md"]
+            lines = [f"ability · {ability_id}",
+                     file_line(f"abilities/{ability_id}/ability.yaml"),
+                     file_line(f"abilities/{ability_id}/ability.md")]
             for node_id in layout.node_ids(ability_id):
-                lines.append(f"✅ abilities/{ability_id}/nodes/{node_id}")
+                lines.append("")
+                lines.append(f"node · {node_id}")
+                lines.append("  ✅ node.yaml")
+                lines.append("  ✅ prompt.md")
+                lines.append("  ✅ description.md")
             return lines
         if scope.startswith("skill."):
-            return [f"✅ skills/{scope.split('.', 1)[1]}/SKILL.md"]
+            return [f"skill · {scope.split('.', 1)[1]}",
+                    file_line(f"skills/{scope.split('.', 1)[1]}/SKILL.md")]
         if scope.startswith("tool."):
             name = scope.split(".", 1)[1]
-            return [f"✅ tools/local/{name}/tool.py", f"✅ tools/local/{name}/README.md"]
+            return [f"tool · {name}", file_line(f"tools/local/{name}/tool.py"),
+                    file_line(f"tools/local/{name}/README.md")]
         if scope.startswith("mcp."):
-            return [f"✅ tools/mcp/{scope.split('.', 1)[1]}/config.yaml"]
+            name = scope.split(".", 1)[1]
+            return [f"mcp · {name}", file_line(f"tools/mcp/{name}/config.yaml")]
         if scope.startswith("knowledge."):
-            return [f"✅ knowledge/{scope.split('.', 1)[1]}/"]
+            name = scope.split(".", 1)[1]
+            return [f"knowledge · {name}", file_line(f"knowledge/{name}/")]
         if scope.startswith("test."):
-            return [f"✅ test/{scope.split('.', 1)[1]}.test.yaml"]
+            name = scope.split(".", 1)[1]
+            return [f"test · {name}", file_line(f"test/{name}.test.yaml")]
         if scope == "policy":
-            return ["✅ trismind/policy.yaml"]
+            return ["project", file_line("trismind/policy.yaml")]
         if scope == "config":
-            return ["✅ trismind/config.yaml"]
+            return ["project", file_line("trismind/config.yaml")]
         if scope == "prompt":
-            return ["✅ prompts/system.md"]
+            return ["prompt", file_line("prompts/system.md")]
         return [f"✅ {scope}"]
 
     # ==================================================================
@@ -700,7 +985,6 @@ class CanonicalCommands:
         if self.state.logged_in and self.state.account:
             return OperationResult.info(f"already logged in as {self.state.account}")
         challenge = self.auth.begin()
-        opened = "opening" if challenge.opened else "open this link manually"
         try:
             session = self.auth.wait(challenge)
         except CommandError as exc:
@@ -708,10 +992,13 @@ class CanonicalCommands:
         self.state.logged_in = True
         self.state.account = session.account
         self.state.save()
+        if challenge.opened:
+            details = [f"opening   {challenge.url}", "waiting for browser..."]
+        else:
+            details = [f"open this link in a browser: {challenge.url}",
+                       "waiting for browser..."]
         return OperationResult.success(
-            f"successfully logged in as {session.account}",
-            details=[f"url {challenge.url}", f"{opened}", "waiting for browser...",
-                     "auth adapter: prototype sandbox"],
+            f"successfully logged in as {session.account}", details=details,
         )
 
     def logout(self, parsed: ParsedCommand) -> OperationResult:
@@ -749,7 +1036,9 @@ class CanonicalCommands:
         options = []
         for ability_id in abilities:
             record = layout.load_ability(ability_id)
-            options.append((ability_id, record.name, ability_id))
+            nodes = layout.node_ids(ability_id)
+            suffix = f"{len(nodes)} node" if len(nodes) == 1 else f"{len(nodes)} nodes"
+            options.append((ability_id, f"{record.name}  {suffix}", ability_id))
         options.append(("New Ability", "create a new Ability", "new"))
 
         def selected(value: Any) -> Optional[OperationResult]:
@@ -764,7 +1053,7 @@ class CanonicalCommands:
                 [("New Ability", "create the first Ability", "new")],
                 selected,
             )
-        return self._choose("Select Ability", options, selected)
+        return self._choose("Select ability", options, selected)
 
     def _create_ability(self, ability_id: str) -> Optional[OperationResult]:
         try:
@@ -777,9 +1066,9 @@ class CanonicalCommands:
         else:
             self._push(Scope(SCOPE_ABILITY, record.id))
         return OperationResult.success(
-            f"created Ability({record.id})",
-            details=[f"path {display_path(record.path.parent, layout.root)}",
-                     "files ability.yaml, ability.md, nodes/"],
+            f"created ability {record.id}",
+            details=[f"path   {display_path(record.path.parent, layout.root)}/",
+                     "files  ability.yaml · ability.md"],
         )
 
     def enter_skill(self, parsed: ParsedCommand) -> OperationResult:
@@ -830,53 +1119,145 @@ class CanonicalCommands:
     def validate(self, parsed: ParsedCommand) -> OperationResult:
         try:
             layout = self._validate_layout()
-            target = str(parsed.get("target") or "") if self.scope.kind == SCOPE_PROJECT else ""
-            if self.scope.kind != SCOPE_PROJECT:
-                target = str(parsed.get("target") or "")
-                if target and self.scope.kind in (
-                    SCOPE_ABILITY, SCOPE_NODE, SCOPE_PROMPT, SCOPE_POLICY, SCOPE_CONFIG,
-                ):
-                    return OperationResult.failure(
-                        ErrorCode.INVALID_INPUT,
-                        "validate takes no target on this page; the current object is fixed",
-                    )
-                object_id = target or self.scope.object_id
-                report = validate_scope(
-                    layout, self.scope.kind, object_id, self.scope.ability_id
-                )
-            elif target:
-                if target.startswith(("node", "workflow", "mcp")):
+            target = str(parsed.get("target") or "")
+            if target:
+                # A target works at every prompt, including resource pages.
+                # On a collection page a bare name means that resource.
+                if (not _is_known_target(target) and "." not in target
+                        and self.scope.kind in (SCOPE_SKILL, SCOPE_TOOL, SCOPE_KNOWLEDGE)):
+                    target = f"{self.scope.kind}.{target}"
+                if not _is_known_target(target):
                     return OperationResult.failure(
                         ErrorCode.INVALID_VALUE,
-                        f"{target} is not a project-level validation target",
-                        remediation=["ability.<id>", "tool.<name>", "skill.<name>"],
+                        f"unknown validation target: {target}",
+                        details=[f"available: {', '.join(VALIDATE_TARGETS)}"],
                     )
                 report = validate_target(layout, target)
-            else:
-                report = validate_project(layout)
+                return self._report_result(report, layout=layout, scope=report.scope)
+            if self.scope.kind == SCOPE_PROJECT:
+                return self._validate_project_cached(layout)
+            report = validate_scope(
+                layout, self.scope.kind, self.scope.object_id, self.scope.ability_id
+            )
             return self._report_result(report, layout=layout, scope=report.scope)
         except CommandError as exc:
             return exc.as_result()
 
+    def _validate_project_cached(self, layout: ProjectLayout) -> OperationResult:
+        """Validate the whole project, reusing the last run when nothing changed."""
+        current = validate_cache.fingerprint(layout)
+        previous = validate_cache.load(layout)
+        changed, reused = validate_cache.compare(previous, current)
+        summary = (previous or {}).get("summary") if previous else None
+        if reused and not changed and isinstance(summary, dict):
+            ok = str(summary.get("status")) == "successful"
+            lines: list[str] = ["no changes since last validate"]
+            if ok:
+                lines.append("")
+                lines.extend(self._success_tree(layout, "project"))
+            lines.append("")
+            lines.extend(self._summary_block_values(summary))
+            return OperationResult(
+                ok=ok,
+                severity="success" if ok else "error",
+                message="validation successful" if ok else "validation error",
+                details=lines,
+            )
+        header: list[str] = []
+        if previous:
+            header = [f"changed since last validate   {self._count(changed, 'file')}",
+                      f"reused without re-checking   {self._count(reused, 'file')}",
+                      ""]
+        report = validate_project(layout)
+        result = self._report_result(report, layout=layout, scope="project")
+        if header:
+            result.details[0:0] = header
+        validate_cache.store(layout, current, {
+            "checked": report.checks,
+            "successful": report.checks - report.error_count,
+            "error": report.error_count,
+            "status": "successful" if report.ok else "error",
+        })
+        return result
+
+    @staticmethod
+    def _summary_block_values(summary: dict[str, Any]) -> list[str]:
+        return [
+            "summary",
+            f"  checked      {summary.get('checked', 0)}",
+            f"  successful   {summary.get('successful', 0)}",
+            f"  error        {summary.get('error', 0)}",
+            f"  status       {summary.get('status', 'successful')}",
+        ]
+
     def build(self, parsed: ParsedCommand) -> OperationResult:
         try:
             layout = self._validate_layout()
-            self.app.handler.info("building · validating then packaging")
+            validation = self._validate_for_build(layout)
+            if not validation.ok:
+                return OperationResult.failure(
+                    ErrorCode.VALIDATION_FAILED,
+                    "build stopped · validation failed",
+                    details=validation.details + [
+                        "",
+                        "fix the errors above, then run `build` again",
+                    ],
+                )
             result = build_service.build(layout)
         except CommandError as exc:
             return exc.as_result()
         counts = result.get("counts", {})
-        return OperationResult.success(
-            "build successful",
-            details=[
-                f"validation   {result.get('validation')}",
-                "resources    " + " · ".join(f"{k} {v}" for k, v in counts.items()),
-                f"manifest     {result['manifest']}",
-                f"package      {result['package']}",
-                f"version      {result['version']}",
-            ],
-            data=result,
-        )
+        tools = int(counts.get("tools", 0))
+        mcp = int(counts.get("mcp", 0))
+        details = list(validation.details)
+        details.extend([
+            "",
+            "build",
+            f"  version    {result['version']}",
+            f"  abilities  {counts.get('abilities', 0)}",
+            f"  nodes      {counts.get('nodes', 0)}",
+            f"  skills     {counts.get('skills', 0)}",
+            f"  tools      {tools} local · {mcp} MCP",
+            f"  knowledge  {counts.get('knowledge', 0)}",
+            f"  prompts    {counts.get('prompts', 0)}",
+            f"  tests      {counts.get('tests', 0)}",
+            "",
+            "output",
+            f"  manifest   {result['manifest']}",
+            f"  package    {result['package']}",
+            f"  size       {self._human_size(result.get('package_size') or 0)}",
+            "",
+            "status      successful",
+        ])
+        return OperationResult.success("build successful", details=details, data=result)
+
+    def _validate_for_build(self, layout: ProjectLayout) -> OperationResult:
+        """The ``validate`` section printed at the top of ``build``."""
+        current = validate_cache.fingerprint(layout)
+        previous = validate_cache.load(layout)
+        changed, reused = validate_cache.compare(previous, current)
+        summary = (previous or {}).get("summary") if previous else None
+        if reused and not changed and isinstance(summary, dict) and summary.get("status") == "successful":
+            lines = ["validate", "  no changes since last successful validate",
+                     f"  status  {summary.get('status', 'successful')}"]
+            return OperationResult.success("validate successful", details=lines)
+        report = validate_project(layout)
+        validate_cache.store(layout, current, {
+            "checked": report.checks,
+            "successful": report.checks - report.error_count,
+            "error": report.error_count,
+            "status": "successful" if report.ok else "error",
+        })
+        if not report.ok:
+            lines = ["validate", f"  status  error", ""]
+            lines.extend(self._issue_tree(report))
+            lines.append("")
+            lines.extend(self._summary_block(report))
+            return OperationResult.failure(ErrorCode.VALIDATION_FAILED,
+                                           "validate failed", details=lines)
+        lines = ["validate", "  status  successful", ""]
+        lines.extend(self._summary_block(report))
+        return OperationResult.success("validate successful", details=lines)
 
     def submit(self, parsed: ParsedCommand) -> OperationResult:
         try:
@@ -889,7 +1270,50 @@ class CanonicalCommands:
                     ErrorCode.INVALID_INPUT,
                     "--bump and --version are mutually exclusive",
                 )
-            self.app.handler.info("submitting · validating, packaging, preflight, upload")
+            stages: list[str] = []
+
+            validation = self._validate_for_build(layout)
+            stages.extend(validation.details)
+            if not validation.ok:
+                return OperationResult.failure(
+                    ErrorCode.VALIDATION_FAILED,
+                    "submit stopped · nothing was uploaded",
+                    details=stages + ["", "fix the errors above, then run `submit` again"],
+                )
+
+            config = load_yaml(layout.config_path, default={}) or {}
+            metadata = config.get("metadata") if isinstance(config, dict) else {}
+            current = str((metadata or {}).get("version") or "0.1.0")
+            new_version = version or submit_service.bump_version(
+                current, bump or "patch"
+            )
+            try:
+                submit_service.version_tuple(new_version)
+            except CommandError as exc:
+                return exc.as_result()
+
+            artifacts = build_service.prepare_build(layout)
+            stages.extend([
+                "",
+                "build",
+                f"  version  {new_version}",
+                f"  package  {layout.builds_dir / (artifacts.slug + '-' + new_version + '.zip')}",
+                "",
+                "preflight",
+            ])
+            checks, blockers = self._preflight_rows(
+                layout, new_version, artifacts.package_bytes
+            )
+            for label, ok in checks:
+                stages.append(f"  {'✅' if ok else '❎'} {label}")
+            if blockers:
+                stages.append(f"     message  {blockers[0]}")
+                return OperationResult.failure(
+                    ErrorCode.PRECONDITION,
+                    "submit stopped · nothing was uploaded",
+                    details=stages,
+                )
+
             result = submit_service.submit(
                 layout,
                 bump="" if version else (bump or "patch"),
@@ -900,6 +1324,7 @@ class CanonicalCommands:
             )
         except CommandError as exc:
             return exc.as_result()
+        stages.extend(["", "upload", "  ✅ package sent", ""])
         self.state.current_version = result["version"]
         self.state.review_status = result["status"]
         self.state.submissions.append({
@@ -910,20 +1335,48 @@ class CanonicalCommands:
             "review_url": result["review_url"],
         })
         self.state.save()
-        return OperationResult.success(
-            "submitted for review",
-            details=[
-                f"project      {result['project']}",
-                f"version      {result['version']}",
-                f"submission   {result['submission']}",
-                f"status       {result['status']}",
-                f"manifest     {result['manifest']}",
-                f"package      {result['package']}",
-                f"review       {result['review_url']}",
-                f"note         {result['note']}",
-            ],
-            data=result,
-        )
+        stages.extend([
+            "submit successful",
+            f"  project     {result['project']}",
+            f"  version     {result['version']}",
+            f"  submission  {result['submission']}",
+            f"  status      {result['status']}",
+            f"  review      {result['review_url']}",
+        ])
+        return OperationResult.success("submit successful", details=stages, data=result)
+
+    def _preflight_rows(self, layout: ProjectLayout, new_version: str,
+                        package_bytes: bytes) -> tuple[list[tuple[str, bool]], list[str]]:
+        """Return the six preflight rows plus the blocking messages."""
+        config = load_yaml(layout.config_path, default={}) or {}
+        metadata = config.get("metadata") if isinstance(config, dict) else {}
+        metadata = metadata if isinstance(metadata, dict) else {}
+        blockers = build_service.preflight(layout, package_bytes, new_version)
+        joined = "\n".join(blockers)
+
+        def blocked(*needles: str) -> bool:
+            return any(needle in joined for needle in needles)
+
+        login_ok = bool(self.state.logged_in) and bool(self.state.online)
+        version_ok = not blocked("version") and not blocked("newer")
+        listing_ok = bool(metadata.get("name")) and bool(metadata.get("description"))
+        permissions_ok = not blocked("permission") and not blocked("policy")
+        secrets_ok = not blocked("secret") and not blocked("credential")
+        package_ok = not blocked("path") and not blocked("package") and not blocked("manifest")
+        rows = [
+            ("login and network", login_ok),
+            ("version", version_ok),
+            ("listing info", listing_ok),
+            ("permissions", permissions_ok),
+            ("secrets", secrets_ok),
+            ("package consistency", package_ok),
+        ]
+        messages: list[str] = []
+        if not login_ok:
+            messages.append("not logged in or offline; run `login` and retry")
+        elif blockers:
+            messages.extend(blockers)
+        return rows, messages
 
     def run(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         self._sync_legacy_project()
@@ -1025,15 +1478,30 @@ class CanonicalCommands:
         rows = ability_service.list_abilities(layout)
         if not rows:
             return OperationResult.info("(none)")
-        return OperationResult.info("", details=format_table(
-            ["id", "name", "nodes", "description"],
-            [[record.id, record.name, len(layout.node_ids(record.id)), record.description]
-             for record in rows],
-        ))
+        details: list[str] = []
+        for index, record in enumerate(rows):
+            if index:
+                details.append("")
+            node_ids = layout.node_ids(record.id)
+            details.append(record.id)
+            details.append(f"  description  {record.description or '-'}")
+            details.append(f"  nodes        {self._node_summary(node_ids)}")
+            details.append(f"  path         {display_path(record.path.parent, layout.root)}/")
+        return OperationResult.info("", details=details)
+
+    def _node_summary(self, node_ids: list[str]) -> str:
+        if not node_ids:
+            return "none"
+        noun = "node" if len(node_ids) == 1 else "nodes"
+        return f"{len(node_ids)} {noun} · {', '.join(node_ids)}"
 
     def ability_switch(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         layout = self._validate_layout()
-        options = [(aid, layout.load_ability(aid).name, aid) for aid in layout.ability_ids()]
+        options = []
+        for aid in layout.ability_ids():
+            nodes = layout.node_ids(aid)
+            suffix = f"{len(nodes)} node" if len(nodes) == 1 else f"{len(nodes)} nodes"
+            options.append((aid, f"{layout.load_ability(aid).name}  {suffix}", aid))
         if not options:
             return OperationResult.failure(ErrorCode.NOT_FOUND, "no Abilities")
         value = str(parsed.get("id") or "")
@@ -1047,13 +1515,18 @@ class CanonicalCommands:
             self._replace(Scope(SCOPE_ABILITY, str(choice)))
             return OperationResult.success(f"switched to Ability({choice}) ▸")
 
-        return self._choose("Switch Ability", options, selected)
+        return self._choose("Select ability", options, selected)
 
     def ability_node(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         layout = self._validate_layout()
         ability_id = self.scope.object_id
         node_ids = layout.node_ids(ability_id)
-        options = [(nid, layout.load_node(ability_id, nid).name, nid) for nid in node_ids]
+        entry_node = _entry_node(layout.load_ability(ability_id))
+        options = []
+        for nid in node_ids:
+            record = layout.load_node(ability_id, nid)
+            tag = "  entry" if nid == entry_node else ""
+            options.append((nid, f"{record.name}{tag}", nid))
         options.append(("New Node", "create a Node in this Ability", "new"))
 
         def selected(value: Any) -> Optional[OperationResult]:
@@ -1062,7 +1535,7 @@ class CanonicalCommands:
             self._push(Scope(SCOPE_NODE, str(value), ability_id))
             return OperationResult.success(f"entered Node({value}) ▸")
 
-        return self._choose("Select Node", options, selected)
+        return self._choose("Select node", options, selected)
 
     def _create_node(self, node_id: str) -> Optional[OperationResult]:
         try:
@@ -1076,9 +1549,9 @@ class CanonicalCommands:
         else:
             self._push(Scope(SCOPE_NODE, record.id, ability_id))
         return OperationResult.success(
-            f"created Node({record.id}) in Ability({ability_id})",
-            details=[f"path {display_path(record.path.parent, layout.root)}",
-                     "files node.yaml, prompt.md, description.md"],
+            f"created node {record.id}",
+            details=[f"ability  {ability_id}",
+                     f"path     {display_path(record.path.parent, layout.root)}/"],
         )
 
     def ability_validate(self, parsed: ParsedCommand) -> OperationResult:
@@ -1109,7 +1582,7 @@ class CanonicalCommands:
                 return exc.as_result()
             self._pop()
             return OperationResult.success(
-                f"deleted Ability({ability_id})",
+                f"deleted ability {ability_id}",
                 details=result["details"],
             )
 
@@ -1130,25 +1603,35 @@ class CanonicalCommands:
         rows = ability_service.list_nodes(layout, ability_id)
         if not rows:
             return OperationResult.info("(none)")
-        rows_out = []
-        for record in rows:
+        entry_node = _entry_node(layout.load_ability(ability_id))
+        details: list[str] = []
+        for index, record in enumerate(rows):
+            if index:
+                details.append("")
             directory = record.path.parent
-            rows_out.append([
-                record.id,
-                record.name,
-                "yes" if (directory / "requirements.md").is_file() else "no",
-                "yes" if (directory / "dod.md").is_file() else "no",
-                display_path(directory, layout.root),
-            ])
-        return OperationResult.info("", details=format_table(
-            ["id", "name", "requirements", "dod", "path"], rows_out,
-        ))
+            is_entry = record.id == entry_node or bool(record.data.get("entry") is True)
+            details.append(record.id)
+            details.append(f"  entry         {'yes' if is_entry else 'no'}")
+            details.append(
+                f"  requirements  "
+                f"{'present' if (directory / 'requirements.md').is_file() else 'absent'}"
+            )
+            details.append(
+                f"  dod           {'present' if (directory / 'dod.md').is_file() else 'absent'}"
+            )
+            details.append(f"  path          {display_path(directory, layout.root)}/")
+        return OperationResult.info("", details=details)
 
     def node_switch(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         layout = self._validate_layout()
         ability_id = self.scope.ability_id
         node_ids = layout.node_ids(ability_id)
-        options = [(nid, layout.load_node(ability_id, nid).name, nid) for nid in node_ids]
+        entry_node = _entry_node(layout.load_ability(ability_id))
+        options = []
+        for nid in node_ids:
+            record = layout.load_node(ability_id, nid)
+            tag = "  entry" if nid == entry_node else ""
+            options.append((nid, f"{record.name}{tag}", nid))
         if not options:
             return OperationResult.failure(ErrorCode.NOT_FOUND, "no Nodes in this Ability")
         value = str(parsed.get("id") or "")
@@ -1162,7 +1645,7 @@ class CanonicalCommands:
             self._replace(Scope(SCOPE_NODE, str(choice), ability_id))
             return OperationResult.success(f"switched to Node({choice}) ▸")
 
-        return self._choose("Switch Node", options, selected)
+        return self._choose("Select node", options, selected)
 
     def node_validate(self, parsed: ParsedCommand) -> OperationResult:
         try:
@@ -1191,7 +1674,7 @@ class CanonicalCommands:
             except CommandError as exc:
                 return exc.as_result()
             self._pop()
-            return OperationResult.success(f"deleted Node({node_id})", details=result["details"])
+            return OperationResult.success(f"deleted node {node_id}", details=result["details"])
 
         return self._confirm(f"Delete Node({node_id})?", lines, "Delete Node", confirmed)
 
@@ -1211,9 +1694,8 @@ class CanonicalCommands:
         except CommandError as exc:
             return exc.as_result()
         return OperationResult.success(
-            f"created Skill {record['name']}",
-            details=[f"path {record['path']}",
-                     "directories scripts/ templates/ references/ assets/"],
+            f"created skill {record['name']}",
+            details=[f"path  {record['path']}/"],
         )
 
     def skill_list(self, parsed: ParsedCommand) -> OperationResult:
@@ -1221,17 +1703,25 @@ class CanonicalCommands:
         rows = skill_service.list_skills(layout)
         if not rows:
             return OperationResult.info("(none)")
-        data = []
-        for row in rows:
+        details: list[str] = []
+        for index, row in enumerate(rows):
+            if index:
+                details.append("")
             counts = row.get("counts", {})
-            data.append([
-                row["name"], counts.get("scripts", 0), counts.get("templates", 0),
-                counts.get("references", 0), counts.get("assets", 0),
-                row["path"], ", ".join(row.get("used_by", [])) or "-",
-            ])
-        return OperationResult.info("", details=format_table(
-            ["name", "scripts", "templates", "references", "assets", "path", "used_by"], data,
-        ))
+            details.append(row["name"])
+            details.append(f"  scripts      {self._file_count(counts.get('scripts', 0))}")
+            details.append(f"  templates    {self._file_count(counts.get('templates', 0))}")
+            details.append(f"  references   {self._file_count(counts.get('references', 0))}")
+            details.append(f"  assets       {self._file_count(counts.get('assets', 0))}")
+            details.append(f"  path         {row['path']}/")
+            details.append(f"  used_by      {', '.join(row.get('used_by', [])) or '(none)'}")
+        return OperationResult.info("", details=details)
+
+    @staticmethod
+    def _file_count(value: int) -> str:
+        if not value:
+            return "none"
+        return f"{value} file" if value == 1 else f"{value} files"
 
     def skill_validate(self, parsed: ParsedCommand) -> OperationResult:
         layout = self._validate_layout()
@@ -1264,7 +1754,7 @@ class CanonicalCommands:
             except CommandError as exc:
                 return exc.as_result()
             return OperationResult.success(
-                f"deleted Skill {name}",
+                f"deleted skill {name}",
                 details=[f"references updated: {', '.join(result.get('touched_files', [])) or '(none)'}"],
             )
 
@@ -1286,8 +1776,8 @@ class CanonicalCommands:
         except CommandError as exc:
             return exc.as_result()
         return OperationResult.success(
-            f"created Tool {record['name']}",
-            details=[f"entry {record.get('entry','')}"],
+            f"created tool {record['name']}",
+            details=[f"entry  {record.get('entry','')}"],
         )
 
     def tool_list(self, parsed: ParsedCommand) -> OperationResult:
@@ -1295,20 +1785,29 @@ class CanonicalCommands:
         rows = tool_service.list_tools(layout)
         details = ["Local tools"]
         if rows.get("local"):
-            details.extend(format_table(
-                ["name", "entry", "function", "refs"],
-                [[row["name"], row.get("entry", ""), row.get("function", ""),
-                  ", ".join(row.get("refs", [])) or "-"] for row in rows["local"]],
-            ))
+            for index, row in enumerate(rows["local"]):
+                if index:
+                    details.append("")
+                details.append(f"  {row['name']}")
+                details.append(f"    {'entry':<10}{row.get('entry', '')}")
+                details.append(f"    {'function':<10}{row.get('function', '')}")
+                details.append(f"    {'used_by':<10}{', '.join(row.get('refs', [])) or '(none)'}")
         else:
             details.append("  (none)")
         details.extend(["", "MCP servers"])
         if rows.get("mcp"):
-            details.extend(format_table(
-                ["name", "type", "state", "tools", "enabled"],
-                [[row["name"], row.get("type", ""), row.get("state", ""),
-                  row.get("discovered", 0), row.get("enabled", 0)] for row in rows["mcp"]],
-            ))
+            for index, row in enumerate(rows["mcp"]):
+                if index:
+                    details.append("")
+                details.append(f"  {row['name']}")
+                details.append(f"    {'type':<10}{row.get('type') or '-'}")
+                details.append(f"    {'state':<10}{row.get('state', '')}")
+                details.append(
+                    f"    {'tools':<10}{self._count(int(row.get('discovered') or 0), 'tool')}"
+                )
+                details.append(
+                    f"    {'enabled':<10}{self._count(int(row.get('enabled') or 0), 'tool')}"
+                )
         else:
             details.append("  (none)")
         return OperationResult.info("", details=details)
@@ -1344,7 +1843,7 @@ class CanonicalCommands:
             except CommandError as exc:
                 return exc.as_result()
             return OperationResult.success(
-                f"deleted Tool {name}",
+                f"deleted tool {name}",
                 details=[f"references updated: {', '.join(result.get('touched_files', [])) or '(none)'}"],
             )
 
@@ -1386,10 +1885,10 @@ class CanonicalCommands:
             return exc.as_result()
         return OperationResult.success(
             f"added MCP server {name}",
-            details=[f"type {record.get('type','')}",
-                     f"config {record.get('config','')}",
-                     "state not_connected",
-                     f"next `connect {name}`"],
+            details=[f"type    {record.get('type','')}",
+                     f"config  {record.get('config','')}",
+                     "state   not_connected",
+                     f"next    run `connect {name}`"],
         )
 
     def mcp_add_json(self, parsed: ParsedCommand) -> OperationResult:
@@ -1415,8 +1914,8 @@ class CanonicalCommands:
         except CommandError as exc:
             return exc.as_result()
         return OperationResult.success(
-            "discovery successful (prototype adapter)",
-            details=[f"found     {result['found']}",
+            f"discovered {result.get('server') or ''}".strip(),
+            details=[f"found     {self._count(int(result['found']), 'tool')}",
                      f"added     {result['added']}",
                      f"updated   {result['updated']}",
                      f"disabled  {result['disabled']}"],
@@ -1430,10 +1929,9 @@ class CanonicalCommands:
         except CommandError as exc:
             return exc.as_result()
         return OperationResult.success(
-            "status connected",
-            details=[f"server  {result.get('name','')}",
-                     f"address {result.get('endpoint','')}",
-                     "adapter prototype sandbox"],
+            f"connected {result.get('name','')}",
+            details=[f"status   connected",
+                     f"address  {result.get('endpoint','')}"],
         )
 
     def mcp_list(self, parsed: ParsedCommand) -> OperationResult:
@@ -1441,12 +1939,18 @@ class CanonicalCommands:
         rows = mcp_service.list_servers(layout)
         if not rows:
             return OperationResult.info("(none)")
-        return OperationResult.info("", details=format_table(
-            ["name", "type", "endpoint", "state", "auth", "tools", "enabled"],
-            [[row["name"], row.get("type", ""), row.get("endpoint", ""),
-              row.get("state", ""), row.get("auth", ""),
-              row.get("discovered", 0), row.get("enabled", 0)] for row in rows],
-        ))
+        details: list[str] = []
+        for index, row in enumerate(rows):
+            if index:
+                details.append("")
+            details.append(row["name"])
+            details.append(f"  type         {row.get('type') or '-'}")
+            details.append(f"  endpoint     {row.get('endpoint') or '-'}")
+            details.append(f"  state        {row.get('state', '')}")
+            details.append(f"  auth         {row.get('auth') or 'none'}")
+            details.append(f"  tools        {self._count(int(row.get('discovered') or 0), 'tool')}")
+            details.append(f"  enabled      {self._count(int(row.get('enabled') or 0), 'tool')}")
+        return OperationResult.info("", details=details)
 
     def mcp_schema(self, parsed: ParsedCommand) -> OperationResult:
         try:
@@ -1535,12 +2039,12 @@ class CanonicalCommands:
             result = knowledge_service.add_knowledge(layout, name.strip(), path.strip())
         except CommandError as exc:
             return exc.as_result()
-        mode = "registered in place (not copied)" if result.get("external") else f"copied {result['copied']} file(s)"
+        file_count = int(result.get("files") or 0)
+        size = self._human_size(int(result.get("size_bytes") or 0))
         return OperationResult.success(
             f"added Knowledge {result['name']}",
             details=[f"source      {result['destination']}",
-                     f"files       {result.get('files', result['copied'])}",
-                     f"mode        {mode}",
+                     f"files       {self._count(file_count, 'file')} · {size}",
                      f"config      {result['retrieval']}"],
             data=result,
         )
@@ -1550,12 +2054,20 @@ class CanonicalCommands:
         rows = knowledge_service.list_knowledge(layout)
         if not rows:
             return OperationResult.info("(none)")
-        return OperationResult.info("", details=format_table(
-            ["name", "files", "format", "external", "modified", "path"],
-            [[row["name"], row["file_count"], row["format"],
-              "yes" if row.get("external") else "no",
-              row.get("modified") or "-", row.get("path", "")] for row in rows],
-        ))
+        details: list[str] = []
+        for index, row in enumerate(rows):
+            if index:
+                details.append("")
+            file_count = int(row.get("file_count") or 0)
+            details.append(row["name"])
+            details.append(
+                f"  files       {self._count(file_count, 'file')} · "
+                f"{self._human_size(row.get('size_bytes') or 0)}"
+            )
+            details.append(f"  format      {row['format']}")
+            details.append(f"  modified    {row.get('modified') or '-'}")
+            details.append(f"  path        {row.get('path', '')}")
+        return OperationResult.info("", details=details)
 
     def knowledge_validate(self, parsed: ParsedCommand) -> OperationResult:
         layout = self._validate_layout()
@@ -1602,7 +2114,7 @@ class CanonicalCommands:
             except CommandError as exc:
                 return exc.as_result()
             return OperationResult.success(
-                f"deleted Knowledge {name}",
+                f"deleted knowledge {name}",
                 details=[f"references updated: {', '.join(result.get('touched_files', [])) or '(none)'}"],
             )
 
@@ -1614,12 +2126,13 @@ class CanonicalCommands:
     def prompt_list(self, parsed: ParsedCommand) -> OperationResult:
         layout = self._validate_layout()
         path = layout.prompt_path
-        size = path.stat().st_size if path.is_file() else 0
-        return OperationResult.info("", details=format_table(
-            ["name", "path", "purpose", "status", "size"],
-            [["system", "prompts/system.md", "outer Manager Agent prompt",
-              "present" if path.is_file() else "missing", f"{size} B"]],
-        ))
+        present = path.is_file()
+        size = path.stat().st_size if present else 0
+        return OperationResult.info("", details=[
+            "system",
+            "  path  prompts/system.md",
+            f"  size  {self._human_size(size)}",
+        ])
 
     def prompt_validate(self, parsed: ParsedCommand) -> OperationResult:
         try:
@@ -1640,8 +2153,8 @@ class CanonicalCommands:
         if not rows:
             return OperationResult.info("(empty)")
         return OperationResult.info("", details=format_table(
-            ["key", "value", "source"],
-            [[row["key"], repr(row["value"]), row["source"]] for row in rows],
+            ["key", "value"],
+            [[row["key"], _plain(row["value"])] for row in rows],
         ))
 
     def policy_get(self, parsed: ParsedCommand) -> OperationResult:
@@ -1650,7 +2163,7 @@ class CanonicalCommands:
             result = policy_service.get_policy(layout, str(parsed.get("key") or ""))
         except CommandError as exc:
             return exc.as_result()
-        return OperationResult.info(f"{result['key']} = {result['value']!r}")
+        return OperationResult.info(f"{result['key']}  {_plain(result['value'])}")
 
     def policy_set(self, parsed: ParsedCommand) -> OperationResult:
         try:
@@ -1664,8 +2177,9 @@ class CanonicalCommands:
             return exc.as_result()
         return OperationResult.success(
             f"updated {result['key']}",
-            details=[f"previous {result['previous']!r}", f"value    {result['value']!r}",
-                     "validation successful"],
+            details=[f"before      {_plain(result['previous'])}",
+                     f"after       {_plain(result['value'])}",
+                     "validation  successful"],
         )
 
     def policy_validate(self, parsed: ParsedCommand) -> OperationResult:
@@ -1683,7 +2197,7 @@ class CanonicalCommands:
             return exc.as_result()
         return OperationResult.info("", details=format_table(
             ["key", "value"],
-            [[row["key"], repr(row["value"])] for row in rows],
+            [[row["key"], _plain(row["value"])] for row in rows],
         ))
 
     def config_get(self, parsed: ParsedCommand) -> OperationResult:
@@ -1692,7 +2206,7 @@ class CanonicalCommands:
             result = config_service.get_config(layout, str(parsed.get("key") or ""))
         except CommandError as exc:
             return exc.as_result()
-        return OperationResult.info(f"{result['key']} = {result['value']!r}")
+        return OperationResult.info(f"{result['key']}  {_plain(result['value'])}")
 
     def config_set(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         layout = self._validate_layout()
@@ -1721,10 +2235,13 @@ class CanonicalCommands:
                 lambda raw: self._apply_config(layout, key, raw, masked=bool(result.get("masked"))),
                 masked=bool(result.get("masked")),
             )
-        return OperationResult.success(
-            f"updated {result['key']}",
-            details=[f"value      {result['value']!r}", "validation successful"],
-        )
+        previous = result.get("previous")
+        details = []
+        if previous is not None:
+            details.append(f"before      {_plain(previous)}")
+        details.extend([f"after       {_plain(result['value'])}",
+                        "validation  successful"])
+        return OperationResult.success(f"updated {result['key']}", details=details)
 
     def config_validate(self, parsed: ParsedCommand) -> OperationResult:
         try:
@@ -1744,10 +2261,54 @@ class CanonicalCommands:
             return exc.as_result()
         if not rows:
             return OperationResult.info("(none)")
-        return OperationResult.info("", details=format_table(
-            ["id", "name", "last result", "path"],
-            [[row["id"], row["name"], row["last_result"], row["path"]] for row in rows],
-        ))
+        details: list[str] = []
+        for index, row in enumerate(rows):
+            if index:
+                details.append("")
+            runs = testrunner.history(layout, row["id"])
+            details.append(row["id"])
+            details.append(f"  file      {row['path']}")
+            details.append(f"  runs      {len(runs)}")
+            if runs:
+                last = runs[0]
+                details.append(
+                    f"  last      {last.get('time') or '-'} · {last.get('result') or '-'}"
+                )
+            else:
+                details.append("  last      no runs yet")
+        details.append("")
+        details.append("↑↓ select · Enter view run records · Esc close")
+        # The list is printed, and the same cases become the active picker so
+        # ↑↓ / Enter / Esc work as documented.
+        self.panel = Panel(
+            title="Select case",
+            stage="select",
+            kind="select",
+            options=[(row["id"], row["name"], row["id"]) for row in rows],
+            on_submit=lambda value: self.test_records(str(value)),
+            on_cancel=lambda: OperationResult.cancelled(),
+        )
+        return OperationResult.info("", details=details)
+
+    def test_records(self, case_id: str) -> Optional[OperationResult]:
+        """Run records for one case, newest first (Enter on a case in ``list``)."""
+        layout = self._validate_layout()
+        if case_id not in layout.test_case_ids():
+            return OperationResult.failure(
+                ErrorCode.NOT_FOUND, f"test case not found: {case_id}")
+        rows = testrunner.history(layout, case_id)
+        if not rows:
+            return OperationResult.info(
+                "", details=[case_id, "", "no runs yet", "",
+                             "↑↓ select · Enter view detail · Esc back"])
+        details = [case_id, "", "  time                 result      duration"]
+        for row in rows:
+            duration = int(row.get("duration_ms") or 0) / 1000
+            details.append(
+                f"  {row.get('time') or '-':<20} {row.get('result') or '-':<11} {duration:.1f}s"
+            )
+        details.extend(["", "↑↓ select · Enter view detail · Esc back"])
+        return OperationResult.info("", details=details)
 
     def test_new(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         name = str(parsed.get("name") or "")
@@ -1763,7 +2324,7 @@ class CanonicalCommands:
             return exc.as_result()
         return OperationResult.success(
             f"created test case {result['id']}",
-            details=[f"path {result['path']}"],
+            details=[f"file  {result['path']}"],
         )
 
     def test_run(self, parsed: ParsedCommand) -> OperationResult:
@@ -1776,16 +2337,20 @@ class CanonicalCommands:
         details = []
         for case in result["cases"]:
             details.append(
-                f"{case['id']:<28} {case['status']:<12} {case['duration_ms']}ms"
+                f"{case['id']:<28} {case['status']:<12} "
+                f"{case['duration_ms'] / 1000:.1f}s"
             )
             for line in case.get("diff", []):
                 details.append(f"  {line}")
         summary = result["summary"]
-        details.append(
-            f"cases {summary['cases']}  successful {summary['successful']}  "
-            f"error {summary['error']}  status {summary['status']}"
-        )
-        details.append("runtime prototype (deterministic adapter)")
+        details.extend([
+            "",
+            "summary",
+            f"  total       {summary['cases']}",
+            f"  successful  {summary['successful']}",
+            f"  error       {summary['error']}",
+            f"  status      {summary['status']}",
+        ])
         if summary["status"] == "successful":
             return OperationResult.success("test run successful", details=details)
         return OperationResult.failure(ErrorCode.VALIDATION_FAILED, "test run failed", details=details)
@@ -1805,8 +2370,11 @@ class CanonicalCommands:
             return OperationResult.success(f"deleted test case {case_id}",
                                            details=[f"path {result['path']}"])
 
-        return self._confirm(f"Delete test case {case_id}?", [f"file {path}"],
-                             "Delete case", confirmed)
+        return self._confirm(
+            "Delete test case",
+            [case_id, f"file · {Path(path).relative_to(layout.root).as_posix()}"],
+            "Delete", confirmed,
+        )
 
     def test_validate(self, parsed: ParsedCommand) -> OperationResult:
         try:
@@ -1832,39 +2400,8 @@ class CanonicalCommands:
         for index, row in enumerate(rows):
             if index:
                 details.append("")
-            details.append(f"{row['id']}  {row['path']}")
-            details.extend(format_table(
-                ["field", "value"],
-                [
-                    ["created", row.get("created") or "-"],
-                    ["modified", row.get("modified") or "-"],
-                    ["files", f"{row.get('file_count', 0)} ({self._human_size(row.get('size_bytes', 0))})"],
-                ],
-                indent="    ",
-            ))
-            snapshots = row.get("snapshots") or []
-            if snapshots:
-                details.append("    snapshots")
-                details.extend(format_table(
-                    ["id", "time", "message"],
-                    [[s.get("id", ""), s.get("time") or "-", s.get("message") or "-"]
-                     for s in snapshots],
-                    indent="      ",
-                ))
-            else:
-                details.append("    snapshots")
-                details.append("      (none)")
-            sessions = row.get("sessions") or []
-            if sessions:
-                details.append("    sessions")
-                details.extend(format_table(
-                    ["id", "name"],
-                    [[s.get("id", ""), s.get("name") or "-"] for s in sessions],
-                    indent="      ",
-                ))
-            else:
-                details.append("    sessions")
-                details.append("      (none)")
+            details.append(row["id"])
+            details.extend(self._workspace_block(row))
         return OperationResult.info("", details=details)
 
     @staticmethod
@@ -1879,29 +2416,94 @@ class CanonicalCommands:
     def workspace_new(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         path = str(parsed.get("path") or "")
         if not path:
-            return self._input("New workspace", "Directory (relative to project root):",
+            return self._input("New workspace",
+                               "Workspace path (relative to project root, or absolute):",
                                lambda value: self._create_workspace(value))
         return self._create_workspace(path)
 
-    def _create_workspace(self, path: str, clear: bool = False) -> Optional[OperationResult]:
+    def _create_workspace(self, path: str, confirm: bool = False) -> Optional[OperationResult]:
         try:
             layout = self._validate_layout()
             result = workspace_service.create_workspace(
-                layout, self.state.workspaces, self.state.save, path.strip() or None, clear=clear
+                layout, self.state.workspaces, self.state.save, path.strip() or None,
+                confirm=confirm,
             )
         except CommandError as exc:
             if exc.code == ErrorCode.CONFIRM_REQUIRED:
-                lines = [f"directory       {path}",
-                         "contents        will be permanently deleted"] + exc.details
+                data = getattr(exc, "data", {}) or {}
+                file_count = int(data.get("file_count") or 0)
+                size_bytes = int(data.get("size_bytes") or 0)
+                raw = Path(str(data.get("path") or path)).expanduser()
+                absolute = raw if raw.is_absolute() else (layout.root / raw)
+                lines = [
+                    str(absolute.resolve()),
+                    f"{self._count(file_count, 'file')} · {self._human_size(size_bytes)}",
+                    "",
+                    "Continuing keeps these files and uses the directory as a workspace.",
+                    "The Agent runtime may modify files in it.",
+                ]
                 return self._confirm(
-                    "Directory is not empty", lines, "Clear and create",
-                    lambda: self._create_workspace(path, clear=True),
+                    "Create workspace", lines, "Continue",
+                    lambda: self._create_workspace(path, confirm=True),
+                    hint="existing files are kept",
                 )
             return exc.as_result()
-        return OperationResult.success(
-            f"created {result['id']}",
-            details=[f"path {result['path']}", "snapshots (none)"],
+        rows = workspace_service.list_workspaces(
+            layout, self.state.workspaces, self.state.sessions
         )
+        row = next((item for item in rows if item["id"] == result["id"]), None)
+        return OperationResult.success(
+            f"created {result['id']}", details=self._workspace_block(row)
+        )
+
+    @staticmethod
+    def _count(value: int, noun: str) -> str:
+        return f"{value} {noun}" if value == 1 else f"{value} {noun}s"
+
+    def _workspace_block(self, row: Optional[dict[str, Any]]) -> list[str]:
+        """Render one workspace the same way ``Workspace ▸ list`` does."""
+        if row is None:
+            return []
+        file_count = int(row.get("file_count") or 0)
+        lines = [
+            f"path       {self._abs_display(row.get('path'))}",
+            f"created    {row.get('created') or '-'}",
+            f"modified   {row.get('modified') or '-'}",
+            f"files      {self._count(file_count, 'file')} · "
+            f"{self._human_size(row.get('size_bytes') or 0)}",
+        ]
+        lines.extend(self._snapshot_rows(row.get("snapshots") or []))
+        lines.extend(self._session_rows(row.get("sessions") or []))
+        return lines
+
+    def _snapshot_rows(self, snapshots: list[dict[str, Any]]) -> list[str]:
+        if not snapshots:
+            return ["snapshots  (none)"]
+        lines = ["snapshots", "  id        created            message"]
+        for snap in snapshots:
+            lines.append(
+                f"  {snap.get('id', ''):<9} {(snap.get('created') or '-'):<18} "
+                f"{snap.get('message') or '-'}"
+            )
+        return lines
+
+    def _session_rows(self, sessions: list[dict[str, Any]]) -> list[str]:
+        if not sessions:
+            return ["sessions   (none)"]
+        lines = ["sessions", "  id        project                  name"]
+        for session in sessions:
+            lines.append(
+                f"  {session.get('id', ''):<9} {(session.get('project') or '-'):<24} "
+                f"{session.get('name') or '-'}"
+            )
+        return lines
+
+    @staticmethod
+    def _abs_display(path: Optional[str]) -> str:
+        """Return an absolute path for display, falling back to the raw string."""
+        if not path:
+            return "-"
+        return str(Path(path).expanduser().resolve())
 
     def workspace_snapshot(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         layout = self._validate_layout()
@@ -1913,15 +2515,17 @@ class CanonicalCommands:
         if not self._workspace_exists(workspace_id):
             return OperationResult.failure(ErrorCode.NOT_FOUND, f"workspace not found: {workspace_id}")
         if not message:
-            return self._input("Snapshot message", "Message:",
-                               lambda value: self._snapshot(workspace_id, value))
+            return self._input("Snapshot message", "Snapshot message:",
+                               lambda value: self._snapshot(workspace_id, value),
+                               required=True)
         return self._snapshot(workspace_id, message)
 
     def _snapshot_ask(self, workspace_id: str, message: str) -> Optional[OperationResult]:
         if message:
             return self._snapshot(workspace_id, message)
-        return self._input("Snapshot message", "Message:",
-                           lambda value: self._snapshot(workspace_id, value))
+        return self._input("Snapshot message", "Snapshot message:",
+                           lambda value: self._snapshot(workspace_id, value),
+                           required=True)
 
     def _snapshot(self, workspace_id: str, message: str) -> Optional[OperationResult]:
         try:
@@ -1995,17 +2599,31 @@ class CanonicalCommands:
         except CommandError as exc:
             return exc.as_result()
         files = result.get("files", [])
+        record = self.state.workspaces.get(workspace_id) or {}
+        messages = {str(s.get("id")): str(s.get("message") or "")
+                    for s in record.get("snapshots", [])}
+        details = [f"workspace  {workspace_id} · {self._abs_display(record.get('path'))}"]
+        details.append(self._diff_label("from", result.get("base"), messages))
+        details.append(self._diff_label("to", result.get("target"), messages))
+        details.append("")
         if files:
-            details = format_table(
-                ["status", "path", "added", "deleted"],
-                [[row["status"], row["path"], f"+{row.get('added_lines', 0)}",
-                  f"-{row.get('deleted_lines', 0)}"] for row in files],
-            )
+            verbs = {"A": "added", "M": "modified", "D": "deleted"}
+            for row in files:
+                verb = verbs.get(str(row["status"]).upper(), "modified")
+                details.append(f"{verb:<10} {row['path']}")
+            details.append("")
+            details.append(self._count(len(files), "file") + " changed")
         else:
-            details = ["(no differences)"]
-        details.append(f"base    {result.get('base','') or '(current)'}")
-        details.append(f"target  {result.get('target','') or '(current)'}")
+            details.append("(no differences)")
         return OperationResult.info("", details=details)
+
+    @staticmethod
+    def _diff_label(label: str, value: Any, messages: dict[str, str]) -> str:
+        text = str(value or "") or "current"
+        if text == "current":
+            return f"{label:<9} current"
+        message = messages.get(text) or ""
+        return f"{label:<9} {text} · {message}" if message else f"{label:<9} {text}"
 
     def workspace_revert(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         layout = self._validate_layout()
@@ -2040,12 +2658,23 @@ class CanonicalCommands:
             impact = workspace_service.impact_revert(layout, self.state.workspaces, workspace_id, snapshot_id)
         except CommandError as exc:
             return exc.as_result()
+        path = self._abs_display(impact.get("path"))
+        later = impact.get("later_snapshots") or []
+        record = self.state.workspaces.get(workspace_id) or {}
+        messages = {str(s.get("id")): str(s.get("message") or "")
+                    for s in record.get("snapshots", [])}
         lines = [
-            f"workspace       {impact.get('path','')}",
-            f"target          {snapshot_id} · {impact.get('message','')}",
-            f"unsaved changes {impact.get('dirty_files',0)} file(s) will be deleted",
-            f"later snapshots {', '.join(impact.get('later_snapshots', [])) or '(none)'} will be deleted",
+            f"{workspace_id} · {path}",
+            f"回滚到 {snapshot_id} · {impact.get('message', '') or '-'}",
+            "",
+            "将删除",
         ]
+        if later:
+            for snap_id in later:
+                message = messages.get(str(snap_id)) or ""
+                lines.append(f"  • {snap_id} · {message}" if message else f"  • {snap_id}")
+        else:
+            lines.append("  • (none)")
 
         def confirmed() -> Optional[OperationResult]:
             try:
@@ -2056,10 +2685,10 @@ class CanonicalCommands:
                 return exc.as_result()
             return OperationResult.success(
                 f"reverted {workspace_id} to {snapshot_id}",
-                details=[f"deleted snapshots: {', '.join(result.get('removed_snapshots', [])) or '(none)'}"],
+                details=[f"deleted   {', '.join(result.get('removed_snapshots', [])) or '(none)'}"],
             )
 
-        return self._confirm(f"Revert {workspace_id}?", lines, "Revert workspace", confirmed)
+        return self._confirm("Revert workspace", lines, "Revert", confirmed)
 
     def workspace_delete(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         layout = self._validate_layout()
@@ -2078,10 +2707,21 @@ class CanonicalCommands:
         bound = [sid for sid, sess in self.state.sessions.items()
                  if sess.get("workspace") == workspace_id]
         lines = [
-            f"path            {record.get('path','')}",
-            f"sessions        {', '.join(bound) if bound else '(none)'} will be deleted",
-            "files           the workspace directory and its files are KEPT",
+            f"{workspace_id} · {self._abs_display(record.get('path'))}",
+            "",
+            "将删除",
+            "  • 工作区记录及其快照",
         ]
+        for sid in bound:
+            sess = self.state.sessions.get(sid) or {}
+            project = str(sess.get("project") or "-")
+            name = str(sess.get("name") or "-")
+            lines.append(f"  • {sid} · {project} · {name}")
+        lines.extend([
+            "",
+            "不会删除",
+            "  • 上面显示的目录路径中的文件",
+        ])
 
         def confirmed() -> Optional[OperationResult]:
             try:
@@ -2092,27 +2732,27 @@ class CanonicalCommands:
             except CommandError as exc:
                 return exc.as_result()
             return OperationResult.success(
-                f"deleted workspace record {workspace_id}",
+                f"deleted {workspace_id}",
                 details=[f"sessions removed: {', '.join(result.get('sessions', [])) or '(none)'}",
                          "workspace files preserved"],
             )
 
-        return self._confirm(f"Delete workspace {workspace_id}?", lines, "Delete record", confirmed)
+        return self._confirm("Delete workspace", lines, "Delete", confirmed)
 
     def _choose_workspace(self, title: str, on_select) -> Any:
-        options = []
-        layout = self._validate_layout()
-        for ws_id, record in sorted(self.state.workspaces.items()):
-            if belongs_to_project(record, layout):
-                options.append((ws_id, record.get("path", ""), ws_id))
+        # Workspaces are not bound to a project: every registered workspace is
+        # selectable, including ones created from another project.
+        options = [
+            (ws_id, self._abs_display(record.get("path")), ws_id)
+            for ws_id, record in sorted(self.state.workspaces.items())
+        ]
         if not options:
             return OperationResult.failure(ErrorCode.NOT_FOUND, "no workspaces",
                                            remediation=["workspace → new <path>"])
         return self._choose(title, options, lambda value: on_select(str(value)))
 
     def _workspace_exists(self, workspace_id: str) -> bool:
-        record = self.state.workspaces.get(workspace_id)
-        return bool(record and belongs_to_project(record, self._validate_layout()))
+        return workspace_id in self.state.workspaces
 
     # ==================================================================
     # Session
@@ -2121,15 +2761,28 @@ class CanonicalCommands:
         rows = session_service.list_sessions(self.state.sessions, self._validate_layout())
         if not rows:
             return OperationResult.info("(none)")
-        return OperationResult.info("", details=format_table(
-            ["id", "name", "workspace", "modified", "last input"],
-            [[row["id"], row["name"], row.get("workspace", "") or "-",
-              row.get("modified", "") or "-", row.get("last_input", "") or "-"] for row in rows],
-        ))
+        details: list[str] = []
+        for index, row in enumerate(rows):
+            if index:
+                details.append("")
+            details.append(row["id"])
+            details.append(f"  name        {row['name']}")
+            details.append(f"  workspace   {self._workspace_label(row.get('workspace'))}")
+            details.append(f"  modified    {row.get('modified') or '-'}")
+            details.append(f"  last        {row.get('last_input') or '-'}")
+        return OperationResult.info("", details=details)
+
+    def _workspace_label(self, workspace_id: Any) -> str:
+        """Render ``ws_001 · /absolute/path``; fall back to the bare id."""
+        ws_id = str(workspace_id or "")
+        if not ws_id:
+            return "-"
+        record = self.state.workspaces.get(ws_id) or {}
+        path = self._abs_display(record.get("path"))
+        return f"{ws_id} · {path}" if path != "-" else ws_id
 
     def session_new(self, parsed: ParsedCommand) -> Optional[OperationResult]:
-        layout = self._validate_layout()
-        if not any(belongs_to_project(record, layout) for record in self.state.workspaces.values()):
+        if not self.state.workspaces:
             return OperationResult.failure(
                 ErrorCode.PRECONDITION,
                 "no workspaces available",
@@ -2147,11 +2800,10 @@ class CanonicalCommands:
     def _session_ask_workspace(self, name: str, workspace_id: str) -> Optional[OperationResult]:
         if workspace_id:
             return self._create_session(name, workspace_id)
-        options = []
-        layout = self._validate_layout()
-        for ws_id, record in sorted(self.state.workspaces.items(), reverse=True):
-            if belongs_to_project(record, layout):
-                options.append((ws_id, record.get("path", ""), ws_id))
+        options = [
+            (ws_id, self._abs_display(record.get("path")), ws_id)
+            for ws_id, record in sorted(self.state.workspaces.items(), reverse=True)
+        ]
         if not options:
             return OperationResult.failure(ErrorCode.PRECONDITION, "no workspaces available")
 
@@ -2170,8 +2822,9 @@ class CanonicalCommands:
         except CommandError as exc:
             return exc.as_result()
         return OperationResult.success(
-            f"created session {result['id']}",
-            details=[f"name      {result['name']}", f"workspace {result['workspace']}"],
+            f"created {result['id']}",
+            details=[f"name        {result['name']}",
+                     f"workspace   {self._workspace_label(result['workspace'])}"],
         )
 
     def session_delete(self, parsed: ParsedCommand) -> Optional[OperationResult]:
@@ -2191,9 +2844,11 @@ class CanonicalCommands:
             return OperationResult.failure(ErrorCode.NOT_FOUND, f"session not found: {session_id}")
         running = self.state.current_session if self.app._in_run_scope() else ""
         lines = [
-            f"name            {record.get('name','')}",
-            f"workspace       {record.get('workspace','')}",
-            "scope           deletes only the session record; workspace and files are kept",
+            "将删除",
+            "  • 会话记录",
+            "",
+            "不会删除",
+            "  • 绑定的工作区和其中的文件",
         ]
 
         def confirmed() -> Optional[OperationResult]:
@@ -2206,7 +2861,10 @@ class CanonicalCommands:
                 return exc.as_result()
             return OperationResult.success(f"deleted session {session_id}")
 
-        return self._confirm(f"Delete session {session_id}?", lines, "Delete session", confirmed)
+        label = f"{session_id} · {record.get('name', '')}"
+        workspace = self._workspace_label(record.get("workspace"))
+        return self._confirm("Delete session", [label, f"workspace · {workspace}", ""] + lines,
+                             "Delete", confirmed)
 
     # ==================================================================
     # IDE
@@ -2226,11 +2884,18 @@ class CanonicalCommands:
             return exc.as_result()
         if result.get("multiple"):
             paths = result["multiple"]
+            layout = self._validate_layout()
+
+            def relative(path: str) -> str:
+                try:
+                    return Path(path).resolve().relative_to(layout.root).as_posix()
+                except ValueError:
+                    return path
 
             def selected(value: Any) -> Optional[OperationResult]:
                 return self._launch_ide(str(value))
 
-            return self._choose("Multiple files match", [(p, "", p) for p in paths], selected)
+            return self._choose("Select file", [(relative(p), "", p) for p in paths], selected)
         return self._launch_ide(result.get("absolute") or result["path"])
 
     def _launch_ide(self, path: str) -> Optional[OperationResult]:
@@ -2257,14 +2922,12 @@ class CanonicalCommands:
             status = ide_service.status(layout, self.state.ide_preferences, layout.root)
         except CommandError as exc:
             return exc.as_result()
+        detected = [item["name"] for item in status.get("candidates", []) if item["available"]]
         return OperationResult.info("", details=[
-            f"current     {status.get('current') or '(none)'}",
-            f"source      {status.get('source','')}",
-            f"connection  {status.get('connection','not_connected')}",
-            "available   " + ", ".join(
-                f"{item['name']}{'✓' if item['available'] else '✗'}"
-                for item in status.get("candidates", [])
-            ),
+            f"editor      {status.get('current') or '(none)'}",
+            f"source      {_ide_source(status.get('source'))}",
+            f"detected    {(' · '.join(detected)) if detected else '(none)'}",
+            "status      connected" if status.get("current") else "status      no editor selected",
         ])
 
     def ide_config(self, parsed: ParsedCommand) -> Optional[OperationResult]:
@@ -2285,7 +2948,7 @@ class CanonicalCommands:
             self.state.save()
             return OperationResult.success(f"selected IDE {value} for this project")
 
-        return self._choose("Select IDE", options, selected)
+        return self._choose("Select editor", options, selected)
 
     def scope_project_path(self) -> str:
         return str(self.layout().root)

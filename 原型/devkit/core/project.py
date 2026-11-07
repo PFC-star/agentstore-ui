@@ -281,8 +281,8 @@ def demo_project_files(name: str = "Travel Guide") -> dict[str, str]:
             "- The Yamanote line loops through major districts.\n"
         ),
         "knowledge/retrieval.yaml": dump_yaml(knowledge_entry),
-        "test/basic-travel-guide.test.yaml": dump_yaml({
-            "id": "basic-travel-guide",
+        "test/basic_travel_guide.test.yaml": dump_yaml({
+            "id": "basic_travel_guide",
             "name": "Itinerary contains a day plan",
             "input": "Plan a two day trip to Kyoto",
             "expect_contains": "Day",

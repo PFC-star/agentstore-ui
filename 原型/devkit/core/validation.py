@@ -519,12 +519,8 @@ def validate_mcp(layout: ProjectLayout, name: str,
 def validate_knowledge(layout: ProjectLayout, name: str,
                        report: Optional[ValidationReport] = None) -> ValidationReport:
     report = report or ValidationReport(f"knowledge.{name}")
-    directory = layout.knowledge_base_dir(name)
-    report.checks += 1
-    if not directory.is_dir():
-        report.add("missing_file", directory, "Knowledge directory is required", resource=name)
-        return report
     retrieval_path = layout.retrieval_path
+    report.checks += 1
     try:
         retrieval = load_yaml(retrieval_path, default={})
     except CommandError as exc:
@@ -540,60 +536,26 @@ def validate_knowledge(layout: ProjectLayout, name: str,
                    f"retrieval.yaml has no entry for {name}", field_name=name)
         return report
 
-    external = bool(entry.get("external"))
     raw_path = entry.get("path")
-    if external:
-        if not raw_path:
-            report.add("missing_field", retrieval_path,
-                       "external Knowledge requires a path", field_name=name)
-            return report
-        source = Path(str(raw_path)).expanduser()
-        if not source.is_absolute():
-            report.add("invalid_value", retrieval_path,
-                       "external Knowledge path must be absolute", field_name=name)
-            return report
-        source = source.resolve()
-        if not source.exists():
-            report.add("missing_file", source, "external Knowledge source does not exist",
-                       resource=name)
-            return report
-        files = _collect_knowledge_files(source, supported_only=True)
-        if not files:
-            report.add("missing_file", source, "external Knowledge source has no supported files",
-                       resource=name)
-            return report
-        for file_path in files:
-            report.checks += 1
-            if file_path.suffix.lower() not in SUPPORTED_KNOWLEDGE_SUFFIXES:
-                report.add("invalid_value", file_path,
-                           f"unsupported knowledge format: {file_path.suffix}")
-                continue
-            try:
-                file_path.read_text(encoding="utf-8")
-            except UnicodeDecodeError:
-                report.add("invalid_value", file_path, "file must be UTF-8")
-            except OSError as exc:
-                report.add("load_error", file_path, str(exc))
+    report.checks += 1
+    if not raw_path:
+        report.add("missing_field", retrieval_path,
+                   "Knowledge requires a source path", field_name=name)
+        return report
+    source = Path(str(raw_path)).expanduser()
+    if not source.is_absolute():
+        source = layout.root / source
+    source = source.resolve()
+    if not source.exists():
+        report.add("missing_file", source, "Knowledge source does not exist", resource=name)
         return report
 
-    if raw_path:
-        report.checks += 1
-        configured = (layout.root / str(raw_path)).resolve()
-        if not is_relative_to(configured, layout.root):
-            report.add("invalid_path", retrieval_path,
-                       f"retrieval path escapes the project: {raw_path}", field_name=name)
-        elif configured != directory.resolve():
-            report.add("invalid_value", retrieval_path,
-                       f"retrieval path does not match knowledge/{name}", field_name=name)
-    files = _collect_knowledge_files(directory, supported_only=False)
+    files = _collect_knowledge_files(source, supported_only=True)
     if not files:
-        report.add("missing_file", directory, "Knowledge base is empty", resource=name)
+        report.add("missing_file", source, "Knowledge source has no supported files",
+                   resource=name)
     for file_path in files:
         report.checks += 1
-        if file_path.suffix.lower() not in SUPPORTED_KNOWLEDGE_SUFFIXES:
-            report.add("invalid_value", file_path,
-                       f"unsupported knowledge format: {file_path.suffix}")
-            continue
         try:
             file_path.read_text(encoding="utf-8")
         except UnicodeDecodeError:

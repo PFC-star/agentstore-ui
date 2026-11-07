@@ -379,8 +379,8 @@ CATALOG: list[CommandSpec] = [
                 args=(_a("id", completer="ability"),), handler="ability_switch"),
     CommandSpec("node", (SCOPE_ABILITY,), "", "Select a Node owned by this Ability",
                 handler="ability_node"),
-    CommandSpec("validate", (SCOPE_ABILITY,), "", "Validate the current Ability",
-                handler="ability_validate"),
+    CommandSpec("validate", (SCOPE_ABILITY,), "[target]", "Validate this Ability or a target",
+                args=(_a("target", completer="validate_target"),), handler="validate"),
     CommandSpec("delete", (SCOPE_ABILITY,), "", "Delete the current Ability", destructive=True,
                 handler="ability_delete"),
 
@@ -390,7 +390,8 @@ CATALOG: list[CommandSpec] = [
     CommandSpec("list", (SCOPE_NODE,), "", "List Nodes in the current Ability", handler="node_list"),
     CommandSpec("switch", (SCOPE_NODE,), "[id]", "Switch the current Node",
                 args=(_a("id", completer="node"),), handler="node_switch"),
-    CommandSpec("validate", (SCOPE_NODE,), "", "Validate the current Node", handler="node_validate"),
+    CommandSpec("validate", (SCOPE_NODE,), "[target]", "Validate this Node or a target",
+                args=(_a("target", completer="validate_target"),), handler="validate"),
     CommandSpec("delete", (SCOPE_NODE,), "", "Delete the current Node", destructive=True,
                 handler="node_delete"),
 
@@ -398,8 +399,8 @@ CATALOG: list[CommandSpec] = [
     CommandSpec("new", (SCOPE_SKILL,), "[name]", "Create a Skill",
                 args=(_a("name", completer="new_id"),), handler="skill_new"),
     CommandSpec("list", (SCOPE_SKILL,), "", "List Skills", handler="skill_list"),
-    CommandSpec("validate", (SCOPE_SKILL,), "[name]", "Validate one or all Skills",
-                args=(_a("name", completer="skill"),), handler="skill_validate"),
+    CommandSpec("validate", (SCOPE_SKILL,), "[target]", "Validate Skills or a target",
+                args=(_a("target", completer="validate_target"),), handler="validate"),
     CommandSpec("delete", (SCOPE_SKILL,), "<name>", "Delete a Skill",
                 args=(_a("name", required=True, completer="skill"),), destructive=True,
                 handler="skill_delete"),
@@ -408,8 +409,8 @@ CATALOG: list[CommandSpec] = [
     CommandSpec("new", (SCOPE_TOOL,), "[name]", "Create a local Tool",
                 args=(_a("name", completer="new_id"),), handler="tool_new"),
     CommandSpec("list", (SCOPE_TOOL,), "", "List local Tools and MCP servers", handler="tool_list"),
-    CommandSpec("validate", (SCOPE_TOOL,), "[name]", "Validate local Tools and MCP servers",
-                args=(_a("name", completer="tool"),), handler="tool_validate"),
+    CommandSpec("validate", (SCOPE_TOOL,), "[target]", "Validate Tools and MCP or a target",
+                args=(_a("target", completer="validate_target"),), handler="validate"),
     CommandSpec("delete", (SCOPE_TOOL,), "<name>", "Delete a local Tool",
                 args=(_a("name", required=True, completer="tool"),), destructive=True,
                 handler="tool_delete"),
@@ -430,8 +431,8 @@ CATALOG: list[CommandSpec] = [
     CommandSpec("schema", (SCOPE_MCP,), "<name> <tool>", "Show a discovered tool schema",
                 args=(_a("name", required=True, completer="mcp"),
                       _a("tool", required=True, completer="mcp_tool")), handler="mcp_schema"),
-    CommandSpec("validate", (SCOPE_MCP,), "[name]", "Validate MCP configuration offline",
-                args=(_a("name", completer="mcp"),), handler="mcp_validate"),
+    CommandSpec("validate", (SCOPE_MCP,), "[target]", "Validate MCP or a target",
+                args=(_a("target", completer="validate_target"),), handler="validate"),
     CommandSpec("delete", (SCOPE_MCP,), "<name>", "Delete an MCP server",
                 args=(_a("name", required=True, completer="mcp"),), destructive=True,
                 handler="mcp_delete"),
@@ -441,8 +442,8 @@ CATALOG: list[CommandSpec] = [
                 args=(_a("name", required=True, completer="new_id"),
                       _a("path", required=True, completer="project_path")), handler="knowledge_add"),
     CommandSpec("list", (SCOPE_KNOWLEDGE,), "", "List Knowledge bases", handler="knowledge_list"),
-    CommandSpec("validate", (SCOPE_KNOWLEDGE,), "[name]", "Validate Knowledge bases",
-                args=(_a("name", completer="knowledge"),), handler="knowledge_validate"),
+    CommandSpec("validate", (SCOPE_KNOWLEDGE,), "[target]", "Validate Knowledge or a target",
+                args=(_a("target", completer="validate_target"),), handler="validate"),
     CommandSpec("preview", (SCOPE_KNOWLEDGE,), "<name> [--query <text>]",
                 "Preview representative or matching excerpts",
                 args=(_a("name", required=True, completer="knowledge"),
@@ -453,7 +454,8 @@ CATALOG: list[CommandSpec] = [
 
     # ---- Prompt -------------------------------------------------------
     CommandSpec("list", (SCOPE_PROMPT,), "", "List the project Prompt", handler="prompt_list"),
-    CommandSpec("validate", (SCOPE_PROMPT,), "", "Validate the project Prompt", handler="prompt_validate"),
+    CommandSpec("validate", (SCOPE_PROMPT,), "[target]", "Validate the Prompt or a target",
+                args=(_a("target", completer="validate_target"),), handler="validate"),
 
     # ---- Policy -------------------------------------------------------
     CommandSpec("list", (SCOPE_POLICY,), "", "List Policy keys and values", handler="policy_list"),
@@ -462,7 +464,8 @@ CATALOG: list[CommandSpec] = [
     CommandSpec("set", (SCOPE_POLICY,), "<key> <value>", "Set one Policy key",
                 args=(_a("key", required=True, completer="policy_key"),
                       _a("value", required=True)), handler="policy_set"),
-    CommandSpec("validate", (SCOPE_POLICY,), "", "Validate Policy", handler="policy_validate"),
+    CommandSpec("validate", (SCOPE_POLICY,), "[target]", "Validate Policy or a target",
+                args=(_a("target", completer="validate_target"),), handler="validate"),
 
     # ---- Config -------------------------------------------------------
     CommandSpec("list", (SCOPE_CONFIG,), "", "List flattened Config keys", handler="config_list"),
@@ -471,7 +474,8 @@ CATALOG: list[CommandSpec] = [
     CommandSpec("set", (SCOPE_CONFIG,), "<key> [value]", "Set one Config key",
                 args=(_a("key", required=True, completer="config_key"),
                       _a("value")), handler="config_set"),
-    CommandSpec("validate", (SCOPE_CONFIG,), "", "Validate Config", handler="config_validate"),
+    CommandSpec("validate", (SCOPE_CONFIG,), "[target]", "Validate Config or a target",
+                args=(_a("target", completer="validate_target"),), handler="validate"),
 
     # ---- Test ---------------------------------------------------------
     CommandSpec("list", (SCOPE_TEST,), "", "List test cases", handler="test_list"),
@@ -482,8 +486,8 @@ CATALOG: list[CommandSpec] = [
     CommandSpec("delete", (SCOPE_TEST,), "<id>", "Delete a test case",
                 args=(_a("id", required=True, completer="test_case"),), destructive=True,
                 handler="test_delete"),
-    CommandSpec("validate", (SCOPE_TEST,), "", "Validate all test cases",
-                handler="test_validate"),
+    CommandSpec("validate", (SCOPE_TEST,), "[target]", "Validate test cases or a target",
+                args=(_a("target", completer="validate_target"),), handler="validate"),
 
     # ---- Workspace ----------------------------------------------------
     CommandSpec("list", (SCOPE_WORKSPACE,), "", "List workspaces", handler="workspace_list"),

@@ -1,52 +1,70 @@
-"""Topbar 渲染（§2.1）— 终端宽度自适应版
+"""Topbar rendering (§2.1).
 
-改进：
-- os.get_terminal_size() 自适应宽度
-- 分隔线精确匹配终端宽度
-- plan_control 状态颜色与设计文档对齐
-- 离线状态红色高亮
+One always-visible line above the content viewport:
+
+    ◆ trismind  ›  travel-guide-agent  ›  ws_001          ● alice@example.com
+
+The left side is a breadcrumb (brand → project → session → workspace); the
+right side is the account with a state dot.  Segments are dropped from the
+right of the breadcrumb when the terminal is narrow, so the brand and the
+account always stay visible.
 """
 
+from __future__ import annotations
+
 import os
-from ..style import Style, Color, ctx_color
+
+from ..style import Color, Style, visible_width
+
+PAD_LEFT = " "
+PAD_RIGHT = " "
 
 
 def _tw() -> int:
     try:
         return os.get_terminal_size().columns
-    except Exception:
+    except OSError:
         return 80
 
 
-def _dim(s):
-    return f"{Style.DIM}{s}{Style.RESET}"
+def _sep() -> str:
+    return f"{Color.gray()}{Style.DIM}  ›  {Style.RESET}"
 
 
-def render_topbar(state, width: int = None) -> str:
-    """精简 Topbar（doc 14 I1）：单行身份 + 在线/账号；ctx%/cost/模式挪到底部三行角标区。"""
+def render_topbar(state, width: int | None = None) -> str:
     w = width or _tw()
+    inner = max(10, w - len(PAD_LEFT) - len(PAD_RIGHT))
 
-    p1 = f"{Color.teal()}{Style.BOLD}TrisMind{Style.RESET} {Color.sky()}{Style.BOLD}DevKit{Style.RESET}"
+    brand = (f"{Color.teal()}{Style.BOLD}◆{Style.RESET} "
+             f"{Style.BOLD}trismind{Style.RESET}")
+    crumbs: list[str] = [brand]
     if state.current_project:
-        p1 += f" {Color.gray()}·{Style.RESET} {Style.BOLD}{state.current_project}{Style.RESET}"
+        crumbs.append(f"{Style.BOLD}{state.current_project}{Style.RESET}")
     else:
-        p1 += f" {Color.gray()}·{Style.RESET} {_dim('未打开项目')}"
+        crumbs.append(f"{Style.DIM}未打开项目{Style.RESET}")
     if state.current_session:
-        p1 += f" {Color.gray()}·{Style.RESET} {_dim(state.current_session)}"
+        crumbs.append(f"{Color.gray()}{state.current_session}{Style.RESET}")
     if state.current_workspace:
-        p1 += f" {Color.gray()}·{Style.RESET} {_dim(state.current_workspace)}"
+        crumbs.append(f"{Color.gray()}{state.current_workspace}{Style.RESET}")
 
-    # 右侧：在线状态 + 账号（精简，其余挪底部）
-    if state.online:
-        online = f"{Color.green()}在线{Style.RESET}"
+    if state.logged_in and state.account:
+        dot = Color.green() if state.online else Color.red()
+        tail = f"{dot}●{Style.RESET} {Style.DIM}{state.account}{Style.RESET}"
+        if not state.online:
+            tail = f"{Color.red()}{Style.BOLD}离线{Style.RESET} {tail}"
     else:
-        online = f"{Color.red()}{Style.BOLD}离线{Style.RESET}"
-    acct = state.account or "未登录"
-    right = f"{online}  {Color.gray()}·{Style.RESET}  {_dim(acct)}"
+        dot = Color.yellow() if state.online else Color.red()
+        tail = f"{dot}●{Style.RESET} {Style.DIM}未登录{Style.RESET}"
 
-    from ..style import visible_width
-    gap = max(1, w - visible_width(p1) - visible_width(right))
-    line = f"{p1}{' ' * gap}{right}"
-    sep = f"{Color.gray()}{'─' * w}{Style.RESET}"
-    return f"{line}\n{sep}"
+    sep = _sep()
+    # Drop trailing breadcrumb segments, never the brand.
+    while len(crumbs) > 1 and visible_width(sep.join(crumbs)) + 2 + visible_width(tail) > inner:
+        crumbs.pop()
+    line = sep.join(crumbs)
+    gap = max(1, inner - visible_width(line) - visible_width(tail))
+    rule = f"{Color.gray()}{Style.DIM}{'─' * w}{Style.RESET}"
+    return f"{PAD_LEFT}{line}{' ' * gap}{tail}{PAD_RIGHT}\n{rule}"
 
+
+def topbar_lines(state, width: int | None = None) -> list[str]:
+    return render_topbar(state, width).split("\n")

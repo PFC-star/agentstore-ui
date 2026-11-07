@@ -8,6 +8,7 @@ explicitly labelled; the runner contract is nevertheless real and pluggable.
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -74,10 +75,19 @@ def list_cases(layout: ProjectLayout) -> list[dict[str, Any]]:
     return rows
 
 
+CASE_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
 def create_case(layout: ProjectLayout, name: str) -> dict[str, Any]:
-    case_id = slugify(name)
+    case_id = name.strip()
     if not case_id:
         raise CommandError(ErrorCode.INVALID_VALUE, "test case name must not be empty")
+    if not CASE_NAME_RE.match(case_id):
+        raise CommandError(
+            ErrorCode.INVALID_VALUE,
+            f"invalid test case name: {case_id}",
+            remediation=["use lowercase letters, digits and underscores, starting with a letter"],
+        )
     path = layout.test_case_path(case_id)
     if path.exists():
         raise CommandError(ErrorCode.ALREADY_EXISTS, f"test case already exists: {case_id}")
@@ -99,6 +109,9 @@ def delete_case(layout: ProjectLayout, case_id: str) -> dict[str, Any]:
         raise CommandError(ErrorCode.NOT_FOUND, f"test case not found: {case_id}")
     tx = FileTransaction(layout.root)
     tx.delete(path)
+    history_path = _history_path(layout, case_id)
+    if history_path.is_file():
+        tx.delete(history_path)
     tx.commit()
     return {"id": case_id, "path": str(path.relative_to(layout.root))}
 
@@ -141,19 +154,23 @@ def run_cases(layout: ProjectLayout, case_id: str = "",
         duration = max(1, int((time.perf_counter() - started) * 1000))
         diff: list[str] = []
         for kind, value in failures:
+            quoted = f"\"{value}\""
             if kind == "equals":
-                diff.append(f"expected to equal: {value!r}")
+                diff.append(f"expected  output equals {quoted}")
+                diff.append(f"actual    output does not equal {quoted}")
             elif kind == "not_contains":
-                diff.append(f"expected NOT to contain: {value!r}")
+                diff.append(f"expected  output does not contain {quoted}")
+                diff.append(f"actual    output contains {quoted}")
             else:
-                diff.append(f"expected to contain: {value!r}")
-            diff.append(f"actual: {actual!r}")
+                diff.append(f"expected  output contains {quoted}")
+                diff.append(f"actual    output does not contain {quoted}")
         results.append(CaseResult(
             cid, str(data.get("name") or cid),
             "error" if failures else "successful", duration, expected, actual, diff,
         ))
     ok = all(item.status == "successful" for item in results)
     _save_result(layout, case_id or "", ok, results)
+    _append_history(layout, results)
     return {
         "cases": [r.__dict__ for r in results],
         "summary": {
@@ -221,6 +238,56 @@ def _save_result(layout: ProjectLayout, case_id: str, ok: bool, results: list[Ca
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _history_path(layout: ProjectLayout, case_id: str) -> Path:
+    return layout.root / ".trismind" / "test-results" / f"{case_id}.history.jsonl"
+
+
+def _append_history(layout: ProjectLayout, results: list[CaseResult]) -> None:
+    """Append one record per case to its local run history."""
+    import json
+
+    stamp = time.strftime("%Y-%m-%d %H:%M")
+    for item in results:
+        path = _history_path(layout, item.id)
+        entry = {
+            "time": stamp,
+            "result": item.status,
+            "duration_ms": item.duration_ms,
+            "diff": item.diff,
+        }
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        except OSError:
+            # History is a convenience; losing it must not fail the run.
+            pass
+
+
+def history(layout: ProjectLayout, case_id: str) -> list[dict[str, Any]]:
+    """Return run records for one case, newest first."""
+    import json
+
+    path = _history_path(layout, case_id)
+    if not path.is_file():
+        return []
+    rows: list[dict[str, Any]] = []
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict):
+                rows.append(entry)
+    except OSError:
+        return []
+    return list(reversed(rows))
 
 
 def _latest_result(layout: ProjectLayout, case_id: str) -> dict[str, Any]:

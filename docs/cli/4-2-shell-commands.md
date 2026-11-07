@@ -1,21 +1,22 @@
-# shell 命令
+# 启动与维护命令
+
+本页介绍三个在终端中直接执行的命令：启动 TrisMind、查看版本和升级。它们不需要先进入项目；进入项目后的命令见[命令体系](4-1-command-system.md#项目开发)。
 
 ## 启动 TrisMind
 
-先进入要使用的目录，再执行：【不细致哈，没有详细解释，第一次读肯定云里雾里，应该是说先创建空目录，链接到### 在空目录创建项目或者进入已有trismind项目的目录 链接到###打开已有trismind项目】
+`trismind` 负责打开或创建项目。TrisMind 始终以执行命令时所在的目录为准，不会自动打开上次使用的项目。根据目录的当前状态，会出现两种情况：
+
+- **空目录**：进入项目创建流程，选择一个项目模板后创建新项目。见[在空目录创建项目](#在空目录创建项目)。
+- **目录非空**
+  - **已有 TrisMind 项目**：直接打开这个项目，进入 `project ▸`。见[打开已有项目](#打开已有项目)。
+  - **没有 TrisMind 项目**，TrisMind 不创建也不修改任何文件，而是提示当前目录不是 TrisMind 项目，需要换到空目录或已有项目目录后重新执行。
 
 
-TrisMind 始终使用当前目录，不会自动打开上次使用的项目。【这个删掉，因为下面已经说了】
+TrisMind 通过 `trismind/config.yaml` 识别项目。目录中只要存在任意文件或子目录，包括 `.git`、`.DS_Store`、`node_modules`，就不属于空目录。
 
-| 当前目录 | 结果 |【这个删掉，因为下面已经说了】
-|---|---|
-| 存在 `trismind/config.yaml` | 直接打开已有项目，进入 `project ▸` |
-| 目录为空 | 进入项目创建选择区 |
-| 目录非空，但没有 `trismind/config.yaml` | 不写入任何内容，提示当前目录不是 TrisMind 项目 |
+### 在空目录创建项目
 
-项目识别只检查 `trismind/config.yaml`。目录中只要存在任意文件或子目录，包括 `.git`、`.DS_Store`、`node_modules`，就不属于空目录。
-
-### 在空目录创建Trismind项目
+先创建一个空目录并进入，再执行 `trismind`：
 
 ```bash
 mkdir ~/agents/travel-guide
@@ -23,93 +24,97 @@ cd ~/agents/travel-guide
 trismind
 ```
 
-空目录执行 `trismind` 后，会出现项目创建选择区：
+目录为空时，TrisMind 打开项目创建选择区：
 
 ```text
 ┌ Create TrisMind project ───────────────────────────────┐
 │                                                       │
 │  ● Empty project                                      │
-│    最简、可运行的项目                   │
+│    最简、可运行的项目                                  │
 │                                                       │
 │  ○ Travel agent                                       │
-│    包含完整资源的旅游攻略示例                         │
+│    包含完整资源的旅游攻略示例                          │
 │                                                       │
 │  Enter create · Esc cancel                            │
 └───────────────────────────────────────────────────────┘
 ```
 
-这是独立的选择区，不显示普通命令输入框。上下方向键选择项目类型，`Enter` 创建，`Esc` 取消并退出 TrisMind。取消不会写入任何文件。【这个删掉，很奇怪放到这里】
-【应该要介绍Empty project  最简、可运行的项目适合您从零开始完善项目，
-还有Travel agent等模板生成一套内容完整、可以直接运行的垂类（解释一下）项目，可基于此修改快速搭建您的项目】
+两种模板适用于不同的起点：
 
+- **Empty project**：生成一个最简、可直接运行的项目骨架，包含最基本的配置文件和一个示例 Agent。适合从零开始搭建自己的项目。
+- **Travel agent**：生成一套内容完整的旅游攻略 Agent 示例，包含 Ability、Node、Skill、Tool、Knowledge、Prompt 和测试用例。这是一个可以直接运行的垂类项目，即面向旅游规划这一具体业务场景的完整实现，可以在此基础上修改，快速搭建自己的项目。
+
+用上下方向键选择模板，按 `Enter` 创建，按 `Esc` 取消并退出 TrisMind。取消不会写入任何文件。
 
 创建成功后进入 `project ▸`：
 
 ```text
 successfully created Empty project
-path  ~/agents/travel-guide
+path  /Users/alice/agents/travel-guide
 
 project ▸
 ```
-### 打开已有trismind项目
 
-【描述进入到之前已经创建好的项目，例如~/agents/travel-guide，执行trismind，则会启动项目啥的
+### 打开已有项目
 
-【这个地方需要举例子哇，命令行
+对已经创建过的项目，进入项目目录后再次执行 `trismind` 即可打开：
+
 ```bash
 cd ~/agents/travel-guide
 trismind
-```】
-
-如果目录非空且不存在t`trismind/config.yaml`TrisMind 不创建或覆盖任何内容，而是退出并提示：】
-
-
-
-```text【这个不用写出来，而是融合到上面那句话里面去】
-This directory is not a TrisMind project.
-
-Use an empty directory to create a project, or enter an existing
-TrisMind project containing trismind/config.yaml.
 ```
 
-此时可以新建一个空目录，也可以 `cd` 到已有项目后重新执行 `trismind`。【这个删掉】
+TrisMind 识别到目录中的 `trismind/config.yaml`，直接打开项目并进入 `project ▸`。打开项目只读取已有文件，不创建、不覆盖任何内容。
+
+如果目录非空但没有 `trismind/config.yaml`，TrisMind 退出并提示：当前目录不是 TrisMind 项目，请换到空目录创建项目，或进入包含 `trismind/config.yaml` 的已有项目。
 
 ## 查看版本
 
-【每个命令需要首先说一下大概的含义吧，例如如果想要查看当前trismind版本，则通过执行】
+如果需要确认当前安装的 TrisMind 版本，执行：
+
 ```bash
 $ trismind --version
-TrisMind DevKit   0.4.2 【补一个显示，是否最新版】
+TrisMind DevKit   0.4.2   0.4.3 available
 Agent Core        0.8.4
 ```
 
 | 输出 | 含义 |
 |---|---|
-| `TrisMind DevKit` | 命令行产品版本 |【补一个说明，是否是最新版 lastest version等，如果不是，则超链接到下面的##升级】
+| `TrisMind DevKit` | 命令行产品版本。右侧显示最新版本；已是最新时显示 `up to date`，无法联网检查时显示 `not checked` |
 | `Agent Core` | 随产品安装的 Agent 运行时版本 |
 
-该命令不读取项目文件，在任何目录执行结果都相同。打印版本后立即退出。
+如果 `TrisMind DevKit` 显示有新版本，可按[升级](#升级)更新。检查最新版本需要联网；
 
 ## 升级
 
+如果需要把 TrisMind 更新到最新版本，执行：
 
-【同理，每个命令需要首先说一下大概的含义吧，例如如果想要升级trismind为最新版本，则通过执行下面，会同时更新devkit和core，且需要说明会默认更新到最新版本，最新版本会兼容之前的版本等等】
 ```bash
 $ trismind upgrade
-current  0.4.2 【这个版本log需要向trismind --version那边看齐，同时要有TrisMind DevKit和Agent Core 的upgrade】
-latest   0.4.3
+current  TrisMind DevKit 0.4.2 · Agent Core 0.8.4
+latest   TrisMind DevKit 0.4.3 · Agent Core 0.8.5
 upgrading...
-done     0.4.2 → 0.4.3
+done     TrisMind DevKit 0.4.2 → 0.4.3
+         Agent Core      0.8.4 → 0.8.5
 ```
 
-`trismind upgrade` 先读取当前版本，再检查远端最新版本：
+`trismind upgrade` 同时更新 TrisMind DevKit 和 Agent Core，两者都升级到最新的可用版本。新版本兼容此前创建的项目，升级后不需要修改项目文件。
 
-- 有新版本：下载并替换安装文件，打印升级前后的版本。
-- 已是最新版本：打印当前版本和 `already up to date`，不下载文件。
-- 检查或下载失败：打印失败阶段和原因，返回非零退出码。【升级问题见[故障排查](4-7-troubleshooting.md#升级)。这个东西放到这一块，你自己组织一下哈】
+命令先读取当前版本，再检查远端最新版本：
 
-升级只修改 TrisMind 的安装程序，不修改项目文件、工作区或会话。升级失败时保留原版本，不留下无法启动的半完成安装。
+- **有新版本**：下载并替换安装文件，打印升级前后各自的版本。
+- **已是最新版本**：打印当前版本并提示 `already up to date`，不下载文件。
+- **检查或下载失败**：打印失败发生在哪个阶段和失败原因，返回非零退出码：
 
- 
+```text
+$ trismind upgrade
+current  TrisMind DevKit 0.4.2 · Agent Core 0.8.4
+latest   checking failed
+error    cannot reach update server
+```
 
+升级只修改 TrisMind 的安装程序，不修改项目文件、工作区或会话。升级失败时保留原版本，不会留下无法启动的半完成安装。升级相关的常见问题见[故障排查](4-7-troubleshooting.md#升级)。
 
+## 下一步
+
+打开或创建项目后，TrisMind 进入 `project ▸`，之后的命令都在Trismind输入框中输入。首次进入时通常先登录账号、准备一个工作区，并按需选择编辑器，见[账号、工作区、会话与编辑器](4-3-common-commands.md)。

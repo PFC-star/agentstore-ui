@@ -61,7 +61,7 @@ class StoreClient:
     can be injected, and no local state is committed before acceptance.
     """
 
-    def __init__(self, base_url: str = "https://store.trismind.local"):
+    def __init__(self, base_url: str = "https://agent-store.example"):
         self.base_url = base_url
 
     def submit(self, manifest: dict[str, Any], package: bytes,
@@ -90,7 +90,7 @@ class StoreClient:
         return {
             "id": submission_id,
             "status": "pending_review",
-            "review_url": f"{self.base_url}/projects/{project}/submissions/{submission_id}",
+            "review_url": f"{self.base_url}/submissions/{submission_id}",
             "accepted": True,
             "prototype": True,
         }

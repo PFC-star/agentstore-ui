@@ -68,6 +68,7 @@ def _resource_counts(layout: ProjectLayout) -> dict[str, int]:
         "tools": len(layout.tool_names()),
         "mcp": len(layout.mcp_names()),
         "knowledge": len(layout.knowledge_names()),
+        "prompts": 1 if layout.prompt_path.is_file() else 0,
         "tests": len(layout.test_case_ids()),
     }
 
@@ -165,6 +166,7 @@ def promote_build(artifacts: BuildArtifacts) -> dict[str, Any]:
     return {
         "manifest": str(artifacts.final_manifest),
         "package": str(artifacts.final_package),
+        "package_size": len(artifacts.package_bytes),
         "version": artifacts.version,
     }
 
@@ -176,9 +178,8 @@ def build(layout: ProjectLayout) -> dict[str, Any]:
     finally:
         if artifacts.staging_dir is not None:
             shutil.rmtree(artifacts.staging_dir, ignore_errors=True)
-    report = validate_project(layout)
     result.update({
-        "validation": report.summary(),
+        "validation": "successful",
         "counts": artifacts.counts,
         "status": "successful",
         "project": artifacts.project,

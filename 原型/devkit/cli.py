@@ -51,9 +51,21 @@ def prepare_demo(target: str | Path | None = None) -> Path:
     return target_path
 
 
+def _version_status(current: str, latest: str | None) -> str:
+    """Right-hand column for ``--version``: newest release, or a reason it is unknown."""
+    if latest is None:
+        return "not checked"
+    if not latest or latest == current:
+        return "up to date"
+    return f"{latest} available"
+
+
 def _print_version() -> int:
-    print(f"TrisMind DevKit {VERSION}")
-    print(f"Agent Core {AGENT_CORE_VERSION}")
+    current = VERSION
+    latest = _latest_version()
+    devkit = f"{current:<8}{_version_status(current, latest)}"
+    print(f"TrisMind DevKit   {devkit}")
+    print(f"Agent Core        {AGENT_CORE_VERSION}")
     return 0
 
 
@@ -72,35 +84,117 @@ def _resolve_startup(*, allow_init: bool = True) -> int:
     if detection.kind == "empty":
         if not allow_init:
             print(f"trismind: no project in {cwd} (--no-init)", file=sys.stderr)
-            print("  run without --no-init to create a minimal project here.", file=sys.stderr)
+            print("  run without --no-init to create a project here.", file=sys.stderr)
             return 2
+        template = _choose_template()
+        if template is None:
+            return 0
         try:
-            create_minimal_project(cwd)
+            if template == "travel":
+                create_demo_project(cwd)
+            else:
+                create_minimal_project(cwd)
         except Exception as exc:
-            print(f"trismind: cannot create the minimal project: {exc}", file=sys.stderr)
+            print(f"trismind: cannot create the project: {exc}", file=sys.stderr)
             return 1
-        print(f"Created a minimal TrisMind project in {cwd}")
-        print(f"  marker: {cwd / MARKER_REL}")
+        label = "Travel agent" if template == "travel" else "Empty project"
+        print(f"successfully created {label}")
+        print(f"path  {cwd}")
         return _launch()
     if detection.kind == "missing":
         print(f"trismind: directory does not exist: {cwd}", file=sys.stderr)
         return 2
     if detection.kind == "project_like":
         print(
-            f"trismind: {cwd} looks like a TrisMind project, but trismind/config.yaml is missing.",
-            file=sys.stderr,
-        )
-        print("  Nothing was created or modified.", file=sys.stderr)
-        print("  restore trismind/config.yaml, or cd into the correct project directory.",
-              file=sys.stderr)
+            f"{cwd} 不是 TrisMind 项目：缺少 trismind/config.yaml。", file=sys.stderr)
+        print("未创建或修改任何文件。", file=sys.stderr)
+        print("请恢复 trismind/config.yaml，或进入正确的项目目录后重试。", file=sys.stderr)
         return 2
-    print(
-        f"trismind: {cwd} is not empty and has no trismind/config.yaml.",
-        file=sys.stderr,
-    )
-    print("  Nothing was created or modified.", file=sys.stderr)
-    print("  use an empty directory, or cd into an existing TrisMind project.", file=sys.stderr)
+    print(f"{cwd} 不是空目录，也不是 TrisMind 项目。", file=sys.stderr)
+    print("未创建或修改任何文件。", file=sys.stderr)
+    print("请换到空目录创建项目，或进入包含 trismind/config.yaml 的已有项目。",
+          file=sys.stderr)
     return 2
+
+
+TEMPLATES = [
+    ("empty", "Empty project", "最简、可运行的项目"),
+    ("travel", "Travel agent", "包含完整资源的旅游攻略示例"),
+]
+
+
+def _box_row(text: str, inner: int) -> str:
+    """Pad by *display* width so CJK descriptions keep the border straight."""
+    from .style import visible_width
+
+    return "│" + text + " " * max(0, inner - visible_width(text)) + "│"
+
+
+def _template_lines(index: int, width: int = 57) -> list[str]:
+    inner = width - 2
+    rows = [
+        "┌ Create TrisMind project " + "─" * max(0, inner - 25) + "┐",
+        _box_row("", inner),
+    ]
+    for position, (_, label, description) in enumerate(TEMPLATES):
+        marker = "●" if position == index else "○"
+        rows.append(_box_row(f"  {marker} {label}", inner))
+        rows.append(_box_row(f"    {description}", inner))
+        rows.append(_box_row("", inner))
+    rows.append(_box_row("  Enter create · Esc cancel", inner))
+    rows.append("└" + "─" * inner + "┘")
+    return rows
+
+
+def _choose_template() -> str | None:
+    """Ask which template to create in an empty directory.
+
+    Returns ``"empty"``, ``"travel"``, or ``None`` when the user cancels.  On a
+    non-interactive stdin the default (Empty project) is used without asking.
+    """
+    try:
+        interactive = sys.stdin.isatty() and sys.stdout.isatty()
+    except Exception:
+        interactive = False
+    if not interactive:
+        return "empty"
+
+    import termios
+    import tty
+
+    index = 0
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+    try:
+        tty.setcbreak(fd)
+        while True:
+            rows = _template_lines(index)
+            sys.stdout.write("\n".join(rows) + "\n")
+            sys.stdout.flush()
+            key = sys.stdin.read(1)
+            if key == "\x1b":
+                # Escape alone cancels; an escape sequence is an arrow key.
+                import select
+
+                if select.select([sys.stdin], [], [], 0.02)[0]:
+                    rest = sys.stdin.read(2)
+                    if rest == "[A":
+                        index = (index - 1) % len(TEMPLATES)
+                    elif rest == "[B":
+                        index = (index + 1) % len(TEMPLATES)
+                else:
+                    return None
+            elif key in ("\n", "\r"):
+                return TEMPLATES[index][0]
+            elif key in ("k", "K"):
+                index = (index - 1) % len(TEMPLATES)
+            elif key in ("j", "J"):
+                index = (index + 1) % len(TEMPLATES)
+            # Clear the previous box before drawing the next frame.
+            sys.stdout.write(f"\033[{len(rows)}A\033[J")
+            sys.stdout.flush()
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
 
 
 def _latest_version(timeout: float = 5.0) -> str | None:
@@ -136,25 +230,30 @@ def _installer_command() -> list[str]:
     return [sys.executable, "-m", "pip", "install", "--upgrade", "trismind-devkit"]
 
 
+def _versions(devkit: str, core: str) -> str:
+    return f"TrisMind DevKit {devkit} · Agent Core {core}"
+
+
 def _upgrade() -> int:
     current = VERSION
-    print(f"current  {current}")
+    core = AGENT_CORE_VERSION
+    print(f"current  {_versions(current, core)}")
     if os.environ.get("TRISMIND_UPGRADE_SIMULATE") == "latest":
-        print("latest   " + current)
+        print(f"latest   {_versions(current, core)}")
         print("already up to date")
         return 0
     if os.environ.get("TRISMIND_UPGRADE_SIMULATE") == "fail":
-        print(f"latest   {current}")
+        print(f"latest   {_versions(current, core)}")
         print("upgrading...")
-        print("upgrade failed: download failed (simulated)", file=sys.stderr)
+        print("error    download failed (simulated)", file=sys.stderr)
         print("the current installation is unchanged", file=sys.stderr)
         return 1
     latest = _latest_version()
     if latest is None:
-        print("check failed: cannot read the package index", file=sys.stderr)
-        print("the current installation is unchanged", file=sys.stderr)
+        print("latest   checking failed")
+        print("error    cannot reach update server")
         return 1
-    print(f"latest   {latest}")
+    print(f"latest   {_versions(latest, core)}")
 
     def version_tuple(value: str) -> tuple[int, ...]:
         try:
@@ -174,16 +273,17 @@ def _upgrade() -> int:
     try:
         completed = subprocess.run(command, capture_output=True, text=True, timeout=600)
     except Exception as exc:
-        print(f"upgrade failed: {exc}", file=sys.stderr)
+        print(f"error    {exc}", file=sys.stderr)
         print("the current installation is unchanged", file=sys.stderr)
         return 1
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout or "").strip().splitlines()[-1:]
-        print("upgrade failed: " + (" ".join(detail) or f"exit {completed.returncode}"),
+        print("error    " + (" ".join(detail) or f"exit {completed.returncode}"),
               file=sys.stderr)
         print("the current installation is unchanged", file=sys.stderr)
         return 1
-    print(f"done {current} → {latest}")
+    print(f"done     TrisMind DevKit {current} → {latest}")
+    print(f"         Agent Core      {core} → {core}")
     return 0
 
 

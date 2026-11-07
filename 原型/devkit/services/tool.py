@@ -137,7 +137,9 @@ def list_tools(layout: ProjectLayout) -> dict[str, list[dict[str, Any]]]:
     mcp = [
         {
             "name": server["name"],
+            "type": server.get("type", ""),
             "state": server["state"],
+            "auth": server.get("auth", ""),
             "discovered": server["discovered"],
             "enabled": server["enabled"],
             "endpoint": server["endpoint"],

@@ -13,7 +13,6 @@ built, so a rejected add leaves zero changes behind.
 from __future__ import annotations
 
 import re
-import shutil
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -121,25 +120,21 @@ def _remove_refs(tx: FileTransaction, layout: ProjectLayout, name: str) -> list[
     return sorted(touched)
 
 
-def _resolve_source(layout: ProjectLayout, source_path: str) -> tuple[Path, bool]:
-    """Resolve a Knowledge source and report whether it is external.
+def _resolve_source(layout: ProjectLayout, source_path: str) -> Path:
+    """Resolve a Knowledge source path.
 
-    Relative paths must stay inside the project and are copied on add.
-    Absolute paths are allowed; when they point outside the project they are
-    registered in place and never copied (the source may be a large shared
-    directory).
+    Knowledge is always referenced in place, so both relative paths (inside the
+    project) and absolute paths (anywhere on disk) are accepted as-is.
     """
     candidate = Path(source_path).expanduser()
     if candidate.is_absolute():
-        resolved = candidate.resolve()
-        external = not is_relative_to(resolved, layout.root.resolve())
-        return resolved, external
+        return candidate.resolve()
     if ".." in candidate.parts:
         raise CommandError(ErrorCode.INVALID_PATH,
                            f"Knowledge source must not contain '..': {source_path}",
                            remediation=["use an absolute path for sources outside the project"])
     return require_inside(layout.root / candidate, layout.root,
-                          label="Knowledge source"), False
+                          label="Knowledge source")
 
 
 def _files_for_source(source: Path) -> list[Path]:
@@ -186,68 +181,31 @@ def _load_retrieval(path: Path) -> dict[str, Any]:
     return data
 
 
-def _dir_payload(source: Path) -> dict[str, str]:
-    """Read supported, non-hidden files while preserving relative structure."""
-    payload: dict[str, str] = {}
-    source_root = source.resolve()
-    for path in sorted(source.rglob("*")):
-        # Never follow a symlink out of the source tree; build/submit apply the
-        # same rule to packaged files.
-        if path.is_symlink() or not path.is_file():
-            continue
-        if not is_relative_to(path.resolve(), source_root):
-            continue
-        relative = path.relative_to(source)
-        if _is_hidden(relative):
-            continue
-        if path.suffix.lower() not in SUPPORTED_KNOWLEDGE_SUFFIXES:
-            continue
-        payload[relative.as_posix()] = _read_text(path)
-    return payload
-
-
-def _stage_payload(root: Path, payload: dict[str, str], *,
-                   prefix: str) -> Path:
-    staging = Path(tempfile.mkdtemp(prefix=prefix, dir=str(root)))
-    try:
-        for relative, content in payload.items():
-            target = staging / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8")
-    except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
-    return staging
-
-
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
-
 def list_knowledge(layout: ProjectLayout) -> list[dict[str, Any]]:
     """List Knowledge bases sorted by name (read-only)."""
     service = ProjectService(layout.root)
     records: list[dict[str, Any]] = []
     for name in layout.knowledge_names():
-        entry = _retrieval_entry(layout, name)
-        external = bool(entry.get("external"))
-        directory = layout.knowledge_base_dir(name)
-        source = _source_for_entry(layout, name) if external else directory
-        files = _knowledge_files(source) if source is not None else []
+        source = _source_for_entry(layout, name)
+        if source is None:
+            source = layout.knowledge_base_dir(name)
+        files = _files_for_source(source) if source is not None else []
         modified = ""
+        size_bytes = 0
         if files:
             try:
                 stamp = max(path.stat().st_mtime for path in files)
                 modified = datetime.fromtimestamp(
                     stamp, tz=timezone.utc
-                ).isoformat(timespec="seconds")
+                ).strftime("%Y-%m-%d %H:%M")
+                size_bytes = sum(path.stat().st_size for path in files)
             except OSError:
                 modified = ""
         records.append({
             "name": name,
-            "path": str(source) if external and source is not None else display_path(directory, layout.root),
-            "external": external,
+            "path": display_path(source, layout.root) if source is not None else "-",
             "file_count": len(files),
+            "size_bytes": size_bytes,
             "format": _format_name(files),
             "modified": modified,
             "used_by": service.refs_to("knowledge", name),
@@ -257,17 +215,16 @@ def list_knowledge(layout: ProjectLayout) -> list[dict[str, Any]]:
 
 def add_knowledge(layout: ProjectLayout, name: str,
                   source_path: str) -> dict[str, Any]:
-    """Add a Knowledge base from a project-relative or absolute source.
+    """Register a Knowledge base that points at an existing source.
 
-    * Relative sources must stay inside the project and are copied into
-      ``knowledge/<name>/`` (directory sources keep their internal structure).
-    * Absolute sources outside the project are registered in place; their files
-      are not copied, so large shared directories are not duplicated.
+    The source is never copied: ``retrieval.yaml`` records its path and the
+    files are read from there at query time.
     """
     require_id(name, kind="Knowledge")
-    source, external = _resolve_source(layout, source_path)
-    destination = layout.knowledge_base_dir(name)
-    ensure_absent(destination, message=f"Knowledge base already exists: {name}")
+    if name in layout.knowledge_names():
+        raise CommandError(ErrorCode.ALREADY_EXISTS,
+                           f"Knowledge base already exists: {name}")
+    source = _resolve_source(layout, source_path)
 
     if not source.exists():
         raise CommandError(ErrorCode.NOT_FOUND,
@@ -289,63 +246,23 @@ def add_knowledge(layout: ProjectLayout, name: str,
             f"no supported knowledge files found in: {source_path}",
             remediation=["add at least one .md, .markdown, .yaml or .yml file"],
         )
+
     relative_files = [path.relative_to(source) if source.is_dir() else Path(path.name)
                       for path in files]
-    formats = _formats(relative_files)
     retrieval_path = layout.retrieval_path
     retrieval = _load_retrieval(retrieval_path)
-
-    if external:
-        retrieval[name] = {
-            "path": str(source),
-            "external": True,
-            "formats": formats,
-        }
-        pointer = (
-            "# External knowledge source\n\n"
-            f"- path: `{source}`\n"
-            f"- files: {len(files)}\n"
-            "- mode: referenced in place (not copied)\n"
-        )
-        tx = FileTransaction(layout.root)
-        tx.write_text(destination / "SOURCE.md", pointer)
-        tx.write_text(retrieval_path, dump_yaml(retrieval))
-        tx.commit()
-        return {
-            "name": name,
-            "copied": 0,
-            "external": True,
-            "files": len(files),
-            "destination": str(source),
-            "retrieval": display_path(retrieval_path, layout.root),
-        }
-
-    payload: dict[str, str] = {}
-    if source.is_file():
-        payload[source.name] = _read_text(source)
-    else:
-        payload = _dir_payload(source)
     retrieval[name] = {
-        "path": f"knowledge/{name}",
-        "external": False,
-        "formats": formats,
+        "path": display_path(source, layout.root),
+        "formats": _formats(relative_files),
     }
-    staging = _stage_payload(layout.root, payload,
-                             prefix=".devkit-knowledge-stage-")
-    try:
-        tx = FileTransaction(layout.root)
-        tx.copy_tree(staging, destination)
-        tx.write_text(retrieval_path, dump_yaml(retrieval))
-        tx.commit()
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
-
+    tx = FileTransaction(layout.root)
+    tx.write_text(retrieval_path, dump_yaml(retrieval))
+    tx.commit()
     return {
         "name": name,
-        "copied": len(payload),
-        "external": False,
-        "files": len(payload),
-        "destination": display_path(destination, layout.root),
+        "files": len(files),
+        "size_bytes": sum(path.stat().st_size for path in files),
+        "destination": display_path(source, layout.root),
         "retrieval": display_path(retrieval_path, layout.root),
     }
 
@@ -473,12 +390,9 @@ def preview_knowledge(layout: ProjectLayout, name: str, query: str = "",
     if limit <= 0:
         return []
 
-    entry = _retrieval_entry(layout, name)
-    external = bool(entry.get("external"))
-    directory = layout.knowledge_base_dir(name)
-    source = _source_for_entry(layout, name) if external else directory
+    source = _source_for_entry(layout, name) or layout.knowledge_base_dir(name)
     texts: list[tuple[Path, str]] = []
-    for path in _knowledge_files(source) if source is not None else []:
+    for path in _files_for_source(source) if source is not None else []:
         if path.suffix.lower() not in SUPPORTED_KNOWLEDGE_SUFFIXES:
             continue
         text = _try_read_text(path)
@@ -492,7 +406,7 @@ def preview_knowledge(layout: ProjectLayout, name: str, query: str = "",
             if not excerpt:
                 continue
             results.append({
-                "file": str(path) if external else display_path(path, layout.root),
+                "file": display_path(path, layout.root),
                 "start_line": start,
                 "end_line": end,
                 "score": 0.0,
@@ -508,7 +422,7 @@ def preview_knowledge(layout: ProjectLayout, name: str, query: str = "",
 
     results = []
     for path, text in texts:
-        relative = str(path) if external else display_path(path, layout.root)
+        relative = display_path(path, layout.root)
         for start, end, chunk in _paragraph_chunks(text):
             score = _score(chunk, tokens)
             if score <= 0:
@@ -546,7 +460,8 @@ def delete_knowledge(layout: ProjectLayout, name: str) -> dict[str, Any]:
     touched = _remove_refs(tx, layout, name)
     if has_entry:
         tx.write_text(retrieval_path, dump_yaml(retrieval))
-    tx.delete(layout.knowledge_base_dir(name), tree=True)
+    # The source is registered in place: deleting a Knowledge base must never
+    # remove files from it.
     tx.commit()
     return {
         "name": name,

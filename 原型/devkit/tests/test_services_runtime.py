@@ -74,7 +74,7 @@ class WorkspaceServiceTests(ServiceTestBase):
         self.assertEqual(len(listed), 1)
         item = listed[0]
         self.assertEqual(item["id"], "ws_001")
-        self.assertEqual(item["path"], "workspace/ws_001")
+        self.assertEqual(item["path"], str((self.layout.root / "workspace" / "ws_001").resolve()))
         self.assertEqual(item["file_count"], 0)
         self.assertEqual(item["size_bytes"], 0)
         self.assertEqual(item["snapshots"], [])
@@ -113,7 +113,7 @@ class WorkspaceServiceTests(ServiceTestBase):
         self.assertTrue((outside / ".git").is_dir())
         self.assertEqual(self.save_calls, 2)
 
-    def test_nonempty_requires_confirmation_then_clear(self):
+    def test_nonempty_requires_confirmation_then_keeps_files(self):
         target = self.layout.root / "existing"
         target.mkdir()
         (target / "a.txt").write_text("a", encoding="utf-8")
@@ -132,15 +132,16 @@ class WorkspaceServiceTests(ServiceTestBase):
         self.assertEqual(self.save_calls, 0)
 
         result = workspace_service.create_workspace(
-            self.layout, self.workspaces, self.save, path="existing", clear=True
+            self.layout, self.workspaces, self.save, path="existing", confirm=True
         )
         self.assertEqual(result["snapshots"], [])
-        self.assertFalse((target / "a.txt").exists())
-        self.assertFalse((target / "b.txt").exists())
+        self.assertTrue((target / "a.txt").exists())
+        self.assertTrue((target / "b.txt").exists())
+        self.assertEqual((target / "b.txt").read_text(encoding="utf-8"), "bb")
         self.assertTrue((target / ".git").is_dir())
         self.assertEqual(self.save_calls, 1)
 
-    def test_clear_restores_directory_when_preparation_fails(self):
+    def test_confirmed_nonempty_creation_keeps_directory_when_preparation_fails(self):
         target = self.layout.root / "rollback"
         target.mkdir()
         (target / "keep.txt").write_text("precious", encoding="utf-8")
@@ -151,7 +152,7 @@ class WorkspaceServiceTests(ServiceTestBase):
             with self.assertRaises(RuntimeError):
                 workspace_service.create_workspace(
                     self.layout, self.workspaces, self.save,
-                    path="rollback", clear=True,
+                    path="rollback", confirm=True,
                 )
 
         self.assertEqual((target / "keep.txt").read_text(encoding="utf-8"), "precious")

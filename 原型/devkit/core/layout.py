@@ -248,12 +248,26 @@ class ProjectLayout:
         return result
 
     def knowledge_names(self) -> list[str]:
-        if not self.knowledge_dir.is_dir():
-            return []
-        return sorted(
-            p.name for p in self.knowledge_dir.iterdir()
-            if p.is_dir() and p.name not in {".git"} and not p.name.startswith(".")
-        )
+        """Knowledge names come from ``retrieval.yaml``; a directory is not required.
+
+        Knowledge is registered in place, so a name normally has no directory
+        under ``knowledge/`` at all.  Directories are still accepted so older
+        projects keep listing their Knowledge bases.
+        """
+        names: set[str] = set()
+        if self.knowledge_dir.is_dir():
+            names.update(
+                p.name for p in self.knowledge_dir.iterdir()
+                if p.is_dir() and p.name not in {".git"} and not p.name.startswith(".")
+            )
+        if self.retrieval_path.is_file():
+            try:
+                data = load_yaml(self.retrieval_path, default={}) or {}
+            except Exception:
+                data = {}
+            if isinstance(data, dict):
+                names.update(str(key) for key in data if not str(key).startswith("."))
+        return sorted(names)
 
     def test_case_ids(self) -> list[str]:
         if not self.tests_dir.is_dir():
