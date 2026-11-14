@@ -237,12 +237,13 @@ class KnowledgeServiceTests(ServiceTestBase):
         self.assertEqual(exc.exception.code, ErrorCode.UNSUPPORTED)
         self.assertFalse((self.layout.knowledge_dir / "bad_format").exists())
 
-    def test_add_knowledge_rejects_dir_without_supported_files(self) -> None:
+    def test_add_knowledge_accepts_dir_without_supported_files(self) -> None:
         self.write("source/plain/notes.txt", "plain text")
-        with self.assertRaises(CommandError) as exc:
-            knowledge.add_knowledge(self.layout, "bad_dir", "source/plain")
-        self.assertEqual(exc.exception.code, ErrorCode.INVALID_VALUE)
-        self.assertFalse((self.layout.knowledge_dir / "bad_dir").exists())
+        result = knowledge.add_knowledge(self.layout, "plain_dir", "source/plain")
+        self.assertEqual(result["name"], "plain_dir")
+        self.assertEqual(result["files"], 0)
+        entry = load_yaml(self.layout.retrieval_path)["plain_dir"]
+        self.assertEqual(entry["path"], "source/plain")
 
     def test_add_knowledge_rollback_leaves_zero_changes(self) -> None:
         self.make_source_tree()
@@ -280,9 +281,17 @@ class KnowledgeServiceTests(ServiceTestBase):
         self.assertEqual(record["path"], "source/guides")
         self.assertNotIn("external", record)
         self.assertEqual(record["file_count"], 3)
-        self.assertEqual(record["format"], "mixed")
+        self.assertEqual(record["format"], "dir")
         self.assertEqual(record["used_by"], ["general/respond"])
         datetime.fromisoformat(record["modified"])
+
+    def test_directory_source_without_supported_files_is_valid(self) -> None:
+        source = self.root / "source" / "rust_learn"
+        source.mkdir(parents=True)
+        (source / "lib.rs").write_text("fn main() {}\n", encoding="utf-8")
+        knowledge.add_knowledge(self.layout, "rust_learn", "source/rust_learn")
+        report = knowledge.validate_knowledge_bases(self.layout, "rust_learn")
+        self.assertTrue(report.ok, [issue.as_line() for issue in report.issues])
 
     def test_validate_unknown_and_bad_retrieval(self) -> None:
         report = knowledge.validate_knowledge_bases(self.layout, "missing")

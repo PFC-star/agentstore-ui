@@ -10,7 +10,6 @@ leaves the previous files byte-for-byte intact.
 from __future__ import annotations
 
 import copy
-import json
 import os
 import re
 from datetime import datetime, timezone
@@ -284,26 +283,6 @@ def _validate_spec(spec: Any) -> dict[str, Any]:
     data["type"] = transport
     data["transport"] = transport
     return data
-
-
-def parse_add_json(raw: str) -> dict[str, Any]:
-    """Parse and validate the JSON object accepted by ``add-json``."""
-    if not isinstance(raw, str):
-        raise CommandError(ErrorCode.INVALID_VALUE, "add-json expects a JSON string")
-    try:
-        data = json.loads(raw)
-    except (json.JSONDecodeError, ValueError) as exc:
-        raise CommandError(
-            ErrorCode.PARSE_ERROR,
-            f"invalid JSON: {exc}",
-            remediation=["pass a complete JSON object, for example {\"type\":\"remote\",\"url\":\"https://...\"}"],
-        )
-    if not isinstance(data, dict):
-        raise CommandError(
-            ErrorCode.INVALID_VALUE,
-            "add-json requires a JSON object at the top level",
-        )
-    return _validate_spec(data)
 
 
 # ---------------------------------------------------------------------------
@@ -852,3 +831,8 @@ def delete_server(layout: ProjectLayout, name: str) -> dict[str, Any]:
         "touched": touched,
         "policy_updated": policy_updated,
     }
+
+
+def rename_server(layout: ProjectLayout, name: str, new_name: str) -> dict[str, Any]:
+    from .base import rename_project_resource
+    return rename_project_resource(layout, "mcp", name, new_name)

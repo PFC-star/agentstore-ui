@@ -120,6 +120,7 @@ def _resolve_startup(*, allow_init: bool = True) -> int:
 TEMPLATES = [
     ("empty", "Empty project", "最简、可运行的项目"),
     ("travel", "Travel agent", "包含完整资源的旅游攻略示例"),
+    ("cancel", "Cancel", "不创建项目，退出 TrisMind"),
 ]
 
 
@@ -141,7 +142,7 @@ def _template_lines(index: int, width: int = 57) -> list[str]:
         rows.append(_box_row(f"  {marker} {label}", inner))
         rows.append(_box_row(f"    {description}", inner))
         rows.append(_box_row("", inner))
-    rows.append(_box_row("  Enter create · Esc cancel", inner))
+    rows.append(_box_row("  Enter create", inner))
     rows.append("└" + "─" * inner + "┘")
     return rows
 
@@ -176,8 +177,9 @@ def _choose_template() -> str | None:
         elif key in (readchar.key.DOWN, "j", "J"):
             index = (index + 1) % len(TEMPLATES)
         elif key in (readchar.key.ENTER, "\r", "\n"):
-            return TEMPLATES[index][0]
-        elif key == readchar.key.ESC:
+            choice = TEMPLATES[index][0]
+            return None if choice == "cancel" else choice
+        elif key in (readchar.key.ESC, "\x1b", "ESC", "escape"):
             return None
         else:
             continue
@@ -279,7 +281,7 @@ def _upgrade() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv in (["--version"], ["-V"]):
+    if argv in (["--version"], ["-V"], ["version"]):
         return _print_version()
 
     parser = argparse.ArgumentParser(

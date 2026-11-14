@@ -550,10 +550,16 @@ def validate_knowledge(layout: ProjectLayout, name: str,
         report.add("missing_file", source, "Knowledge source does not exist", resource=name)
         return report
 
-    files = _collect_knowledge_files(source, supported_only=True)
-    if not files:
-        report.add("missing_file", source, "Knowledge source has no supported files",
-                   resource=name)
+    if source.is_file():
+        if source.suffix.lower() not in SUPPORTED_KNOWLEDGE_SUFFIXES:
+            report.add("invalid_value", source,
+                       "Knowledge source must be Markdown or YAML", resource=name)
+            return report
+        files = [source]
+    else:
+        # A directory is registered in place even when it holds no supported
+        # files yet; later additions become searchable without re-registering.
+        files = _collect_knowledge_files(source, supported_only=True)
     for file_path in files:
         report.checks += 1
         try:
@@ -687,6 +693,19 @@ def validate_target(layout: ProjectLayout, target: str) -> ValidationReport:
         if name in layout.mcp_names():
             return validate_mcp(layout, name)
         return _named(layout, "tool", name, layout.tool_names(), validate_tool)
+    if target.startswith("ability.") and ".node." in target:
+        rest = target.split(".", 1)[1]
+        ability_id, _, node_id = rest.partition(".node.")
+        report = ValidationReport(target)
+        if ability_id not in layout.ability_ids():
+            report.add("unresolved_reference", layout.abilities_dir,
+                       f"Ability does not exist: {ability_id}")
+            return report
+        if node_id not in layout.node_ids(ability_id):
+            report.add("unresolved_reference", layout.nodes_dir(ability_id),
+                       f"Node does not exist: {node_id}")
+            return report
+        return validate_node(layout, ability_id, node_id)
     if target.startswith("ability."):
         ability_id = target.split(".", 1)[1]
         if ability_id not in layout.ability_ids():

@@ -200,18 +200,4 @@ def preflight(layout: ProjectLayout, package_bytes: bytes, version: str) -> list
             blockers.append(f"version {version} is not greater than current version {current}")
     except Exception:
         blockers.append(f"invalid version format: {version}")
-    if not str((metadata or {}).get("name") or "").strip():
-        blockers.append("metadata.name is required")
-    if not str((metadata or {}).get("description") or "").strip():
-        blockers.append("metadata.description is required for a store listing")
-    policy = load_yaml(layout.policy_path, default={}) or {}
-    permissions = policy.get("permissions") if isinstance(policy, dict) else None
-    if not isinstance(permissions, dict) or not permissions:
-        blockers.append("policy.permissions is empty")
-    # Secret scan: tokens must not be embedded in packaged source.
-    secret_markers = (b"BEGIN PRIVATE KEY", b"sk-live-", b"AKIA")
-    if any(marker in package_bytes for marker in secret_markers):
-        blockers.append("package appears to contain a secret or credential file")
-    if b"/Users/" in package_bytes or b"/home/" in package_bytes:
-        blockers.append("package contains an absolute external-project path")
     return blockers

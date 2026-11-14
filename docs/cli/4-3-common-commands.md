@@ -54,34 +54,17 @@ project ▸ workspace
 Workspace ▸
 ```
 
-进入后提示符变为 `Workspace ▸`，此时可以使用 `new`、`list`、`snapshot`、`diff`、`revert`、`delete` 和 `exit`。这些命令不能在 `project ▸` 直接输入。
+进入后提示符变为 `Workspace ▸`，此时可以使用 `new`、`list`、`snapshot`、`diff`、`revert` 和 `exit`。这些命令不能在 `project ▸` 直接输入。
 
-`workspace` 不接收参数，只能在 `project ▸` 退出工作区管理时执行 [`exit`](#退出工作区管理)。
+`workspace` 不接收参数。离开工作区管理时执行 [`exit`](#退出工作区管理)。
 
 ### 新建工作区
 
-`new` 创建一个新的工作区。创建后得到一个以 `ws_` 开头的 id，例如 `ws_003`；快照、会话和运行都用这个 id 指定工作区。
+`new` 创建一个新的工作区。工作区用名称标识，名称只能包含小写字母、数字和下划线，并以小写字母开头。同一台机器上的工作区名称不能重复。快照、会话和运行都用名称指定工作区。
 
-```text
-Workspace ▸ new ./workspace/guide
-✓ created ws_003
+`new` 不接受参数。执行后先进入路径输入区，路径通过后再进入名称输入区：
 
-ws_003
-  name       guide
-  path       /Users/alice/agents/travel-guide/workspace/guide
-  created    2026-10-24 14:30
-  modified   2026-10-24 14:30
-  files      0 files · 0 B
-  snapshots  (none)
-  sessions   (none)
-```
-
-省略路径时，`new` 打开输入界面，要求填写目录：
-
-```text
-Workspace ▸ new
-  工作区路径 ▏
-```
+路径必须填写，路径留空时停留在路径输入区并提示必填。名称可以留空，留空时使用系统编码，例如 `ws_001`。名称与已有工作区重复时，需重新输入。
 
 路径的写法分两种：
 
@@ -95,9 +78,9 @@ Workspace ▸ new
 3. 路径不能与已有的工作区重复；
 4. 父目录必须可写。
 
-任何一项不满足时，命令直接拒绝，并说明是哪一条限制：
+任何一项不满足时，命令直接拒绝，并说明是哪一条限制。
 
-如果目标目录不存在，TrisMind 会直接创建。如果目录已存在但为空，就直接使用这个目录。若目录非空，会先要求确认，若
+如果目标目录不存在，TrisMind 会直接创建。如果目录已存在但为空，就直接使用这个目录。若目录非空，会先要求确认，确认界面显示目录中的文件数量与总大小。
 
 选择 **Continue** 把该目录用作工作区，目录中的现有文件保持原样；选择 **Cancel** 不修改目录，也不创建记录。
 
@@ -105,68 +88,82 @@ Workspace ▸ new
 
 ### 列出工作区
 
-`list` 列出这台机器上的全部工作区，包括其它项目使用的工作区。每个工作区显示目录、创建和修改时间、文件统计、快照，以及绑定到它的会话。
+`list` 打开整页列表，列出这台机器上的全部工作区，包括其它项目使用的工作区。列表页显示名称和摘要。
 
 ```text
-Workspace ▸ list
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ Search…                                                                │
+  ╰──────────────────────────────────────────────────────────────────────────╯
 
-ws_001
-  name       guide
-  path       /Users/alice/agents/travel-guide/workspace/guide
-  created    2026-10-24 09:12
-  modified   2026-10-24 16:40
-  files      18 files · 2.4 MB
-  snapshots
-    id        created            message
-    snap_001  2026-10-24 09:15   initial
-    snap_002  2026-10-24 13:30   before-refactor
-    snap_003  2026-10-24 16:40   final-draft
-  sessions
-    id        project             name
-    sess_001  travel-guide-agent  东京三日游
-    sess_004  food-blog-agent     京都攻略
+  ❯ guide
+    4 days ago · 18 files · 2.4 MB
 
-ws_002
-  name       draft
-  path       /Users/alice/work/draft
-  created    2026-10-24 14:30
-  modified   2026-10-24 14:30
-  files      0 files · 0 B
-  snapshots  (none)
-  sessions   (none)
+    draft
+    1 week ago · 0 files · 0 B
+
+  ↑↓ select · Ctrl+V preview · Ctrl+R rename · Ctrl+D delete · Type to search · Esc close
+```
+
+| 按键                | 作用                                                     |
+| ------------------- | -------------------------------------------------------- |
+| `↑` `↓`             | 选择条目                                                 |
+| `Ctrl+V` 或 `Enter` | 打开选中条目的详情页，只显示这一条的信息；`Esc` 返回列表 |
+| `Ctrl+R`            | 打开重命名界面；名称重复时在同一界面提示并要求重新输入   |
+| `Ctrl+D`            | 删除选中的条目，先显示确认界面                           |
+| `Esc`               | 关闭列表页，回到原来的日志                               |
+
+没有工作区时，列表页显示 `(none)`。命令只读取磁盘状态，不会修复、清理或重建任何内容。
+
+按 `Ctrl+V` 打开详情页，显示目录、创建和修改时间、文件统计、快照，以及绑定到它的会话。
+
+```text
+  guide
+
+    path       /Users/alice/agents/travel-guide/workspace/guide
+    created    2026-10-24 09:12
+    modified   2026-10-24 16:40
+    files      18 files · 2.4 MB
+    snapshots
+      id        created            message
+      snap_001  2026-10-24 09:15   initial
+      snap_002  2026-10-24 13:30   before-refactor
+      snap_003  2026-10-24 16:40   final-draft
+    sessions
+      project                  name
+      travel-guide-agent       tokyo_trip
+      food-blog-agent          kyoto_trip
+
+  Esc back to list
 ```
 
 每个字段的含义：
 
 | 字段 | 含义 |
 |---|---|
-| `ws_` 开头的标题行 | 工作区 id，其它命令用它指定工作区 |
-| `name` | 工作区名称，取自目录名，用于识别用途 |
+| 标题行 | 工作区名称 |
 | `path` | 工作区目录的绝对路径 |
 | `created` | 创建时间 |
 | `modified` | 目录内容最近一次变化的时间 |
 | `files` | 工作区内的文件数量与总大小 |
 | `snapshots` | 已创建的快照，列出 id、创建时间和说明；没有时显示 `(none)` |
-| `sessions` | 绑定到该工作区的会话，列出会话 id、所属项目和名称；没有时显示 `(none)` |
-
-同一个工作区可能被多个项目的会话绑定，因此 `sessions` 中会标出每个会话所属的项目。没有工作区时，`list` 输出空列表并提示先用 [`new`](#新建工作区) 创建。命令只读取磁盘状态，不会修复、清理或重建任何内容。
+| `sessions` | 绑定到该工作区的会话，列出所属项目和名称；没有时显示 `(none)` |
 
 ### 创建快照
 
 `snapshot` 把工作区当前的文件状态记录成一个版本。有了快照，才能比较不同时间的改动，或回滚到某个版本。
 
 ```text
-Workspace ▸ snapshot ws_001 before-refactor
-✓ successfully created snap_004
-  workspace ws_001
+Workspace ▸ snapshot guide before-refactor
+successfully created snap_004
+  workspace guide
   message   before-refactor
 ```
 
-命令的第一个参数是工作区 id，第二个参数是快照说明信息。说明信息必须填写，省略时会打开输入界面要求补充：
+命令的第一个参数是工作区名称，第二个参数是快照说明信息。说明信息必须填写，省略时会打开输入界面要求补充：
 
 ```text
-Workspace ▸ snapshot ws_001
-  please input message ▏
+Workspace ▸ snapshot guide
+  快照说明 ▏
 ```
 
 说明信息用于在快照列表和补全候选中区分不同版本，应写清这次快照对应的状态，例如 `before-refactor`、`final-draft`。说明信息为空时不能提交。
@@ -178,26 +175,26 @@ Workspace ▸ snapshot ws_001
 `diff` 比较工作区的两个状态，按文件列出新增、修改和删除。它只读取文件，不修改工作区，也不创建快照。
 
 ```text
-Workspace ▸ diff ws_001 snap_001 snap_002
+Workspace ▸ diff guide snap_001 snap_002
 
-workspace  ws_001 · /Users/alice/agents/travel-guide/workspace/guide
-from       snap_001 · initial
-to         snap_002 · before-refactor
+    workspace  guide · /Users/alice/agents/travel-guide/workspace/guide
+    from      snap_001 · initial
+    to        snap_002 · before-refactor
 
-modified  itinerary.md
-added     notes/day1.md
-deleted   old-plan.md
+    modified   itinerary.md
+    added      notes/day1.md
+    deleted    old-plan.md
 
-3 files changed
+    3 files changed
 ```
 
 `from` 是被比较的起始版本，`to` 是结束版本；`modified`、`added`、`deleted` 分别表示文件被修改、新增和删除。
 
 参数可以逐步省略，省略的规则如下：
 
-- `diff ws_001` 打开快照选择器，依次选择起始版本和结束版本；
-- `diff ws_001 snap_001` 比较该快照与工作区此刻的文件内容；
-- `diff ws_001 snap_001 snap_002` 比较两个快照。
+- `diff guide` 打开快照选择器，依次选择起始版本和结束版本；
+- `diff guide snap_001` 比较该快照与工作区此刻的文件内容；
+- `diff guide snap_001 snap_002` 比较两个快照。
 
 选择工作区后按 `Tab`，候选只包含这个工作区自己的快照，不会出现其它工作区的快照。省略结束版本时，“工作区此刻的文件内容”指磁盘上的实际状态，不需要先创建快照。
 
@@ -208,55 +205,37 @@ deleted   old-plan.md
 `revert` 把工作区恢复到某个快照的状态。这是一次会删除内容的操作：回滚后，工作区文件恢复到目标快照，目标之后的快照会被删除，且无法通过 TrisMind 找回。当前内容如果需要保留，应先把文件复制到工作区外。
 
 ```text
-Workspace ▸ revert ws_001 snap_002
+Workspace ▸ revert guide snap_002
 ```
 
-只给工作区 id 时，`revert` 先打开该工作区的快照选择器；同时给出快照 id 时，直接选定该快照，但仍要经过确认界面。
+只给工作区 name 时，`revert` 先打开该工作区的快照选择器；同时给出快照 id 时，直接选定该快照，但仍要经过确认界面。
 
-确认界面会列出工作区路径、目标快照，以及将被删除的快照：
-
-```text
-┌ Revert workspace ──────────────────────────────────────┐
-│ ws_001 · /Users/alice/agents/travel-guide/workspace/guide │
-│ 回滚到 snap_002 · before-refactor                      │
-│                                                       │
-│ 将删除                                                 │
-│   • snap_003 · final-draft                             │
-│   • snap_004 · review-complete                         │
-│                                                       │
-│   Cancel                              Revert           │
-└───────────────────────────────────────────────────────┘
-```
-
-回滚只影响该工作区的文件和快照，不修改项目源码，也不删除会话记录。回滚完成后停在 `Workspace ▸`。
+确认界面会列出工作区路径、目标快照，以及将被删除的快照，回滚只影响该工作区的文件和快照，不修改项目源码，也不删除会话记录。回滚完成后停在 `Workspace ▸`。
 
 ### 删除工作区
 
-`delete` 移除一个工作区记录，并同时删除绑定在它下面的会话。工作区目录和其中的文件不会被删除。
+执行 [`list`](#列出工作区) 打开列表页，选中工作区后按 `Ctrl+D`。
+
+确认界面显示工作区目录和将被一并移除的会话：
 
 ```text
-Workspace ▸ delete ws_001
+  guide · /Users/alice/agents/travel-guide/workspace/guide
+
+  将删除
+    • 工作区记录及其快照
+    • tokyo_trip
+    • kyoto_trip
+
+  不会删除
+    • 上面显示的目录路径中的文件
+
+  ● Cancel
+  ○ Delete
+
+  ↑↓ select · Enter confirm · Esc cancel
 ```
 
-执行后先显示影响范围，再要求确认：
-
-```text
-┌ Delete workspace ──────────────────────────────────────┐
-│ ws_001 · /Users/alice/agents/travel-guide/workspace/guide │
-│                                                       │
-│ 将删除                                                 │
-│   • 工作区记录及其快照                                 │
-│   • sess_001 · travel-guide-agent · 东京三日游         │
-│   • sess_004 · food-blog-agent · 京都攻略              │
-│                                                       │
-│ 不会删除                                               │
-│   • 上面显示的目录路径中的文件                         │
-│                                                       │
-│   Cancel                              Delete           │
-└───────────────────────────────────────────────────────┘
-```
-
-确认后工作区从 [`list`](#列出工作区) 中消失，绑定它的会话也一并移除。id 不存在时不做任何修改，只提示该工作区不存在。
+确认后工作区从列表中消失，绑定它的会话也一并移除。工作区目录和其中的文件始终保留。
 
 ### 退出工作区管理
 
@@ -282,94 +261,80 @@ project ▸ session
 Session ▸
 ```
 
-进入后可以使用 `new`、`list`、`delete` 和 `exit`。离开时执行 [`exit`](#退出会话管理)。
+进入后可以使用 `new`、`list` 和 `exit`。离开时执行 [`exit`](#退出会话管理)。
 
 ### 新建会话
 
-`new` 创建一个会话，并把它绑定到一个工作区。
+`new` 创建一个会话，并把它绑定到一个工作区。`new` 不接受参数。执行后先进入名称输入区，名称通过后再打开工作区选择器。
 
-```text
-Session ▸ new 东京三日游 --workspace ws_001
-✓ created sess_001
-  name       东京三日游
-  workspace  ws_001 · guide · /Users/alice/agents/travel-guide/workspace/guide
-```
-
-名称可以省略，省略时打开输入界面：
+名称规则与工作区一致：只能包含小写字母、数字和下划线，并以小写字母开头。名称可以留空，留空时使用系统编码，例如 `sess_001`：
 
 ```text
 Session ▸ new
+created sess_001 (system code)
+  workspace   guide · /Users/alice/agents/travel-guide/workspace/guide
+```
+
+填写名称时，结果行显示名称：
+
+```text
+Session ▸ new
+created tokyo_trip
+  workspace   guide · /Users/alice/agents/travel-guide/workspace/guide
+```
+
+名称在同一项目内不能重复；重复时会提示 `session name already exists: <name>`，并在名称输入区要求重新输入：
+
+```text
+Session ▸ new
+  session name already exists: tokyo_trip
   会话名称 ▏
 ```
 
-工作区也可以省略，省略时打开工作区选择器，列表中默认停在最近创建的工作区，仍需确认：
-
-```text
-Session ▸ new 东京三日游
-  选择工作区
-  ● ws_001  /Users/alice/agents/travel-guide/workspace/guide
-  ○ ws_002  /Users/alice/work/draft
-```
-
-名称和工作区都省略时，先询问名称，再选择工作区。整个过程中按 `Esc` 取消，不会留下会话记录。
+工作区必须选择，选择器默认停在最近创建的工作区，仍需确认。整个过程中按 `Esc` 取消，不会留下会话记录。
 
 还没有任何工作区时，命令停止并提示先进入 `Workspace ▸` 执行 [`new`](4-3-common-commands.md#新建工作区)。会话创建过程不会自动创建工作区。
 
-创建成功后，TrisMind 生成形如 `sess_001` 的唯一 id。名称只用于识别，允许重复；后续命令一律使用 id。一个工作区可以绑定多个会话，但一个会话只能绑定一个工作区。需要换工作区时，新建一个会话。
+一个工作区可以绑定多个会话，但一个会话只能绑定一个工作区。需要换工作区时，新建一个会话。
 
 ### 列出会话
 
-`list` 显示当前项目的全部会话，包括 id、名称、绑定的工作区、最后修改时间和最后一次输入。
+`list` 打开整页列表，显示当前项目的全部会话名称和摘要。按 `Ctrl+V` 打开详情页，显示绑定的工作区、最后修改时间和最后一次输入。
 
 ```text
-Session ▸ list
+  tokyo_trip
 
-sess_001
-  name       东京三日游
-  workspace  ws_001 · guide · /Users/alice/agents/travel-guide/workspace/guide
-  modified   2026-10-24 10:15
-  last       帮我排一次东京三日游
+    workspace   guide · /Users/alice/agents/travel-guide/workspace/guide
+    modified    2026-10-24 10:15
+    last        帮我排一次东京三日游
 
-sess_002
-  name       京都两日游
-  workspace  ws_001 · guide · /Users/alice/agents/travel-guide/workspace/guide
-  modified   2026-10-24 11:40
-  last       换成京都
+  Esc back to list
 ```
 
 | 字段 | 含义 |
 |---|---|
-| `sess_` 开头的标题行 | 会话 id，其它命令用它指定会话 |
-| `name` | 创建时填写的名称，用于识别用途 |
-| `workspace` | 绑定的工作区 id、名称和目录 |
+| 标题行 | 会话名称 |
+| `workspace` | 绑定的工作区名称和目录 |
 | `modified` | 最后一次运行或修改的时间 |
 | `last` | 最后一条用户输入，便于回忆这个会话在做什么 |
 
-没有会话时显示 `(none)`。列表只读取会话记录，不读取工作区文件。
+没有会话时显示 `(none)`。列表只读取会话记录，不读取工作区文件。`list` 同样打开整页列表，`Ctrl+V` 查看详情、`Ctrl+R` 重命名、`Ctrl+D` 删除、`Esc` 关闭。
 
 ### 删除会话
 
-`delete` 移除一条会话记录。工作区和其中的文件保留。
+执行 `list` 打开列表页，选中会话后按 `Ctrl+D`。
 
 ```text
-Session ▸ delete sess_003
+  tokyo_trip
+  workspace · guide · /Users/alice/agents/travel-guide/workspace/guide
+
+  只删除会话记录，不删除工作区和其中的文件。
+
+  ● Cancel
+  ○ Delete
+
+  ↑↓ select · Enter confirm · Esc cancel
 ```
-
-执行后显示会话名称和绑定的工作区，再要求确认：
-
-```text
-┌ Delete session ────────────────────────────────────────┐
-│ sess_003 · 东京三日游                                  │
-│ workspace · ws_001                                     │
-│             /Users/alice/agents/travel-guide/workspace/guide │
-│                                                       │
-│ 只删除会话记录，不删除工作区和其中的文件。             │
-│                                                       │
-│   Cancel                              Delete           │
-└───────────────────────────────────────────────────────┘
-```
-
-正在运行的会话不能删除，需要先从运行中结束，再重新执行 `delete`。删除成功后停在 `Session ▸`。
 
 ### 退出会话管理
 
@@ -412,39 +377,39 @@ project ▸ ide abilities/guide_planning/ability.yaml
 
 `ide <file>` 接受三种写法：
 
-- **文件名**，例如 `ability.yaml`。TrisMind 在项目内查找同名文件。
+- **模糊查询**，例如 `abilit`。输入时就在输入框上方实时显示项目文件的相对路径候选，按 `Enter` 打开选中的文件。匹配多个文件时也可以在选择器中确认。
 - **项目内相对路径**，例如 `trismind/config.yaml`，从项目根目录开始计算。
 - **绝对路径**，按原地址使用。路径仍需位于项目内。
 
-只给文件名且项目里存在多个同名文件时，TrisMind 打开选择器列出完整路径，选择后打开对应文件：
+模糊查询命中一个文件时直接打开；命中多个文件时，TrisMind 打开选择器列出相对路径，选择后打开对应文件：
 
 ```text
   Select file
-  ● abilities/guide_planning/nodes/collect_info/node.yaml
-  ○ abilities/guide_review/nodes/collect_info/node.yaml
+  ● abilities/guide_planning/ability.md
+  ○ abilities/guide_planning/ability.yaml
+  ↑↓ select · Enter confirm · Esc cancel
 ```
 
 系统里没有可用的编辑器时，`ide <file>` 不报错，而是显示文件的绝对路径，提示手动打开。
 
 ### 查看状态
 
-`status` 显示当前使用哪个编辑器、系统中还检测到哪些编辑器，以及连接状态。
+`status` 显示当前使用哪个编辑器，以及系统中还检测到哪些编辑器。
 
 ```text
 IDE ▸ status
 
-  editor      Visual Studio Code
-  source      project setting
-  detected    Visual Studio Code · Cursor · IntelliJ IDEA
-  status      connected
+    editor      Visual Studio Code
+    detected
+      Visual Studio Code
+      Cursor
+      IntelliJ IDEA
 ```
 
 | 字段 | 含义 |
 |---|---|
 | `editor` | 当前用于打开文件的编辑器 |
-| `source` | 这个选择来自哪里：`project setting` 表示本项目手动选择过，`VISUAL` / `EDITOR` 表示来自同名环境变量，`detected` 表示自动检测到 |
 | `detected` | 系统中已安装、TrisMind 支持的编辑器 |
-| `status` | 与编辑器的连接状态：`connected` 表示可以正常打开文件 |
 
 没有手动选择编辑器时，TrisMind 会按下面的顺序自动选择一个：
 
@@ -466,8 +431,10 @@ IDE ▸ config
   Select editor
   ● Visual Studio Code
   ○ Cursor
-  ○ IntelliJ IDEA
+  ↑↓ select · Enter confirm · Esc cancel
 ```
+
+只列出系统中已安装的编辑器。
 
 确认后，之后执行 `ide <file>` 都使用这个编辑器。这个选择只作用于当前项目，不修改项目源码，也不随项目提交。取消则保持原来的选择。
 
@@ -489,15 +456,18 @@ project ▸
 ```text
 project ▸ help
 
-project ▸
-  help                    显示当前可用命令
-  login                   登录账号
-  logout                  登出当前账号
-  validate [target]       校验项目或当前资源
-  build                   构建提交产物
-  submit [options]        提交上架
-  ability                 选择或新建 Ability
-  ...
+    project ▸
+      help                                                Show commands available at the current prompt
+      login                                               Log in to the developer center through the b…
+      logout                                              Log out the current account
+      workspace                                           Enter workspace management
+      session                                             Enter session management
+      ide [file]                                          Open a project file in the configured IDE; w…
+      exit                                                Leave the current context
+      ability                                             Select or create an Ability
+      build                                               Validate, then build a manifest and package
+      config                                              Inspect and modify project Config
+      ...
 ```
 
 每行左侧是命令的完整用法，右侧是一句简短说明。`help` 不接受参数，只输出文本，不修改任何文件。

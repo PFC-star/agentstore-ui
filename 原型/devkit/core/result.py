@@ -17,6 +17,7 @@ class ErrorCode:
     CONFLICT = "conflict"
     CONFIRM_REQUIRED = "confirm_required"
     CANCELLED = "cancelled"
+    DUPLICATE_NAME = "duplicate_name"
     IO_ERROR = "io_error"
     PARSE_ERROR = "parse_error"
     INVALID_VALUE = "invalid_value"

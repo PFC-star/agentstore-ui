@@ -42,8 +42,8 @@ GLOBAL_COMMANDS = frozenset({"help", "login", "logout", "workspace", "session", 
 
 # Commands that are valid in the "management" pages in addition to global ones.
 PAGE_COMMANDS = {
-    SCOPE_WORKSPACE: frozenset({"list", "new", "snapshot", "diff", "revert", "delete", "exit"}),
-    SCOPE_SESSION: frozenset({"list", "new", "delete", "exit"}),
+    SCOPE_WORKSPACE: frozenset({"list", "new", "snapshot", "diff", "revert", "exit"}),
+    SCOPE_SESSION: frozenset({"list", "new", "exit"}),
     SCOPE_IDE: frozenset({"status", "config", "exit"}),
 }
 
@@ -341,12 +341,12 @@ CATALOG: list[CommandSpec] = [
                 handler="validate"),
     CommandSpec("test", (), "", "Enter test case management", handler="enter_test"),
     CommandSpec("build", (), "", "Validate, then build a manifest and package", handler="build"),
-    CommandSpec("submit", (), "[--bump <patch|minor|major>] [--version <x.y.z>] [--note <text>]",
+    CommandSpec("submit", (), "[--bump <patch|minor|major>] [--version <x.y.z>] [--message <text>]",
                 "Create a new version and submit it to the store",
                 args=(
                     _a("bump", kind="flag", choices=("patch", "minor", "major"), description="version bump"),
                     _a("version", kind="flag", description="explicit version"),
-                    _a("note", kind="flag", description="release note"),
+                    _a("message", kind="flag", description="submission message"),
                 ),
                 handler="submit"),
     CommandSpec("run", (), "[--session <id>] [--workspace <id>] [--plan <mode>] [--approval <mode>] [--capability <tier>] [--new] [prompt]",
@@ -381,8 +381,6 @@ CATALOG: list[CommandSpec] = [
                 handler="ability_node"),
     CommandSpec("validate", (SCOPE_ABILITY,), "[target]", "Validate this Ability or a target",
                 args=(_a("target", completer="validate_target"),), handler="validate"),
-    CommandSpec("delete", (SCOPE_ABILITY,), "", "Delete the current Ability", destructive=True,
-                handler="ability_delete"),
 
     # ---- Node ---------------------------------------------------------
     CommandSpec("new", (SCOPE_NODE,), "[id]", "Create a Node in the current Ability",
@@ -392,8 +390,6 @@ CATALOG: list[CommandSpec] = [
                 args=(_a("id", completer="node"),), handler="node_switch"),
     CommandSpec("validate", (SCOPE_NODE,), "[target]", "Validate this Node or a target",
                 args=(_a("target", completer="validate_target"),), handler="validate"),
-    CommandSpec("delete", (SCOPE_NODE,), "", "Delete the current Node", destructive=True,
-                handler="node_delete"),
 
     # ---- Skill --------------------------------------------------------
     CommandSpec("new", (SCOPE_SKILL,), "[name]", "Create a Skill",
@@ -401,9 +397,6 @@ CATALOG: list[CommandSpec] = [
     CommandSpec("list", (SCOPE_SKILL,), "", "List Skills", handler="skill_list"),
     CommandSpec("validate", (SCOPE_SKILL,), "[target]", "Validate Skills or a target",
                 args=(_a("target", completer="validate_target"),), handler="validate"),
-    CommandSpec("delete", (SCOPE_SKILL,), "<name>", "Delete a Skill",
-                args=(_a("name", required=True, completer="skill"),), destructive=True,
-                handler="skill_delete"),
 
     # ---- Tool ---------------------------------------------------------
     CommandSpec("new", (SCOPE_TOOL,), "[name]", "Create a local Tool",
@@ -411,18 +404,11 @@ CATALOG: list[CommandSpec] = [
     CommandSpec("list", (SCOPE_TOOL,), "", "List local Tools and MCP servers", handler="tool_list"),
     CommandSpec("validate", (SCOPE_TOOL,), "[target]", "Validate Tools and MCP or a target",
                 args=(_a("target", completer="validate_target"),), handler="validate"),
-    CommandSpec("delete", (SCOPE_TOOL,), "<name>", "Delete a local Tool",
-                args=(_a("name", required=True, completer="tool"),), destructive=True,
-                handler="tool_delete"),
     CommandSpec("mcp", (SCOPE_TOOL,), "", "Enter MCP server management", handler="enter_mcp"),
 
     # ---- MCP ----------------------------------------------------------
     CommandSpec("add", (SCOPE_MCP,), "[name]", "Add an MCP server",
                 args=(_a("name", completer="new_id"),), handler="mcp_add"),
-    CommandSpec("add-json", (SCOPE_MCP,), "<name> <json>",
-                "Add an MCP server from a JSON object",
-                args=(_a("name", required=True), _a("json", required=True, kind="rest")),
-                handler="mcp_add_json"),
     CommandSpec("discover", (SCOPE_MCP,), "<name>", "Discover the server's tool inventory",
                 args=(_a("name", required=True, completer="mcp"),), handler="mcp_discover"),
     CommandSpec("connect", (SCOPE_MCP,), "<name>", "Authenticate and connect an MCP server",
@@ -433,9 +419,6 @@ CATALOG: list[CommandSpec] = [
                       _a("tool", required=True, completer="mcp_tool")), handler="mcp_schema"),
     CommandSpec("validate", (SCOPE_MCP,), "[target]", "Validate MCP or a target",
                 args=(_a("target", completer="validate_target"),), handler="validate"),
-    CommandSpec("delete", (SCOPE_MCP,), "<name>", "Delete an MCP server",
-                args=(_a("name", required=True, completer="mcp"),), destructive=True,
-                handler="mcp_delete"),
 
     # ---- Knowledge ----------------------------------------------------
     CommandSpec("add", (SCOPE_KNOWLEDGE,), "<name> <path>", "Copy project files into a Knowledge base",
@@ -448,9 +431,6 @@ CATALOG: list[CommandSpec] = [
                 "Preview representative or matching excerpts",
                 args=(_a("name", required=True, completer="knowledge"),
                       _a("query", kind="flag", description="search text")), handler="knowledge_preview"),
-    CommandSpec("delete", (SCOPE_KNOWLEDGE,), "<name>", "Delete a Knowledge base",
-                args=(_a("name", required=True, completer="knowledge"),), destructive=True,
-                handler="knowledge_delete"),
 
     # ---- Prompt -------------------------------------------------------
     CommandSpec("list", (SCOPE_PROMPT,), "", "List the project Prompt", handler="prompt_list"),
@@ -483,43 +463,33 @@ CATALOG: list[CommandSpec] = [
                 args=(_a("name", completer="new_id"),), handler="test_new"),
     CommandSpec("run", (SCOPE_TEST,), "[--case <id>]", "Run all tests or one case",
                 args=(_a("case", kind="flag", completer="test_case"),), handler="test_run"),
-    CommandSpec("delete", (SCOPE_TEST,), "<id>", "Delete a test case",
-                args=(_a("id", required=True, completer="test_case"),), destructive=True,
-                handler="test_delete"),
     CommandSpec("validate", (SCOPE_TEST,), "[target]", "Validate test cases or a target",
                 args=(_a("target", completer="validate_target"),), handler="validate"),
 
     # ---- Workspace ----------------------------------------------------
     CommandSpec("list", (SCOPE_WORKSPACE,), "", "List workspaces", handler="workspace_list"),
-    CommandSpec("new", (SCOPE_WORKSPACE,), "[path]", "Create a workspace",
-                args=(_a("path", completer="project_path"),), handler="workspace_new"),
-    CommandSpec("snapshot", (SCOPE_WORKSPACE,), "<workspace_id> [message]",
+    CommandSpec("new", (SCOPE_WORKSPACE,), "", "Create a workspace",
+                handler="workspace_new"),
+    CommandSpec("snapshot", (SCOPE_WORKSPACE,), "<workspace> [message]",
                 "Create a snapshot of a workspace",
-                args=(_a("workspace_id", required=True, completer="workspace"),
+                args=(_a("workspace", required=True, completer="workspace"),
                       _a("message")), handler="workspace_snapshot"),
-    CommandSpec("diff", (SCOPE_WORKSPACE,), "<workspace_id> [snapshot_a] [snapshot_b]",
+    CommandSpec("diff", (SCOPE_WORKSPACE,), "<workspace> [snapshot_a] [snapshot_b]",
                 "Compare snapshots or current workspace content",
-                args=(_a("workspace_id", required=True, completer="workspace"),
+                args=(_a("workspace", required=True, completer="workspace"),
                       _a("snapshot_a", completer="snapshot"),
                       _a("snapshot_b", completer="snapshot")), handler="workspace_diff"),
-    CommandSpec("revert", (SCOPE_WORKSPACE,), "<workspace_id> [snapshot_id]",
+    CommandSpec("revert", (SCOPE_WORKSPACE,), "<workspace> [snapshot_id]",
                 "Restore a workspace to a snapshot",
-                args=(_a("workspace_id", required=True, completer="workspace"),
+                args=(_a("workspace", required=True, completer="workspace"),
                       _a("snapshot_id", completer="snapshot")), destructive=True,
                 handler="workspace_revert"),
-    CommandSpec("delete", (SCOPE_WORKSPACE,), "<workspace_id>", "Delete a workspace record",
-                args=(_a("workspace_id", required=True, completer="workspace"),),
-                destructive=True, handler="workspace_delete"),
 
     # ---- Session ------------------------------------------------------
     CommandSpec("list", (SCOPE_SESSION,), "", "List sessions", handler="session_list"),
-    CommandSpec("new", (SCOPE_SESSION,), "[name] [--workspace <id>]",
+    CommandSpec("new", (SCOPE_SESSION,), "",
                 "Create a session bound to a workspace",
-                args=(_a("name"), _a("workspace", kind="flag", completer="workspace")),
                 handler="session_new"),
-    CommandSpec("delete", (SCOPE_SESSION,), "<session_id>", "Delete a session record",
-                args=(_a("session_id", required=True, completer="session"),),
-                destructive=True, handler="session_delete"),
 
     # ---- IDE ----------------------------------------------------------
     CommandSpec("status", (SCOPE_IDE,), "", "Show IDE selection and availability", handler="ide_status"),

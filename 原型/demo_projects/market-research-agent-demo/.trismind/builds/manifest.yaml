@@ -17,7 +17,7 @@ generated:
   - trismind/generated/mcp/local_stdio.yaml
   - trismind/generated/effective_policy.yaml
   - trismind/generated/knowledge/index.yaml
-  - trismind/generated/tools/market_research_exporter/tool.yaml
-  - trismind/generated/tools/market_research_exporter_v2/tool.yaml
-  - trismind/generated/tools/missing/tool.yaml
+  - trismind/generated/tools/local/market_research_exporter/tool.yaml
+  - trismind/generated/tools/local/market_research_exporter_v2/tool.yaml
+  - trismind/generated/tools/local/missing/tool.yaml
 tests_discovered: 11

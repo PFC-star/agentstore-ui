@@ -12,6 +12,45 @@ STATE_FILE = Path.home() / ".devkit_v04_state.json"
 STATE_VERSION = 2
 
 
+def _id_from_key(key: str, store: Dict[str, Dict[str, Any]]) -> int:
+    """Derive a unique integer id from a legacy ``ws_001``-style key."""
+    suffix = str(key).rsplit("_", 1)[-1]
+    # ``ws_001`` / ``sess_001`` map to the 0-based internal id 0.
+    candidate = int(suffix) - 1 if suffix.isdigit() else -1
+    used = {
+        record.get("id") for record in store.values()
+        if isinstance(record, dict) and isinstance(record.get("id"), int)
+    }
+    if candidate < 0 or candidate in used:
+        candidate = (max([int(value) for value in used] or [-1]) + 1)
+    return candidate
+
+
+def _infer_project_path(path_text: str, project_paths: List[str]) -> str:
+    """Best-effort project path for a legacy workspace record."""
+    if not path_text:
+        return ""
+    try:
+        path = Path(path_text).expanduser()
+    except (OSError, ValueError):
+        return ""
+    if not path.is_absolute():
+        return ""
+    best = ""
+    for candidate in project_paths:
+        try:
+            root = Path(candidate).expanduser().resolve()
+        except (OSError, ValueError):
+            continue
+        try:
+            path.resolve().relative_to(root)
+        except ValueError:
+            continue
+        if len(str(root)) > len(best):
+            best = str(root)
+    return best
+
+
 @dataclass
 class AppState:
     # 账号
@@ -151,6 +190,7 @@ class AppState:
                 allowed = {f.name for f in cls.__dataclass_fields__.values()}
                 data = {k: v for k, v in data.items() if k in allowed}
                 state = cls(**data)
+                state._migrate_records()
                 return state
             except Exception as exc:
                 # Keep the broken file for diagnosis instead of overwriting it.
@@ -163,6 +203,40 @@ class AppState:
                 state.persistence_error = f"state file was corrupt and has been backed up: {exc}"
                 return state
         return cls()
+
+    def _migrate_records(self) -> None:
+        """Upgrade pre-name workspace/session records in place.
+
+        Older state files keyed workspaces as ``ws_001`` and had no display
+        name or integer id.  New records use the global integer ``id``
+        internally and show ``name`` to the user.  Records whose path cannot be
+        interpreted are marked ``unavailable`` so ``list`` can say so instead of
+        failing.
+        """
+        project_paths = [
+            str(p.get("path") or "") for p in self.projects if p.get("path")
+        ]
+        for key, record in list(self.workspaces.items()):
+            if not isinstance(record, dict):
+                self.workspaces.pop(key, None)
+                continue
+            if not isinstance(record.get("id"), int):
+                record["id"] = _id_from_key(key, self.workspaces)
+            path_text = str(record.get("path") or "")
+            if not record.get("name"):
+                record["name"] = Path(path_text).name if path_text else key
+            if not record.get("project_path"):
+                record["project_path"] = _infer_project_path(path_text, project_paths)
+            if not path_text:
+                record["unavailable"] = True
+        for key, record in list(self.sessions.items()):
+            if not isinstance(record, dict):
+                self.sessions.pop(key, None)
+                continue
+            if not isinstance(record.get("id"), int):
+                record["id"] = _id_from_key(key, self.sessions)
+            if not record.get("name"):
+                record["name"] = key
 
     # ---- helpers ----
     def get_project(self, name: str) -> Optional[Dict[str, Any]]:

@@ -26,7 +26,7 @@ from ..core.spec import (
 )
 from ..core.text import format_table, is_dot_key
 from ..core.validation import ValidationReport, validate_project, validate_scope, validate_target
-from ..core.yamlio import dump_yaml, is_sensitive_key, load_yaml
+from ..core.yamlio import dump_yaml, load_yaml
 from ..services import ability as ability_service
 from ..services import build as build_service
 from ..services import config as config_service
@@ -45,18 +45,9 @@ from ..services.base import ProjectService, belongs_to_project
 from ..style import Color, Style, visible_width
 
 
-_IDE_SOURCES = {
-    "project": "project setting",
-    "visual": "VISUAL",
-    "editor": "EDITOR",
-    "running": "detected",
-    "installed": "detected",
-    "none": "detected",
-}
-
-
 VALIDATE_TARGETS = (
     "config", "policy", "prompt", "knowledge", "skill", "tool", "ability", "test",
+    "ability.<ability>.node.<node>",
 )
 
 
@@ -92,11 +83,6 @@ def _declared_nodes(record: Any) -> set[str]:
             if name:
                 out.add(str(name))
     return out
-
-
-def _ide_source(value: Any) -> str:
-    """Map the internal source key to the wording the docs promise."""
-    return _IDE_SOURCES.get(str(value or "").lower(), str(value or ""))
 
 
 def _plain(value: Any) -> str:
@@ -136,6 +122,59 @@ class Scope:
 
 
 @dataclass
+class ListPage:
+    """Interactive list page shared by every collection command.
+
+    The page shows a search box, the filtered entries and a key hint.  It is
+    independent from :class:`Panel` so a rename/delete confirmation can open on
+    top of it and return to the filtered list afterwards.
+    """
+
+    kind: str
+    items: list[dict[str, Any]] = field(default_factory=list)
+    index: int = 0
+    query: str = ""
+    # Full-screen page state: list -> detail / rename / confirm.
+    mode: str = "list"
+    selected: Optional[dict[str, Any]] = None
+    detail_lines: list[str] = field(default_factory=list)
+    rename_buffer: str = ""
+    rename_error: str = ""
+    confirm_lines: list[str] = field(default_factory=list)
+    confirm_index: int = 0
+    confirm_action: Optional[Callable[[], Optional[OperationResult]]] = None
+    notice: str = ""
+    on_preview: Optional[Callable[[dict[str, Any]], Optional[OperationResult]]] = None
+    on_rename: Optional[Callable[[dict[str, Any]], Optional[OperationResult]]] = None
+    on_delete: Optional[Callable[[dict[str, Any]], Optional[OperationResult]]] = None
+    refresh: Optional[Callable[[], None]] = None
+
+    @property
+    def filtered(self) -> list[dict[str, Any]]:
+        query = self.query.strip().lower()
+        if not query:
+            return list(self.items)
+        from ..core.text import fuzzy_score
+
+        scored: list[tuple[int, dict[str, Any]]] = []
+        for item in self.items:
+            name = str(item.get("name") or item.get("value") or "")
+            score = fuzzy_score(query, name)
+            if score is not None:
+                scored.append((score, item))
+        scored.sort(key=lambda pair: (-pair[0], str(pair[1].get("name") or "")))
+        return [item for _, item in scored]
+
+    @property
+    def current(self) -> Optional[dict[str, Any]]:
+        items = self.filtered
+        if not items:
+            return None
+        self.index = max(0, min(self.index, len(items) - 1))
+        return items[self.index]
+
+
+@dataclass
 class Panel:
     title: str
     stage: str
@@ -171,6 +210,7 @@ class CanonicalCommands:
         self.state = app.state
         self.registry = CommandRegistry()
         self.panel: Optional[Panel] = None
+        self.list_page: Optional[ListPage] = None
         self.auth = PrototypeAuth()
         self.scopes: list[Scope] = [Scope(SCOPE_PROJECT)]
         self._load_scope()
@@ -446,16 +486,22 @@ class CanonicalCommands:
         layout = self.layout()
         values: list[tuple[str, str]] = []
         if name == "workspace":
-            for ws_id, record in sorted(self.state.workspaces.items()):
-                if belongs_to_project(record, layout):
-                    values.append((ws_id, record.get("path", "")))
+            # Names are the user-facing identifier; ``ws_`` codes stay internal.
+            for ws_key, record in sorted(self.state.workspaces.items()):
+                values.append((record.get("name") or ws_key, record.get("path", "")))
         elif name == "session":
-            for sess_id, record in sorted(self.state.sessions.items()):
+            for sess_key, record in sorted(self.state.sessions.items()):
                 if belongs_to_project(record, layout):
-                    values.append((sess_id, record.get("name", "")))
+                    values.append((record.get("name") or sess_key,
+                                   record.get("last_input", "")))
         elif name == "snapshot":
-            workspace_id = tokens[1].value if len(tokens) > 1 else ""
-            record = self.state.workspaces.get(workspace_id, {})
+            workspace_value = tokens[1].value if len(tokens) > 1 else ""
+            record = {}
+            try:
+                key = workspace_service.resolve_key(self.state.workspaces, workspace_value)
+                record = self.state.workspaces.get(key, {})
+            except CommandError:
+                record = {}
             for snap in record.get("snapshots", []):
                 values.append((snap.get("id", ""), snap.get("message", "")))
         elif name in ("skill", "tool", "mcp", "knowledge", "ability", "node"):
@@ -472,7 +518,18 @@ class CanonicalCommands:
             elif name == "node":
                 ability_id = self.scope.ability_id or (self.scope.object_id if self.scope.kind == SCOPE_ABILITY else "")
                 values = [(n, "Node") for n in layout.node_ids(ability_id)] if ability_id else []
-        elif name in ("project_file", "project_path"):
+        elif name == "project_file":
+            root = layout.root
+            if prefix.startswith(("/", "\\", "~")):
+                return []
+            # Live fuzzy completion over project files, shown above the input
+            # just like command-name suggestions.
+            for path in ide_service.fuzzy_search_files(root, prefix, limit=20):
+                values.append((display_path(path, root), ""))
+            # Fuzzy results are already ranked; filtering them by ``startswith``
+            # would discard matches that contain the query mid-path.
+            return values[:20]
+        elif name == "project_path":
             root = layout.root
             if prefix.startswith(("/", "\\", "~")):
                 return []
@@ -522,6 +579,9 @@ class CanonicalCommands:
             values = [(t, "") for t in (
                 "config", "policy", "prompt", "knowledge", "skill", "tool", "ability", "test",
             )]
+            for ability_id in layout.ability_ids():
+                for node_id in layout.node_ids(ability_id):
+                    values.append((f"ability.{ability_id}.node.{node_id}", ""))
         elif name == "new_id":
             return []
         if prefix:
@@ -538,6 +598,676 @@ class CanonicalCommands:
 
     def close_panel(self) -> None:
         self.panel = None
+
+    # ---- list page ----------------------------------------------------
+    LIST_CTRL_V = "\x16"
+    LIST_CTRL_R = "\x12"
+    LIST_CTRL_D = "\x04"
+
+    def _open_list_page(self, kind: str, items: list[dict[str, Any]]) -> OperationResult:
+        self.panel = None
+        self.list_page = ListPage(
+            kind=kind,
+            items=items,
+            on_preview=lambda item: self._page_open_detail(item),
+            on_rename=lambda item: self._page_open_rename(item),
+            on_delete=lambda item: self._page_open_delete(item),
+            refresh=lambda: self._reload_list_page(kind),
+        )
+        return OperationResult.info("")
+
+    def _reload_list_page(self, kind: str) -> None:
+        if self.list_page is None:
+            return
+        try:
+            self.list_page.items = self._list_items(kind)
+        except CommandError:
+            pass
+        self.list_page.index = min(self.list_page.index, max(0, len(self.list_page.filtered) - 1))
+
+    @staticmethod
+    def _relative_time(value: str) -> str:
+        if not value:
+            return "-"
+        import time as _time
+        try:
+            stamp = _time.mktime(_time.strptime(value, "%Y-%m-%d %H:%M"))
+        except (ValueError, OverflowError):
+            return value
+        delta = max(0, int(_time.time() - stamp))
+        if delta < 60:
+            return "just now"
+        if delta < 3600:
+            return f"{delta // 60} min ago"
+        if delta < 86400:
+            return f"{delta // 3600} hours ago"
+        return f"{delta // 86400} days ago"
+
+    def _list_items(self, kind: str) -> list[dict[str, Any]]:
+        layout = self._validate_layout()
+        if kind == SCOPE_WORKSPACE:
+            rows = workspace_service.list_workspaces(
+                layout, self.state.workspaces, self.state.sessions)
+            return [{
+                "name": row.get("name") or row["id"],
+                "value": row["id"],
+                "subtitle": " · ".join([
+                    self._relative_time(row.get("modified") or ""),
+                    self._count(int(row.get("file_count") or 0), "file"),
+                    self._human_size(int(row.get("size_bytes") or 0)),
+                ]),
+            } for row in rows]
+        if kind == SCOPE_SESSION:
+            rows = session_service.list_sessions(self.state.sessions, layout)
+            return [{
+                "name": row.get("name") or row["id"],
+                "value": row["id"],
+                "subtitle": " · ".join([
+                    self._relative_time(row.get("modified") or ""),
+                    self._workspace_label(row.get("workspace")),
+                ]),
+            } for row in rows]
+        if kind == SCOPE_ABILITY:
+            return [{
+                "name": record.id,
+                "value": record.id,
+                "subtitle": " · ".join([
+                    record.description or "no description",
+                    self._node_summary(layout.node_ids(record.id)),
+                ]),
+            } for record in ability_service.list_abilities(layout)]
+        if kind == SCOPE_NODE:
+            ability_id = self.scope.ability_id
+            entry_node = _entry_node(layout.load_ability(ability_id))
+            items = []
+            for record in ability_service.list_nodes(layout, ability_id):
+                directory = record.path.parent
+                flags = ["entry" if (record.id == entry_node or record.data.get("entry") is True) else "normal"]
+                if (directory / "requirements.md").is_file():
+                    flags.append("requirements")
+                if (directory / "dod.md").is_file():
+                    flags.append("dod")
+                items.append({
+                    "name": record.id,
+                    "value": record.id,
+                    "subtitle": " · ".join(flags),
+                })
+            return items
+        if kind == SCOPE_SKILL:
+            items = []
+            for row in skill_service.list_skills(layout):
+                counts = row.get("counts", {})
+                total = sum(int(value) for value in counts.values())
+                items.append({
+                    "name": row["name"],
+                    "value": row["name"],
+                    "subtitle": f"{self._count(total, 'file')} · {row['path']}",
+                })
+            return items
+        if kind == SCOPE_TOOL:
+            return [{
+                "name": row["name"],
+                "value": row["name"],
+                "subtitle": f"{row.get('entry', '')}",
+            } for row in tool_service.list_tools(layout).get("local", [])]
+        if kind == SCOPE_MCP:
+            return [{
+                "name": row["name"],
+                "value": row["name"],
+                "subtitle": f"{row.get('type') or '-'} · "
+                            f"{self._count(int(row.get('discovered') or 0), 'tool')}",
+            } for row in mcp_service.list_servers(layout)]
+        if kind == SCOPE_KNOWLEDGE:
+            return [{
+                "name": row["name"],
+                "value": row["name"],
+                "subtitle": f"{self._count(int(row.get('file_count') or 0), 'file')} · "
+                            f"{row.get('format')}",
+            } for row in knowledge_service.list_knowledge(layout)]
+        if kind == SCOPE_TEST:
+            items = []
+            for row in testrunner.list_cases(layout):
+                runs = testrunner.history(layout, row["id"])
+                items.append({
+                    "name": row["id"],
+                    "value": row["id"],
+                    "subtitle": f"{self._count(len(runs), 'run')} · {row['path']}",
+                })
+            return items
+        return []
+
+    def list_page_lines(self, width: int, height: int = 24) -> list[str]:
+        """Public hook used by the full-screen frame renderer."""
+        return self._list_page_lines(width, height)
+
+    def _list_page_lines(self, width: int, height: int = 24) -> list[str]:
+        page = self.list_page
+        if page is None:
+            return []
+        inner = max(20, min(width - 6, 74))
+        if page.mode == "detail":
+            rows = [f"{Color.cyan()}{Style.BOLD}{page.selected.get('name', '') if page.selected else ''}{Style.RESET}", ""]
+            rows.extend(page.detail_lines or ["(no details)"])
+            rows.extend(["", f"{Style.DIM}Esc back to list{Style.RESET}"])
+            return [f"  {line}" for line in rows]
+        if page.mode == "rename":
+            name = page.selected.get("name", "") if page.selected else ""
+            rows = [f"{Color.cyan()}{Style.BOLD}Rename {name}{Style.RESET}", "",
+                    f"  New name: {page.rename_buffer}{self.CURSOR_BLOCK}"]
+            if page.rename_error:
+                rows.append(f"  {Color.red()}{page.rename_error}{Style.RESET}")
+            rows.extend(["", f"{Style.DIM}Enter confirm · Esc cancel{Style.RESET}"])
+            return [f"  {line}" for line in rows]
+        if page.mode == "confirm":
+            rows = list(page.confirm_lines) + [""]
+            for position, label in enumerate(("Cancel", "Delete")):
+                marker = "●" if position == page.confirm_index else "○"
+                color = Color.green() if position == page.confirm_index else ""
+                rows.append(f"{color}{marker} {label}{Style.RESET}")
+            rows.extend(["", "↑↓ select · Enter confirm · Esc cancel"])
+            return [f"  {line}" for line in rows]
+        # ---- list mode -------------------------------------------------
+        query = page.query or "Search…"
+        top = f"{Color.gray()}╭{'─' * inner}╮{Style.RESET}"
+        search = f"{Color.gray()}│{Style.RESET} {self._fit_width('⌕ ' + query, inner - 2)}"
+        pad = " " * max(0, inner - visible_width('⌕ ' + query) - 1)
+        rows = [top, f"{search}{pad}{Color.gray()}│{Style.RESET}",
+                f"{Color.gray()}╰{'─' * inner}╯{Style.RESET}", ""]
+        if page.notice:
+            rows.append(f"  {Style.DIM}{self._fit_width(page.notice, inner)}{Style.RESET}")
+            rows.append("")
+        items = page.filtered
+        if not items:
+            rows.append(f"{Style.DIM}  (none){Style.RESET}")
+        else:
+            footer_height = 3 + (2 if page.notice else 0)
+            visible = max(1, (max(6, height) - footer_height - 4) // 3)
+            start = max(0, min(page.index - visible // 2, max(0, len(items) - visible)))
+            for position in range(start, min(len(items), start + visible)):
+                item = items[position]
+                marker = "❯" if position == page.index else " "
+                color = Color.green() if position == page.index else ""
+                reset = Style.RESET if position == page.index else ""
+                rows.append(f"{color}{marker} {self._fit_width(item.get('name', ''), inner)}{reset}")
+                rows.append(f"{Style.DIM}  {self._fit_width(item.get('subtitle', ''), inner)}{Style.RESET}")
+                rows.append("")
+        rows.append(f"{Style.DIM}↑↓ select · Ctrl+V preview · Ctrl+R rename · Ctrl+D delete · Type to search · Esc close{Style.RESET}")
+        return [f"  {line}" for line in rows]
+
+    def _list_page_key(self, key: str) -> Optional[OperationResult]:
+        from ..input import line_editor as le
+
+        page = self.list_page
+        if page is None:
+            return None
+
+        if page.mode == "detail":
+            if key in (le.KEY_ESC, self.LIST_CTRL_V):
+                page.mode = "list"
+                page.detail_lines = []
+            return None
+
+        if page.mode == "rename":
+            if key == le.KEY_ESC:
+                page.mode = "list"
+                page.rename_error = ""
+                return None
+            if key in (le.KEY_BACKSPACE, "\x7f", "\b"):
+                page.rename_buffer = page.rename_buffer[:-1]
+                page.rename_error = ""
+                return None
+            if key in (le.KEY_ENTER, "\n"):
+                self._page_submit_rename()
+                return None
+            if isinstance(key, str) and len(key) == 1 and key.isprintable():
+                page.rename_buffer += key
+                page.rename_error = ""
+            return None
+
+        if page.mode == "confirm":
+            if key == le.KEY_ESC:
+                page.mode = "list"
+                return None
+            if key in (le.KEY_UP, le.KEY_DOWN, "k", "j", le.KEY_LEFT, le.KEY_RIGHT):
+                page.confirm_index = 1 - max(0, min(1, page.confirm_index))
+                return None
+            if key in (le.KEY_ENTER, "\n"):
+                if page.confirm_index == 0:
+                    page.mode = "list"
+                else:
+                    self._page_run_confirm()
+            return None
+
+        # ---- list mode -------------------------------------------------
+        if key == le.KEY_ESC:
+            self.list_page = None
+            return None
+        if key in (le.KEY_UP, "k"):
+            page.index = max(0, page.index - 1)
+            return None
+        if key in (le.KEY_DOWN, "j"):
+            page.index = min(max(0, len(page.filtered) - 1), page.index + 1)
+            return None
+        if key in (le.KEY_ENTER, self.LIST_CTRL_V):
+            item = page.current
+            if item is not None:
+                self._page_open_detail(item)
+            return None
+        if key == self.LIST_CTRL_R:
+            item = page.current
+            if item is not None:
+                self._page_open_rename(item)
+            return None
+        if key == self.LIST_CTRL_D:
+            item = page.current
+            if item is not None:
+                self._page_open_delete(item)
+            return None
+        if key in (le.KEY_BACKSPACE, "\x7f", "\b"):
+            # Backspace edits the search box; deletion is Ctrl+D.
+            page.query = page.query[:-1]
+            page.index = 0
+            return None
+        if isinstance(key, str) and len(key) == 1 and key.isprintable():
+            page.query += key
+            page.index = 0
+            return None
+        return None
+
+    # ---- full-screen page actions ------------------------------------
+    def _page_open_detail(self, item: dict[str, Any]) -> None:
+        page = self.list_page
+        if page is None:
+            return
+        page.selected = item
+        page.mode = "detail"
+        result = self._preview_item(page.kind, item)
+        if result is None:
+            page.detail_lines = ["(no details)"]
+        else:
+            page.detail_lines = ([result.message] if result.message else []) + result.details
+
+    def _page_open_rename(self, item: dict[str, Any]) -> None:
+        page = self.list_page
+        if page is None:
+            return
+        page.selected = item
+        page.mode = "rename"
+        page.rename_buffer = str(item.get("name") or "")
+        page.rename_error = ""
+
+    def _page_submit_rename(self) -> None:
+        page = self.list_page
+        if page is None or page.selected is None:
+            return
+        value = str(page.selected.get("value") or page.selected.get("name") or "")
+        result = self._rename_resource(page.kind, value, page.rename_buffer.strip())
+        if result is None or result.ok:
+            page.notice = f"renamed to {result.data.get('name') if result else page.rename_buffer}"
+            page.mode = "list"
+            if page.refresh:
+                page.refresh()
+        else:
+            page.rename_error = result.message
+
+    def _page_open_delete(self, item: dict[str, Any]) -> None:
+        page = self.list_page
+        if page is None:
+            return
+        page.selected = item
+        page.mode = "confirm"
+        page.confirm_index = 0
+        value = str(item.get("value") or item.get("name") or "")
+        page.confirm_lines = self._delete_impact_lines(page.kind, value)
+        page.confirm_action = lambda: self._perform_delete(page.kind, value)
+
+    def _page_run_confirm(self) -> None:
+        page = self.list_page
+        if page is None or page.confirm_action is None:
+            return
+        result = page.confirm_action()
+        page.mode = "list"
+        if result is not None and result.ok:
+            page.notice = result.message
+        elif result is not None:
+            page.notice = f"error: {result.message}"
+        page.selected = None
+        if page.refresh:
+            page.refresh()
+
+    def _delete_impact_lines(self, kind: str, value: str) -> list[str]:
+        layout = self._validate_layout()
+        if kind == SCOPE_WORKSPACE:
+            key = self._workspace_key(value)
+            record = self.state.workspaces.get(key) or {}
+            name = record.get("name") or value
+            bound = [sid for sid, sess in self.state.sessions.items()
+                     if sess.get("workspace") == key]
+            lines = [f"{name} · {self._abs_display(record.get('path'))}", "",
+                     "将删除", "  • 工作区记录及其快照"]
+            for sid in bound:
+                sess = self.state.sessions.get(sid) or {}
+                lines.append(f"  • {sess.get('name') or sid}")
+            lines.extend(["", "不会删除", "  • 上面显示的目录路径中的文件"])
+            return lines
+        if kind == SCOPE_SESSION:
+            record = self.state.sessions.get(value) or {}
+            return [str(record.get("name") or value),
+                    f"workspace · {self._workspace_label(record.get('workspace'))}",
+                    "", "只删除会话记录，不删除工作区和其中的文件。"]
+        if kind == SCOPE_ABILITY:
+            return [value, f"path   abilities/{value}/",
+                    f"nodes  {len(layout.node_ids(value))}",
+                    "", "同步更新", "  • trismind/config.yaml"]
+        if kind == SCOPE_NODE:
+            ability_id = self.scope.ability_id
+            return [value, f"ability  {ability_id}",
+                    f"path     abilities/{ability_id}/nodes/{value}/",
+                    "", "同步更新",
+                    f"  • abilities/{ability_id}/ability.yaml",
+                    f"  • abilities/{ability_id}/ability.md"]
+        path = {
+            SCOPE_SKILL: f"skills/{value}/",
+            SCOPE_TOOL: f"tools/local/{value}/",
+            SCOPE_MCP: f"tools/mcp/{value}/",
+            SCOPE_KNOWLEDGE: f"knowledge/{value}/",
+            SCOPE_TEST: f"test/{value}.test.yaml",
+        }.get(kind, value)
+        return [f"path  {path}"]
+
+    def _perform_delete(self, kind: str, value: str) -> Optional[OperationResult]:
+        try:
+            layout = self._validate_layout()
+            if kind == SCOPE_WORKSPACE:
+                key = self._workspace_key(value)
+                record = self.state.workspaces.get(key) or {}
+                workspace_service.delete_workspace(
+                    layout, self.state.workspaces, self.state.sessions,
+                    self.state.save, key)
+                return OperationResult.success(f"deleted {record.get('name') or value}")
+            if kind == SCOPE_SESSION:
+                record = self.state.sessions.get(value) or {}
+                running = self.state.current_session if self.app._in_run_scope() else ""
+                session_service.delete_session(
+                    self.state.sessions, self.state.save, value,
+                    running_session=running, layout=layout)
+                return OperationResult.success(f"deleted {record.get('name') or value}")
+            if kind == SCOPE_ABILITY:
+                result = ability_service.delete_ability(layout, value)
+                if self.scope.kind == SCOPE_ABILITY and self.scope.object_id == value:
+                    self._pop()
+                return OperationResult.success(f"deleted ability {value}",
+                                               details=result.get("details", []))
+            if kind == SCOPE_NODE:
+                ability_id = self.scope.ability_id
+                result = ability_service.delete_node(layout, ability_id, value)
+                if self.scope.kind == SCOPE_NODE and self.scope.object_id == value:
+                    self._pop()
+                return OperationResult.success(f"deleted node {value}",
+                                               details=result.get("details", []))
+            if kind == SCOPE_SKILL:
+                result = skill_service.delete_skill(layout, value)
+            elif kind == SCOPE_TOOL:
+                result = tool_service.delete_tool(layout, value)
+            elif kind == SCOPE_MCP:
+                result = mcp_service.delete_server(layout, value)
+            elif kind == SCOPE_KNOWLEDGE:
+                result = knowledge_service.delete_knowledge(layout, value)
+            elif kind == SCOPE_TEST:
+                result = testrunner.delete_case(layout, value)
+            else:
+                return OperationResult.failure(ErrorCode.UNSUPPORTED, f"cannot delete {kind}")
+            return OperationResult.success(f"deleted {value}",
+                                           details=result.get("details", []))
+        except CommandError as exc:
+            return exc.as_result()
+
+    def _preview_item(self, kind: str, item: dict[str, Any]) -> Optional[OperationResult]:
+        name = str(item.get("value") or item.get("name") or "")
+        layout = self._validate_layout()
+        if kind == SCOPE_WORKSPACE:
+            rows = workspace_service.list_workspaces(
+                layout, self.state.workspaces, self.state.sessions)
+            row = next((value for value in rows if value["id"] == name), None)
+            if row is None:
+                return OperationResult.failure(ErrorCode.NOT_FOUND, f"workspace not found: {name}")
+            return OperationResult.info("", details=self._workspace_block(row))
+        if kind == SCOPE_SESSION:
+            rows = session_service.list_sessions(self.state.sessions, layout)
+            row = next((value for value in rows if value["id"] == name), None)
+            if row is None:
+                return OperationResult.failure(ErrorCode.NOT_FOUND, f"session not found: {name}")
+            return OperationResult.info("", details=[
+                f"  workspace   {self._workspace_label(row.get('workspace'))}",
+                f"  modified    {row.get('modified') or '-'}",
+                f"  last        {row.get('last_input') or '-'}",
+            ])
+        if kind == SCOPE_ABILITY:
+            record = layout.load_ability(name)
+            node_ids = layout.node_ids(record.id)
+            details = [f"  description  {record.description or '-'}"]
+            if node_ids:
+                details.append(f"  nodes        {len(node_ids)}")
+                details.extend(f"    {node_id}" for node_id in node_ids)
+            else:
+                details.append("  nodes        none")
+            details.append(f"  path         {display_path(record.path.parent, layout.root)}/")
+            return OperationResult.info("", details=details)
+        if kind == SCOPE_NODE:
+            ability_id = self.scope.ability_id
+            record = layout.load_node(ability_id, name)
+            directory = record.path.parent
+            entry = _entry_node(layout.load_ability(ability_id))
+            return OperationResult.info("", details=[
+                f"  entry         {'yes' if record.id == entry or record.data.get('entry') is True else 'no'}",
+                f"  requirements  {'present' if (directory / 'requirements.md').is_file() else 'absent'}",
+                f"  dod           {'present' if (directory / 'dod.md').is_file() else 'absent'}",
+                f"  path          {display_path(directory, layout.root)}/",
+            ])
+        if kind == SCOPE_SKILL:
+            row = next((r for r in skill_service.list_skills(layout) if r["name"] == name), None)
+            if row is None:
+                return OperationResult.failure(ErrorCode.NOT_FOUND, f"skill not found: {name}")
+            counts = row.get("counts", {})
+            return OperationResult.info("", details=[
+                f"  scripts      {self._file_count(counts.get('scripts', 0))}",
+                f"  templates    {self._file_count(counts.get('templates', 0))}",
+                f"  references   {self._file_count(counts.get('references', 0))}",
+                f"  assets       {self._file_count(counts.get('assets', 0))}",
+                f"  path         {row['path']}/",
+            ])
+        if kind == SCOPE_TOOL:
+            row = next((r for r in tool_service.list_tools(layout).get("local", [])
+                        if r["name"] == name), None)
+            if row is None:
+                return OperationResult.failure(ErrorCode.NOT_FOUND, f"tool not found: {name}")
+            return OperationResult.info("", details=[
+                f"  entry     {row.get('entry', '')}",
+                f"  function  {row.get('function', '')}",
+            ])
+        if kind == SCOPE_MCP:
+            row = next((r for r in mcp_service.list_servers(layout)
+                        if r["name"] == name), None)
+            if row is None:
+                return OperationResult.failure(ErrorCode.NOT_FOUND, f"MCP server not found: {name}")
+            return OperationResult.info("", details=[
+                f"  type      {row.get('type') or '-'}",
+                f"  endpoint  {row.get('endpoint') or '-'}",
+                f"  state     {row.get('state', '')}",
+                f"  auth      {row.get('auth') or 'none'}",
+                f"  tools     {self._count(int(row.get('discovered') or 0), 'tool')}",
+                f"  enabled   {self._count(int(row.get('enabled') or 0), 'tool')}",
+            ])
+        if kind == SCOPE_KNOWLEDGE:
+            row = next((r for r in knowledge_service.list_knowledge(layout)
+                        if r["name"] == name), None)
+            if row is None:
+                return OperationResult.failure(ErrorCode.NOT_FOUND, f"Knowledge not found: {name}")
+            return OperationResult.info("", details=[
+                f"  files      {self._count(int(row.get('file_count') or 0), 'file')} · "
+                f"{self._human_size(row.get('size_bytes') or 0)}",
+                f"  format     {row['format']}",
+                f"  modified   {row.get('modified') or '-'}",
+                f"  path       {row.get('path', '')}",
+            ])
+        if kind == SCOPE_TEST:
+            rows = testrunner.history(layout, name)
+            details: list[str] = []
+            if rows:
+                details.append("  time                 result      duration")
+                for row in rows:
+                    details.append(
+                        f"  {row.get('time') or '-':<20} {row.get('result') or '-':<11} "
+                        f"{int(row.get('duration_ms') or 0) / 1000:.1f}s")
+            else:
+                details.append("no runs yet")
+            return OperationResult.info("", details=details)
+        return None
+
+    def _rename_item(self, kind: str, item: dict[str, Any]) -> Optional[OperationResult]:
+        value = str(item.get("value") or item.get("name") or "")
+
+        def submit(raw: str) -> Optional[OperationResult]:
+            return self._rename_resource(kind, value, raw)
+
+        return self._input(f"Rename {item.get('name') or value}", "New name:", submit,
+                           required=True)
+
+    def _rename_resource(self, kind: str, value: str, new_name: str) -> Optional[OperationResult]:
+        try:
+            layout = self._validate_layout()
+            if kind == SCOPE_WORKSPACE:
+                result = workspace_service.rename_workspace(
+                    layout, self.state.workspaces, self.state.save, value, new_name.strip())
+            elif kind == SCOPE_SESSION:
+                result = session_service.rename_session(
+                    self.state.sessions, self.state.save, value, new_name.strip())
+            elif kind in (SCOPE_ABILITY, SCOPE_NODE, SCOPE_SKILL, SCOPE_TOOL,
+                          SCOPE_MCP, SCOPE_KNOWLEDGE, SCOPE_TEST):
+                result = self._rename_project_resource(kind, value, new_name.strip())
+            else:
+                return OperationResult.failure(ErrorCode.UNSUPPORTED, f"cannot rename {kind}")
+        except CommandError as exc:
+            return exc.as_result()
+        if self.list_page is not None:
+            # The old query may no longer match the new name.
+            self.list_page.query = ""
+            if self.list_page.refresh:
+                self.list_page.refresh()
+        return OperationResult.success(
+            f"renamed to {result.get('name')}",
+            details=[],
+            data={"name": result.get("name") or new_name.strip()},
+        )
+
+    def _delete_item(self, kind: str, item: dict[str, Any]) -> Optional[OperationResult]:
+        value = str(item.get("value") or item.get("name") or "")
+        if kind == SCOPE_WORKSPACE:
+            return self._workspace_delete_confirm(value)
+        if kind == SCOPE_SESSION:
+            return self._session_delete_confirm(value)
+        return self._delete_project_resource(kind, value)
+
+    def _rename_project_resource(self, kind: str, value: str,
+                                 new_name: str) -> dict[str, Any]:
+        layout = self._validate_layout()
+        if kind == SCOPE_ABILITY:
+            result = ability_service.rename_ability(layout, value, new_name)
+        elif kind == SCOPE_NODE:
+            ability_id = self.scope.ability_id
+            result = ability_service.rename_node(layout, ability_id, value, new_name)
+        elif kind == SCOPE_SKILL:
+            result = skill_service.rename_skill(layout, value, new_name)
+        elif kind == SCOPE_TOOL:
+            result = tool_service.rename_tool(layout, value, new_name)
+        elif kind == SCOPE_MCP:
+            result = mcp_service.rename_server(layout, value, new_name)
+        elif kind == SCOPE_KNOWLEDGE:
+            result = knowledge_service.rename_knowledge(layout, value, new_name)
+        elif kind == SCOPE_TEST:
+            result = testrunner.rename_case(layout, value, new_name)
+        else:
+            raise CommandError(ErrorCode.UNSUPPORTED, f"cannot rename {kind}")
+        # Keep an open scope pointing at the renamed object.
+        if self.scope.kind == kind and self.scope.object_id == value:
+            self._replace(Scope(kind, new_name,
+                                self.scope.ability_id if kind == SCOPE_NODE else ""))
+        return result
+
+    def _delete_project_resource(self, kind: str, value: str) -> Optional[OperationResult]:
+        layout = self._validate_layout()
+
+        def after_delete(result: dict[str, Any]) -> OperationResult:
+            if self.list_page is not None and self.list_page.refresh:
+                self.list_page.refresh()
+            return OperationResult.success(
+                f"deleted {kind} {value}",
+                details=result.get("details", []),
+            )
+
+        if kind == SCOPE_ABILITY:
+            if value not in layout.ability_ids():
+                return OperationResult.failure(ErrorCode.NOT_FOUND, f"Ability not found: {value}")
+            nodes = layout.node_ids(value)
+            lines = [f"path   abilities/{value}/", f"nodes  {len(nodes)}"]
+
+            def confirmed_ability() -> Optional[OperationResult]:
+                try:
+                    result = ability_service.delete_ability(layout, value)
+                except CommandError as exc:
+                    return exc.as_result()
+                if self.scope.kind == SCOPE_ABILITY and self.scope.object_id == value:
+                    self._pop()
+                return after_delete(result)
+
+            return self._confirm(f"Delete ability {value}", lines, "Delete", confirmed_ability)
+
+        if kind == SCOPE_NODE:
+            ability_id = self.scope.ability_id
+            if value not in layout.node_ids(ability_id):
+                return OperationResult.failure(ErrorCode.NOT_FOUND, f"Node not found: {value}")
+            lines = [f"ability  {ability_id}",
+                     f"path     abilities/{ability_id}/nodes/{value}/"]
+
+            def confirmed_node() -> Optional[OperationResult]:
+                try:
+                    result = ability_service.delete_node(layout, ability_id, value)
+                except CommandError as exc:
+                    return exc.as_result()
+                if self.scope.kind == SCOPE_NODE and self.scope.object_id == value:
+                    self._pop()
+                return after_delete(result)
+
+            return self._confirm(f"Delete node {value}", lines, "Delete", confirmed_node)
+
+        services = {
+            SCOPE_SKILL: (skill_service.delete_skill, layout.skill_names(),
+                          f"skills/{value}/"),
+            SCOPE_TOOL: (tool_service.delete_tool, layout.tool_names(),
+                         f"tools/local/{value}/"),
+            SCOPE_MCP: (mcp_service.delete_server, layout.mcp_names(),
+                        f"tools/mcp/{value}/"),
+            SCOPE_KNOWLEDGE: (knowledge_service.delete_knowledge,
+                              layout.knowledge_names(), f"knowledge/{value}/"),
+            SCOPE_TEST: (testrunner.delete_case, layout.test_case_ids(),
+                         f"test/{value}.test.yaml"),
+        }
+        entry = services.get(kind)
+        if entry is None:
+            return OperationResult.failure(ErrorCode.UNSUPPORTED, f"cannot delete {kind}")
+        delete_fn, names, path = entry
+        if value not in names:
+            return OperationResult.failure(ErrorCode.NOT_FOUND, f"{kind} not found: {value}")
+        lines = [f"path  {path}"]
+
+        def confirmed() -> Optional[OperationResult]:
+            try:
+                result = delete_fn(layout, value)
+            except CommandError as exc:
+                return exc.as_result()
+            return after_delete(result)
+
+        return self._confirm(f"Delete {kind} {value}", lines, "Delete", confirmed)
 
     @staticmethod
     def _fit(text: str, width: int) -> str:
@@ -581,14 +1311,28 @@ class CanonicalCommands:
     def panel_lines(self, width: int) -> list[str]:
         panel = self.panel
         if panel is None:
+            # The full-screen list page draws in the content area, not the
+            # footer, so the footer stays empty while it is open.
             return []
         inner = max(12, min(width - 6, 74))
         rows: list[str] = []
-        for line in panel.impact[:6]:
-            rows.append(f"{Style.DIM}{self._fit_width(line, inner)}{Style.RESET}")
+        for line in panel.impact[:8]:
+            rows.append(self._fit_width(line, inner))
         if panel.impact:
-            rows.append(f"{Color.gray()}{'─' * inner}{Style.RESET}")
-        if panel.kind in ("select", "confirm"):
+            rows.append("")
+        if panel.kind == "confirm":
+            labels = [option[0] for option in panel.options] or ["Cancel", "Delete"]
+            cancel = labels[0]
+            action = labels[1] if len(labels) > 1 else ""
+            gap = max(2, inner - visible_width(cancel) - visible_width(action) - 2)
+            selected = max(0, min(panel.index, 1))
+            left = (f"{Color.green()}{Style.BOLD}{cancel}{Style.RESET}"
+                    if selected == 0 else cancel)
+            right = (f"{Color.green()}{Style.BOLD}{action}{Style.RESET}"
+                     if selected == 1 else action)
+            rows.append("  " + left + " " * gap + right)
+            hint = "Enter confirm · Esc cancel"
+        elif panel.kind == "select":
             total = len(panel.options)
             limit = 6
             index = max(0, min(panel.index, max(0, total - 1)))
@@ -625,7 +1369,8 @@ class CanonicalCommands:
                 rows.append(f"{Color.red()}{self._fit_width(panel.error, inner)}{Style.RESET}")
             hint = "Enter confirm · Esc cancel"
         rows.append(f"{Color.gray()}{'─' * inner}{Style.RESET}")
-        rows.append(f"{Style.DIM}{self._fit_width(hint, inner)}{Style.RESET}")
+        hint_style = "" if panel.kind == "confirm" else Style.DIM
+        rows.append(f"{hint_style}{self._fit_width(hint, inner)}{Style.RESET}")
 
         lead = "  "
         title = self._fit_width(panel.title, max(8, inner - 8))
@@ -644,6 +1389,8 @@ class CanonicalCommands:
     def panel_key(self, key: str) -> Optional[OperationResult]:
         panel = self.panel
         if panel is None:
+            if self.list_page is not None:
+                return self._list_page_key(key)
             return None
         from ..input import line_editor as le
 
@@ -724,6 +1471,9 @@ class CanonicalCommands:
     def emit(self, result: Optional[OperationResult]) -> None:
         if result is None:
             return
+        # Cancelling a panel is a normal outcome, not an error: print nothing.
+        if not result.ok and result.code == ErrorCode.CANCELLED:
+            return
         handler = self.app.handler
         if result.severity == "error" or not result.ok:
             suggested = []
@@ -731,7 +1481,7 @@ class CanonicalCommands:
                 suggested.append((item, ""))
             handler.error(result.message, "", suggested or None)
             for detail in result.details:
-                if detail.startswith("❎"):
+                if detail.startswith("❌"):
                     handler.msg(f"  {Color.red()}{detail}{Style.RESET}")
                 else:
                     handler.msg(f"  {Style.DIM}{detail}{Style.RESET}")
@@ -757,7 +1507,7 @@ class CanonicalCommands:
             for detail in result.details:
                 if detail.startswith("✅"):
                     handler.msg(f"    {Color.green()}{detail}{Style.RESET}")
-                elif detail.startswith("❎"):
+                elif detail.startswith("❌"):
                     handler.msg(f"    {Color.red()}{detail}{Style.RESET}")
                 else:
                     handler.msg(f"    {detail}")
@@ -774,7 +1524,7 @@ class CanonicalCommands:
             if layout is not None:
                 lines.extend(CanonicalCommands._success_tree(layout, scope or report.scope))
         else:
-            lines.extend(CanonicalCommands._issue_tree(report))
+            lines.extend(CanonicalCommands._issue_tree(report, layout))
         lines.append("")
         lines.extend(CanonicalCommands._summary_block(report))
         if report.ok:
@@ -806,12 +1556,19 @@ class CanonicalCommands:
     }
 
     @staticmethod
-    def _issue_tree(report: ValidationReport) -> list[str]:
-        """Group issues by scope, then file, and print locators per issue."""
+    def _issue_tree(report: ValidationReport,
+                    layout: Optional[ProjectLayout] = None) -> list[str]:
+        """Group issues by scope, then file, with a fixed locator block."""
         groups: dict[str, dict[str, list[ValidationIssue]]] = {}
         for issue in report.issues:
-            group = CanonicalCommands._issue_group(issue.path)
-            groups.setdefault(group, {}).setdefault(issue.path, []).append(issue)
+            path = issue.path
+            if layout is not None:
+                try:
+                    path = display_path(Path(issue.path), layout.root)
+                except (OSError, ValueError):
+                    path = issue.path
+            group = CanonicalCommands._issue_group(path)
+            groups.setdefault(group, {}).setdefault(path, []).append(issue)
         lines: list[str] = []
         for group, files in groups.items():
             if lines:
@@ -819,15 +1576,17 @@ class CanonicalCommands:
             lines.append(group)
             for path, issues in files.items():
                 for issue in issues:
-                    lines.append(f"  ❎ {issue.message or issue.code}")
+                    lines.append(f"  ❌ {issue.message or issue.code}")
                     lines.append(f"     error     {issue.code}")
-                    if issue.message:
-                        lines.append(f"     message   {issue.message}")
-                    lines.append(f"     file      {path}")
-                    if issue.line:
-                        lines.append(f"     line      {issue.line}")
+                    lines.append(f"     message   {issue.message or '-'}")
+                    if issue.code == "missing_file":
+                        lines.append(f"     expected  {path}")
+                    else:
+                        lines.append(f"     file      {path}")
                     if issue.field:
                         lines.append(f"     field     {issue.field}")
+                    if issue.line:
+                        lines.append(f"     line      {issue.line}")
                     fix = CanonicalCommands.FIX_HINTS.get(issue.code)
                     if fix:
                         lines.append(f"     fix       {fix}")
@@ -872,7 +1631,10 @@ class CanonicalCommands:
                 out.append(f"  ✅ abilities/{ability_id}/ability.yaml")
                 out.append(f"  ✅ abilities/{ability_id}/ability.md")
                 for node_id in layout.node_ids(ability_id):
-                    out.append(f"  ✅ abilities/{ability_id}/nodes/{node_id}")
+                    out.append(f"  node · {node_id}")
+                    out.append("    ✅ node.yaml")
+                    out.append("    ✅ prompt.md")
+                    out.append("    ✅ description.md")
             return out or ["(none)"]
         if scope == "skill":
             return CanonicalCommands._tree_entries(
@@ -912,20 +1674,24 @@ class CanonicalCommands:
         def file_line(path: str) -> str:
             return f"  ✅ {path}"
 
+        def ability_block(ability_id: str, *, include_nodes: bool = True,
+                          only_node: str = "") -> list[str]:
+            block = [f"ability · {ability_id}",
+                     file_line(f"abilities/{ability_id}/ability.yaml"),
+                     file_line(f"abilities/{ability_id}/ability.md")]
+            names = [only_node] if only_node else layout.node_ids(ability_id)
+            for node_id in names:
+                block.append(f"  node · {node_id}")
+                block.append("    ✅ node.yaml")
+                block.append("    ✅ prompt.md")
+                block.append("    ✅ description.md")
+            return block
+
         if scope in ("project", ""):
             lines = ["project", file_line("trismind/config.yaml"),
                      file_line("trismind/policy.yaml"), file_line("prompts/system.md")]
             for ability_id in layout.ability_ids():
-                lines.append("")
-                lines.append(f"ability · {ability_id}")
-                lines.append(file_line(f"abilities/{ability_id}/ability.yaml"))
-                lines.append(file_line(f"abilities/{ability_id}/ability.md"))
-                for node_id in layout.node_ids(ability_id):
-                    lines.append("")
-                    lines.append(f"  node · {node_id}")
-                    lines.append(f"    ✅ node.yaml")
-                    lines.append(f"    ✅ prompt.md")
-                    lines.append(f"    ✅ description.md")
+                lines.extend(ability_block(ability_id))
             groups = [
                 ("skill", "skills", layout.skill_names(), "SKILL.md"),
                 ("tool", "tools/local", layout.tool_names(), "tool.py"),
@@ -935,7 +1701,6 @@ class CanonicalCommands:
             ]
             for label, base, names, leaf in groups:
                 for name in names:
-                    lines.append("")
                     lines.append(f"{label} · {name}")
                     if leaf:
                         lines.append(file_line(f"{base}/{name}/{leaf}"))
@@ -948,20 +1713,10 @@ class CanonicalCommands:
             return CanonicalCommands._collection_tree(layout, scope)
         if scope.startswith("ability.") and ".node." in scope:
             _, ability_id, _, node_id = scope.split(".", 3)
-            return [f"ability · {ability_id}", f"  node · {node_id}",
-                    "    ✅ node.yaml", "    ✅ prompt.md", "    ✅ description.md"]
+            return ability_block(ability_id, only_node=node_id)
         if scope.startswith("ability."):
             ability_id = scope.split(".", 1)[1]
-            lines = [f"ability · {ability_id}",
-                     file_line(f"abilities/{ability_id}/ability.yaml"),
-                     file_line(f"abilities/{ability_id}/ability.md")]
-            for node_id in layout.node_ids(ability_id):
-                lines.append("")
-                lines.append(f"node · {node_id}")
-                lines.append("  ✅ node.yaml")
-                lines.append("  ✅ prompt.md")
-                lines.append("  ✅ description.md")
-            return lines
+            return ability_block(ability_id)
         if scope.startswith("skill."):
             return [f"skill · {scope.split('.', 1)[1]}",
                     file_line(f"skills/{scope.split('.', 1)[1]}/SKILL.md")]
@@ -1052,7 +1807,8 @@ class CanonicalCommands:
 
         def selected(value: Any) -> Optional[OperationResult]:
             if value == "new":
-                return self._input("New Ability", "Ability name:", self._create_ability)
+                return self._input("New Ability", "Ability name (lowercase letters, digits, underscores):", self._create_ability,
+                                   required=True)
             self._push(Scope(SCOPE_ABILITY, str(value)))
             return OperationResult.info("")
 
@@ -1120,7 +1876,7 @@ class CanonicalCommands:
         if self.scope.kind != SCOPE_TOOL:
             return OperationResult.failure(ErrorCode.PRECONDITION, "MCP is entered from Tool ▸")
         self._push(Scope(SCOPE_MCP))
-        return OperationResult.info("entered MCP ▸")
+        return OperationResult.info("")
 
     # ==================================================================
     # Project commands
@@ -1227,7 +1983,6 @@ class CanonicalCommands:
             f"  tools      {tools} local · {mcp} MCP",
             f"  knowledge  {counts.get('knowledge', 0)}",
             f"  prompts    {counts.get('prompts', 0)}",
-            f"  tests      {counts.get('tests', 0)}",
             "",
             "output",
             f"  manifest   {result['manifest']}",
@@ -1257,7 +2012,7 @@ class CanonicalCommands:
         })
         if not report.ok:
             lines = ["validate", f"  status  error", ""]
-            lines.extend(self._issue_tree(report))
+            lines.extend(self._issue_tree(report, layout))
             lines.append("")
             lines.extend(self._summary_block(report))
             return OperationResult.failure(ErrorCode.VALIDATION_FAILED,
@@ -1271,7 +2026,7 @@ class CanonicalCommands:
             layout = self._validate_layout()
             bump = str(parsed.flags.get("bump", ""))
             version = str(parsed.flags.get("version", ""))
-            note = str(parsed.flags.get("note", ""))
+            note = str(parsed.flags.get("message", ""))
             if bump and version:
                 return OperationResult.failure(
                     ErrorCode.INVALID_INPUT,
@@ -1312,7 +2067,7 @@ class CanonicalCommands:
                 layout, new_version, artifacts.package_bytes
             )
             for label, ok in checks:
-                stages.append(f"  {'✅' if ok else '❎'} {label}")
+                stages.append(f"  {'✅' if ok else '❌'} {label}")
             if blockers:
                 stages.append(f"     message  {blockers[0]}")
                 return OperationResult.failure(
@@ -1347,36 +2102,20 @@ class CanonicalCommands:
             f"  project     {result['project']}",
             f"  version     {result['version']}",
             f"  submission  {result['submission']}",
-            f"  status      {result['status']}",
             f"  review      {result['review_url']}",
         ])
         return OperationResult.success("submit successful", details=stages, data=result)
 
     def _preflight_rows(self, layout: ProjectLayout, new_version: str,
                         package_bytes: bytes) -> tuple[list[tuple[str, bool]], list[str]]:
-        """Return the six preflight rows plus the blocking messages."""
-        config = load_yaml(layout.config_path, default={}) or {}
-        metadata = config.get("metadata") if isinstance(config, dict) else {}
-        metadata = metadata if isinstance(metadata, dict) else {}
+        """Return the preflight rows plus blocking messages."""
         blockers = build_service.preflight(layout, package_bytes, new_version)
         joined = "\n".join(blockers)
-
-        def blocked(*needles: str) -> bool:
-            return any(needle in joined for needle in needles)
-
+        version_ok = "version" not in joined and "newer" not in joined
         login_ok = bool(self.state.logged_in) and bool(self.state.online)
-        version_ok = not blocked("version") and not blocked("newer")
-        listing_ok = bool(metadata.get("name")) and bool(metadata.get("description"))
-        permissions_ok = not blocked("permission") and not blocked("policy")
-        secrets_ok = not blocked("secret") and not blocked("credential")
-        package_ok = not blocked("path") and not blocked("package") and not blocked("manifest")
         rows = [
             ("login and network", login_ok),
-            ("version", version_ok),
-            ("listing info", listing_ok),
-            ("permissions", permissions_ok),
-            ("secrets", secrets_ok),
-            ("package consistency", package_ok),
+            (f"version {new_version}", version_ok),
         ]
         messages: list[str] = []
         if not login_ok:
@@ -1478,23 +2217,13 @@ class CanonicalCommands:
         value = str(parsed.get("id") or "")
         if value:
             return self._create_ability(value)
-        return self._input("New Ability", "Ability name:", self._create_ability)
+        return self._input("New Ability", "Ability name (lowercase letters, digits, underscores):", self._create_ability,
+                           required=True)
 
     def ability_list(self, parsed: ParsedCommand) -> OperationResult:
-        layout = self._validate_layout()
-        rows = ability_service.list_abilities(layout)
-        if not rows:
-            return OperationResult.info("(none)")
-        details: list[str] = []
-        for index, record in enumerate(rows):
-            if index:
-                details.append("")
-            node_ids = layout.node_ids(record.id)
-            details.append(record.id)
-            details.append(f"  description  {record.description or '-'}")
-            details.append(f"  nodes        {self._node_summary(node_ids)}")
-            details.append(f"  path         {display_path(record.path.parent, layout.root)}/")
-        return OperationResult.info("", details=details)
+        self._validate_layout()
+        self._open_list_page(SCOPE_ABILITY, self._list_items(SCOPE_ABILITY))
+        return OperationResult.info("")
 
     def _node_summary(self, node_ids: list[str]) -> str:
         if not node_ids:
@@ -1538,7 +2267,8 @@ class CanonicalCommands:
 
         def selected(value: Any) -> Optional[OperationResult]:
             if value == "new":
-                return self._input("New Node", "Node name:", self._create_node)
+                return self._input("New Node", "Node name (lowercase letters, digits, underscores):", self._create_node,
+                                   required=True)
             self._push(Scope(SCOPE_NODE, str(value), ability_id))
             return OperationResult.info("")
 
@@ -1602,32 +2332,12 @@ class CanonicalCommands:
         value = str(parsed.get("id") or "")
         if value:
             return self._create_node(value)
-        return self._input("New Node", "Node name:", self._create_node)
+        return self._input("New Node", "Node name (lowercase letters, digits, underscores):", self._create_node, required=True)
 
     def node_list(self, parsed: ParsedCommand) -> OperationResult:
-        layout = self._validate_layout()
-        ability_id = self.scope.ability_id
-        rows = ability_service.list_nodes(layout, ability_id)
-        if not rows:
-            return OperationResult.info("(none)")
-        entry_node = _entry_node(layout.load_ability(ability_id))
-        details: list[str] = []
-        for index, record in enumerate(rows):
-            if index:
-                details.append("")
-            directory = record.path.parent
-            is_entry = record.id == entry_node or bool(record.data.get("entry") is True)
-            details.append(record.id)
-            details.append(f"  entry         {'yes' if is_entry else 'no'}")
-            details.append(
-                f"  requirements  "
-                f"{'present' if (directory / 'requirements.md').is_file() else 'absent'}"
-            )
-            details.append(
-                f"  dod           {'present' if (directory / 'dod.md').is_file() else 'absent'}"
-            )
-            details.append(f"  path          {display_path(directory, layout.root)}/")
-        return OperationResult.info("", details=details)
+        self._validate_layout()
+        self._open_list_page(SCOPE_NODE, self._list_items(SCOPE_NODE))
+        return OperationResult.info("")
 
     def node_switch(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         layout = self._validate_layout()
@@ -1706,22 +2416,9 @@ class CanonicalCommands:
         )
 
     def skill_list(self, parsed: ParsedCommand) -> OperationResult:
-        layout = self._validate_layout()
-        rows = skill_service.list_skills(layout)
-        if not rows:
-            return OperationResult.info("(none)")
-        details: list[str] = []
-        for index, row in enumerate(rows):
-            if index:
-                details.append("")
-            counts = row.get("counts", {})
-            details.append(row["name"])
-            details.append(f"  scripts      {self._file_count(counts.get('scripts', 0))}")
-            details.append(f"  templates    {self._file_count(counts.get('templates', 0))}")
-            details.append(f"  references   {self._file_count(counts.get('references', 0))}")
-            details.append(f"  assets       {self._file_count(counts.get('assets', 0))}")
-            details.append(f"  path         {row['path']}/")
-        return OperationResult.info("", details=details)
+        self._validate_layout()
+        self._open_list_page(SCOPE_SKILL, self._list_items(SCOPE_SKILL))
+        return OperationResult.info("")
 
     @staticmethod
     def _file_count(value: int) -> str:
@@ -1787,35 +2484,9 @@ class CanonicalCommands:
         )
 
     def tool_list(self, parsed: ParsedCommand) -> OperationResult:
-        layout = self._validate_layout()
-        rows = tool_service.list_tools(layout)
-        details = ["Local tools"]
-        if rows.get("local"):
-            for index, row in enumerate(rows["local"]):
-                if index:
-                    details.append("")
-                details.append(f"  {row['name']}")
-                details.append(f"    {'entry':<10}{row.get('entry', '')}")
-                details.append(f"    {'function':<10}{row.get('function', '')}")
-        else:
-            details.append("  (none)")
-        details.extend(["", "MCP servers"])
-        if rows.get("mcp"):
-            for index, row in enumerate(rows["mcp"]):
-                if index:
-                    details.append("")
-                details.append(f"  {row['name']}")
-                details.append(f"    {'type':<10}{row.get('type') or '-'}")
-                details.append(f"    {'state':<10}{row.get('state', '')}")
-                details.append(
-                    f"    {'tools':<10}{self._count(int(row.get('discovered') or 0), 'tool')}"
-                )
-                details.append(
-                    f"    {'enabled':<10}{self._count(int(row.get('enabled') or 0), 'tool')}"
-                )
-        else:
-            details.append("  (none)")
-        return OperationResult.info("", details=details)
+        self._validate_layout()
+        self._open_list_page(SCOPE_TOOL, self._list_items(SCOPE_TOOL))
+        return OperationResult.info("")
 
     def tool_validate(self, parsed: ParsedCommand) -> OperationResult:
         layout = self._validate_layout()
@@ -1896,22 +2567,6 @@ class CanonicalCommands:
                      f"next    run `connect {name}`"],
         )
 
-    def mcp_add_json(self, parsed: ParsedCommand) -> OperationResult:
-        try:
-            layout = self._validate_layout()
-            name = str(parsed.get("name") or "")
-            raw = parsed.remainder or " ".join(parsed.rest)
-            if not raw:
-                raw = str(parsed.get("json") or "")
-            spec = mcp_service.parse_add_json(raw)
-            record = mcp_service.add_server(layout, name, spec)
-        except CommandError as exc:
-            return exc.as_result()
-        return OperationResult.success(
-            f"added MCP server {name}",
-            details=[f"config {record.get('config','')}", "state not_connected"],
-        )
-
     def mcp_discover(self, parsed: ParsedCommand) -> OperationResult:
         try:
             layout = self._validate_layout()
@@ -1939,22 +2594,9 @@ class CanonicalCommands:
         )
 
     def mcp_list(self, parsed: ParsedCommand) -> OperationResult:
-        layout = self._validate_layout()
-        rows = mcp_service.list_servers(layout)
-        if not rows:
-            return OperationResult.info("(none)")
-        details: list[str] = []
-        for index, row in enumerate(rows):
-            if index:
-                details.append("")
-            details.append(row["name"])
-            details.append(f"  type         {row.get('type') or '-'}")
-            details.append(f"  endpoint     {row.get('endpoint') or '-'}")
-            details.append(f"  state        {row.get('state', '')}")
-            details.append(f"  auth         {row.get('auth') or 'none'}")
-            details.append(f"  tools        {self._count(int(row.get('discovered') or 0), 'tool')}")
-            details.append(f"  enabled      {self._count(int(row.get('enabled') or 0), 'tool')}")
-        return OperationResult.info("", details=details)
+        self._validate_layout()
+        self._open_list_page(SCOPE_MCP, self._list_items(SCOPE_MCP))
+        return OperationResult.info("")
 
     def mcp_schema(self, parsed: ParsedCommand) -> OperationResult:
         try:
@@ -2054,24 +2696,9 @@ class CanonicalCommands:
         )
 
     def knowledge_list(self, parsed: ParsedCommand) -> OperationResult:
-        layout = self._validate_layout()
-        rows = knowledge_service.list_knowledge(layout)
-        if not rows:
-            return OperationResult.info("(none)")
-        details: list[str] = []
-        for index, row in enumerate(rows):
-            if index:
-                details.append("")
-            file_count = int(row.get("file_count") or 0)
-            details.append(row["name"])
-            details.append(
-                f"  files       {self._count(file_count, 'file')} · "
-                f"{self._human_size(row.get('size_bytes') or 0)}"
-            )
-            details.append(f"  format      {row['format']}")
-            details.append(f"  modified    {row.get('modified') or '-'}")
-            details.append(f"  path        {row.get('path', '')}")
-        return OperationResult.info("", details=details)
+        self._validate_layout()
+        self._open_list_page(SCOPE_KNOWLEDGE, self._list_items(SCOPE_KNOWLEDGE))
+        return OperationResult.info("")
 
     def knowledge_validate(self, parsed: ParsedCommand) -> OperationResult:
         layout = self._validate_layout()
@@ -2220,25 +2847,26 @@ class CanonicalCommands:
         if not is_dot_key(key):
             return OperationResult.failure(ErrorCode.INVALID_INPUT, f"invalid Config key: {key}")
         if value is None:
-            sensitive = is_sensitive_key(key)
             return self._input(
-                f"Config {key}", "value (masked):" if sensitive else "value:",
-                lambda raw: self._apply_config(layout, key, raw, masked=sensitive),
-                masked=sensitive,
+                f"Config {key}", "value:",
+                lambda raw: self._apply_config(layout, key, raw),
             )
         return self._apply_config(layout, key, str(value))
 
-    def _apply_config(self, layout: ProjectLayout, key: str, value: str,
-                      masked: bool = False) -> Optional[OperationResult]:
+    def _apply_config(self, layout: ProjectLayout, key: str, value: str) -> Optional[OperationResult]:
         try:
-            result = config_service.set_config(layout, key, value, masked_input=masked)
+            result = config_service.set_config(layout, key, value)
         except CommandError as exc:
+            report = (getattr(exc, "data", {}) or {}).get("report")
+            if exc.code == ErrorCode.VALIDATION_FAILED and report is not None:
+                lines = self._issue_tree(report, layout) + ["", *self._summary_block(report)]
+                return OperationResult.failure(
+                    ErrorCode.VALIDATION_FAILED, "validation error", details=lines)
             return exc.as_result()
         if result.get("needs_input"):
             return self._input(
-                f"Config {key}", "value (masked):" if result.get("masked") else "value:",
-                lambda raw: self._apply_config(layout, key, raw, masked=bool(result.get("masked"))),
-                masked=bool(result.get("masked")),
+                f"Config {key}", "value:",
+                lambda raw: self._apply_config(layout, key, raw),
             )
         previous = result.get("previous")
         details = []
@@ -2264,36 +2892,8 @@ class CanonicalCommands:
             rows = testrunner.list_cases(layout)
         except CommandError as exc:
             return exc.as_result()
-        if not rows:
-            return OperationResult.info("(none)")
-        details: list[str] = []
-        for index, row in enumerate(rows):
-            if index:
-                details.append("")
-            runs = testrunner.history(layout, row["id"])
-            details.append(row["id"])
-            details.append(f"  file      {row['path']}")
-            details.append(f"  runs      {len(runs)}")
-            if runs:
-                last = runs[0]
-                details.append(
-                    f"  last      {last.get('time') or '-'} · {last.get('result') or '-'}"
-                )
-            else:
-                details.append("  last      no runs yet")
-        details.append("")
-        details.append("↑↓ select · Enter view run records · Esc close")
-        # The list is printed, and the same cases become the active picker so
-        # ↑↓ / Enter / Esc work as documented.
-        self.panel = Panel(
-            title="Select case",
-            stage="select",
-            kind="select",
-            options=[(row["id"], row["name"], row["id"]) for row in rows],
-            on_submit=lambda value: self.test_records(str(value)),
-            on_cancel=lambda: OperationResult.cancelled(),
-        )
-        return OperationResult.info("", details=details)
+        self._open_list_page(SCOPE_TEST, self._list_items(SCOPE_TEST))
+        return OperationResult.info("")
 
     def test_records(self, case_id: str) -> Optional[OperationResult]:
         """Run records for one case, newest first (Enter on a case in ``list``)."""
@@ -2399,15 +2999,8 @@ class CanonicalCommands:
             )
         except CommandError as exc:
             return exc.as_result()
-        if not rows:
-            return OperationResult.info("(none)")
-        details: list[str] = []
-        for index, row in enumerate(rows):
-            if index:
-                details.append("")
-            details.append(row["id"])
-            details.extend(self._workspace_block(row))
-        return OperationResult.info("", details=details)
+        self._open_list_page(SCOPE_WORKSPACE, self._list_items(SCOPE_WORKSPACE))
+        return OperationResult.info("")
 
     @staticmethod
     def _human_size(value: int) -> str:
@@ -2419,21 +3012,35 @@ class CanonicalCommands:
         return f"{size:.1f} GB"
 
     def workspace_new(self, parsed: ParsedCommand) -> Optional[OperationResult]:
-        path = str(parsed.get("path") or "")
-        if not path:
-            return self._input("New workspace",
-                               "Workspace path (relative to project root, or absolute):",
-                               lambda value: self._create_workspace(value))
-        return self._create_workspace(path)
+        def ask_name(path: str) -> Optional[OperationResult]:
+            return self._input(
+                "New workspace",
+                "Workspace name (leave empty for the system code):",
+                lambda value: self._create_workspace(path, name=value.strip()),
+            )
 
-    def _create_workspace(self, path: str, confirm: bool = False) -> Optional[OperationResult]:
+        return self._input(
+            "New workspace",
+            "Workspace path (relative to project root, or absolute):",
+            ask_name,
+            required=True,
+        )
+
+    def _create_workspace(self, path: str, confirm: bool = False,
+                          name: str = "") -> Optional[OperationResult]:
         try:
             layout = self._validate_layout()
             result = workspace_service.create_workspace(
                 layout, self.state.workspaces, self.state.save, path.strip() or None,
-                confirm=confirm,
+                confirm=confirm, name=name,
             )
         except CommandError as exc:
+            if exc.code == ErrorCode.DUPLICATE_NAME:
+                self._input("New workspace", "Workspace name:",
+                            lambda value: self._create_workspace(path, name=value))
+                if self.panel is not None:
+                    self.panel.error = exc.message
+                return OperationResult.info("")
             if exc.code == ErrorCode.CONFIRM_REQUIRED:
                 data = getattr(exc, "data", {}) or {}
                 file_count = int(data.get("file_count") or 0)
@@ -2449,7 +3056,7 @@ class CanonicalCommands:
                 ]
                 return self._confirm(
                     "Create workspace", lines, "Continue",
-                    lambda: self._create_workspace(path, confirm=True),
+                    lambda: self._create_workspace(path, confirm=True, name=name),
                     hint="existing files are kept",
                 )
             return exc.as_result()
@@ -2457,8 +3064,11 @@ class CanonicalCommands:
             layout, self.state.workspaces, self.state.sessions
         )
         row = next((item for item in rows if item["id"] == result["id"]), None)
+        title = str((row or {}).get("name") or result.get("name") or result["id"])
+        suffix = " (system code)" if result.get("name_defaulted") else ""
         return OperationResult.success(
-            f"created {result['id']}", details=self._workspace_block(row)
+            f"created {title}{suffix}",
+            details=["", title, *self._workspace_block(row)],
         )
 
     @staticmethod
@@ -2471,16 +3081,18 @@ class CanonicalCommands:
             return []
         file_count = int(row.get("file_count") or 0)
         lines = [
-            f"name       {row.get('name') or '-'}",
             f"path       {self._abs_display(row.get('path'))}",
             f"created    {row.get('created') or '-'}",
             f"modified   {row.get('modified') or '-'}",
             f"files      {self._count(file_count, 'file')} · "
             f"{self._human_size(row.get('size_bytes') or 0)}",
         ]
+        if row.get("unavailable"):
+            lines.append("state      unavailable")
         lines.extend(self._snapshot_rows(row.get("snapshots") or []))
         lines.extend(self._session_rows(row.get("sessions") or []))
-        return lines
+        # Keep the name as the block header and indent its fields one level.
+        return [f"  {line}" for line in lines]
 
     def _snapshot_rows(self, snapshots: list[dict[str, Any]]) -> list[str]:
         if not snapshots:
@@ -2496,11 +3108,10 @@ class CanonicalCommands:
     def _session_rows(self, sessions: list[dict[str, Any]]) -> list[str]:
         if not sessions:
             return ["sessions   (none)"]
-        lines = ["sessions", "  id        project                  name"]
+        lines = ["sessions", "  project                  name"]
         for session in sessions:
             lines.append(
-                f"  {session.get('id', ''):<9} {(session.get('project') or '-'):<24} "
-                f"{session.get('name') or '-'}"
+                f"  {(session.get('project') or '-'):<24} {session.get('name') or '-'}"
             )
         return lines
 
@@ -2513,7 +3124,7 @@ class CanonicalCommands:
 
     def workspace_snapshot(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         layout = self._validate_layout()
-        workspace_id = str(parsed.get("workspace_id") or "")
+        workspace_id = str(parsed.get("workspace") or "")
         message = str(parsed.get("message") or "")
         if not workspace_id:
             return self._choose_workspace("Snapshot which workspace?",
@@ -2543,12 +3154,13 @@ class CanonicalCommands:
             return exc.as_result()
         return OperationResult.success(
             f"successfully created {result['id']}",
-            details=[f"workspace {workspace_id}", f"message {result.get('message','')}"],
+            details=[f"workspace {result.get('workspace_name') or workspace_id}",
+                     f"message   {result.get('message','')}"],
         )
 
     def workspace_diff(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         layout = self._validate_layout()
-        workspace_id = str(parsed.get("workspace_id") or "")
+        workspace_id = str(parsed.get("workspace") or "")
         a = str(parsed.get("snapshot_a") or "")
         b = str(parsed.get("snapshot_b") or "")
         if not workspace_id:
@@ -2561,6 +3173,7 @@ class CanonicalCommands:
     def _diff_select_first(self, workspace_id: str, a: str, b: str) -> Optional[OperationResult]:
         if not self._workspace_exists(workspace_id):
             return OperationResult.failure(ErrorCode.NOT_FOUND, f"workspace not found: {workspace_id}")
+        workspace_id = self._workspace_key(workspace_id)
         record = self.state.workspaces.get(workspace_id, {})
         snapshots = record.get("snapshots", [])
         if not snapshots:
@@ -2608,7 +3221,8 @@ class CanonicalCommands:
         record = self.state.workspaces.get(workspace_id) or {}
         messages = {str(s.get("id")): str(s.get("message") or "")
                     for s in record.get("snapshots", [])}
-        details = [f"workspace  {workspace_id} · {self._abs_display(record.get('path'))}"]
+        name = record.get("name") or workspace_id
+        details = [f"workspace  {name} · {self._abs_display(record.get('path'))}"]
         details.append(self._diff_label("from", result.get("base"), messages))
         details.append(self._diff_label("to", result.get("target"), messages))
         details.append("")
@@ -2633,7 +3247,7 @@ class CanonicalCommands:
 
     def workspace_revert(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         layout = self._validate_layout()
-        workspace_id = str(parsed.get("workspace_id") or "")
+        workspace_id = str(parsed.get("workspace") or "")
         snapshot_id = str(parsed.get("snapshot_id") or "")
         if not workspace_id:
             return self._choose_workspace(
@@ -2645,6 +3259,7 @@ class CanonicalCommands:
     def _revert_select(self, workspace_id: str, snapshot_id: str) -> Optional[OperationResult]:
         if not self._workspace_exists(workspace_id):
             return OperationResult.failure(ErrorCode.NOT_FOUND, f"workspace not found: {workspace_id}")
+        workspace_id = self._workspace_key(workspace_id)
         record = self.state.workspaces.get(workspace_id, {})
         snapshots = record.get("snapshots", [])
         if not snapshots:
@@ -2670,7 +3285,7 @@ class CanonicalCommands:
         messages = {str(s.get("id")): str(s.get("message") or "")
                     for s in record.get("snapshots", [])}
         lines = [
-            f"{workspace_id} · {path}",
+            f"{record.get('name') or workspace_id} · {path}",
             f"回滚到 {snapshot_id} · {impact.get('message', '') or '-'}",
             "",
             "将删除",
@@ -2709,11 +3324,12 @@ class CanonicalCommands:
     def _workspace_delete_confirm(self, workspace_id: str) -> Optional[OperationResult]:
         if not self._workspace_exists(workspace_id):
             return OperationResult.failure(ErrorCode.NOT_FOUND, f"workspace not found: {workspace_id}")
+        workspace_id = self._workspace_key(workspace_id)
         record = self.state.workspaces.get(workspace_id, {})
         bound = [sid for sid, sess in self.state.sessions.items()
                  if sess.get("workspace") == workspace_id]
         lines = [
-            f"{workspace_id} · {self._abs_display(record.get('path'))}",
+            f"{record.get('name') or workspace_id} · {self._abs_display(record.get('path'))}",
             "",
             "将删除",
             "  • 工作区记录及其快照",
@@ -2737,58 +3353,61 @@ class CanonicalCommands:
                 )
             except CommandError as exc:
                 return exc.as_result()
+            if self.list_page is not None and self.list_page.refresh:
+                self.list_page.refresh()
             return OperationResult.success(
-                f"deleted {workspace_id}",
+                f"deleted {record.get('name') or workspace_id}",
                 details=[f"sessions removed: {', '.join(result.get('sessions', [])) or '(none)'}",
                          "workspace files preserved"],
             )
 
         return self._confirm("Delete workspace", lines, "Delete", confirmed)
 
+    def _workspace_key(self, value: Any) -> str:
+        try:
+            return workspace_service.resolve_key(self.state.workspaces, str(value or ""))
+        except CommandError:
+            return str(value or "")
+
     def _choose_workspace(self, title: str, on_select) -> Any:
         # Workspaces are not bound to a project: every registered workspace is
-        # selectable, including ones created from another project.
+        # selectable, including ones created from another project.  Names are
+        # the user-facing identifiers.
         options = [
-            (ws_id, self._abs_display(record.get("path")), ws_id)
-            for ws_id, record in sorted(self.state.workspaces.items())
+            (str(record.get("name") or ws_key),
+             f"{self._abs_display(record.get('path'))}", ws_key)
+            for ws_key, record in sorted(self.state.workspaces.items())
         ]
         if not options:
             return OperationResult.failure(ErrorCode.NOT_FOUND, "no workspaces",
-                                           remediation=["workspace → new <path>"])
+                                           remediation=["workspace → new <name> [path]"])
         return self._choose(title, options, lambda value: on_select(str(value)))
 
     def _workspace_exists(self, workspace_id: str) -> bool:
-        return workspace_id in self.state.workspaces
+        try:
+            workspace_service.resolve_key(self.state.workspaces, workspace_id)
+            return True
+        except CommandError:
+            return False
 
     # ==================================================================
     # Session
     # ==================================================================
     def session_list(self, parsed: ParsedCommand) -> OperationResult:
-        rows = session_service.list_sessions(self.state.sessions, self._validate_layout())
-        if not rows:
-            return OperationResult.info("(none)")
-        details: list[str] = []
-        for index, row in enumerate(rows):
-            if index:
-                details.append("")
-            details.append(row["id"])
-            details.append(f"  name        {row['name']}")
-            details.append(f"  workspace   {self._workspace_label(row.get('workspace'))}")
-            details.append(f"  modified    {row.get('modified') or '-'}")
-            details.append(f"  last        {row.get('last_input') or '-'}")
-        return OperationResult.info("", details=details)
+        self._validate_layout()
+        self._open_list_page(SCOPE_SESSION, self._list_items(SCOPE_SESSION))
+        return OperationResult.info("")
 
     def _workspace_label(self, workspace_id: Any) -> str:
-        """Render ``ws_001 · /absolute/path``; fall back to the bare id."""
-        ws_id = str(workspace_id or "")
-        if not ws_id:
+        """Render ``guide · /absolute/path``; fall back to the bare value."""
+        value = str(workspace_id or "")
+        if not value:
             return "-"
-        record = self.state.workspaces.get(ws_id) or {}
+        key = self._workspace_key(value)
+        record = self.state.workspaces.get(key) or {}
         path = self._abs_display(record.get("path"))
-        name = str(record.get("name") or "")
-        if not name and path != "-":
-            name = Path(path).name
-        parts = [ws_id] + ([name] if name else []) + ([path] if path != "-" else [])
+        name = str(record.get("name") or value)
+        parts = [name] + ([path] if path != "-" else [])
         return " · ".join(parts)
 
     def session_new(self, parsed: ParsedCommand) -> Optional[OperationResult]:
@@ -2798,21 +3417,16 @@ class CanonicalCommands:
                 "no workspaces available",
                 remediation=["workspace → new"],
             )
-        name = str(parsed.get("name") or "")
-        workspace_id = str(parsed.get("workspace") or "")
-        if not name:
-            return self._input("New session", "Name:",
-                               lambda value: self._session_ask_workspace(value, workspace_id))
-        if not workspace_id:
-            return self._session_ask_workspace(name, "")
-        return self._create_session(name, workspace_id)
+        return self._input(
+            "New session",
+            "Name (lowercase letters, digits, underscores; leave empty for the system code):",
+            self._session_ask_workspace,
+        )
 
-    def _session_ask_workspace(self, name: str, workspace_id: str) -> Optional[OperationResult]:
-        if workspace_id:
-            return self._create_session(name, workspace_id)
+    def _session_ask_workspace(self, name: str) -> Optional[OperationResult]:
         options = [
-            (ws_id, self._abs_display(record.get("path")), ws_id)
-            for ws_id, record in sorted(self.state.workspaces.items(), reverse=True)
+            (str(record.get("name") or ws_key), self._abs_display(record.get("path")), ws_key)
+            for ws_key, record in sorted(self.state.workspaces.items(), reverse=True)
         ]
         if not options:
             return OperationResult.failure(ErrorCode.PRECONDITION, "no workspaces available")
@@ -2827,20 +3441,26 @@ class CanonicalCommands:
             layout = self._validate_layout()
             result = session_service.create_session(
                 layout, self.state.sessions, self.state.workspaces, self.state.save,
-                name.strip(), workspace_id,
+                name.strip(), workspace=workspace_id,
             )
         except CommandError as exc:
+            if exc.code == ErrorCode.DUPLICATE_NAME:
+                self._input("New session", "Name:",
+                            lambda value: self._create_session(value, workspace_id))
+                if self.panel is not None:
+                    self.panel.error = exc.message
+                return OperationResult.info("")
             return exc.as_result()
+        suffix = " (system code)" if result.get("name_defaulted") else ""
         return OperationResult.success(
-            f"created {result['id']}",
-            details=[f"name        {result['name']}",
-                     f"workspace   {self._workspace_label(result['workspace'])}"],
+            f"created {result['name']}{suffix}",
+            details=[f"workspace   {self._workspace_label(result['workspace'])}"],
         )
 
     def session_delete(self, parsed: ParsedCommand) -> Optional[OperationResult]:
-        session_id = str(parsed.get("session_id") or "")
+        session_id = str(parsed.get("session") or "")
         if not session_id:
-            options = [(sid, rec.get("name", ""), sid)
+            options = [(rec.get("name") or sid, rec.get("workspace_name", ""), sid)
                        for sid, rec in sorted(self.state.sessions.items())]
             if not options:
                 return OperationResult.failure(ErrorCode.NOT_FOUND, "no sessions")
@@ -2849,6 +3469,10 @@ class CanonicalCommands:
         return self._session_delete_confirm(session_id)
 
     def _session_delete_confirm(self, session_id: str) -> Optional[OperationResult]:
+        try:
+            session_id = session_service.resolve_key(self.state.sessions, session_id)
+        except CommandError:
+            return OperationResult.failure(ErrorCode.NOT_FOUND, f"session not found: {session_id}")
         record = self.state.sessions.get(session_id)
         if not record or not belongs_to_project(record, self._validate_layout()):
             return OperationResult.failure(ErrorCode.NOT_FOUND, f"session not found: {session_id}")
@@ -2869,9 +3493,11 @@ class CanonicalCommands:
                 )
             except CommandError as exc:
                 return exc.as_result()
-            return OperationResult.success(f"deleted session {session_id}")
+            if self.list_page is not None and self.list_page.refresh:
+                self.list_page.refresh()
+            return OperationResult.success(f"deleted session {record.get('name') or session_id}")
 
-        label = f"{session_id} · {record.get('name', '')}"
+        label = str(record.get("name") or session_id)
         workspace = self._workspace_label(record.get("workspace"))
         return self._confirm("Delete session", [label, f"workspace · {workspace}", ""] + lines,
                              "Delete", confirmed)
@@ -2933,12 +3559,13 @@ class CanonicalCommands:
         except CommandError as exc:
             return exc.as_result()
         detected = [item["name"] for item in status.get("candidates", []) if item["available"]]
-        return OperationResult.info("", details=[
-            f"editor      {status.get('current') or '(none)'}",
-            f"source      {_ide_source(status.get('source'))}",
-            f"detected    {(' · '.join(detected)) if detected else '(none)'}",
-            "status      connected" if status.get("current") else "status      no editor selected",
-        ])
+        details = [f"editor      {status.get('current') or '(none)'}",
+                   "detected"]
+        if detected:
+            details.extend(f"  {name}" for name in detected)
+        else:
+            details.append("  (none)")
+        return OperationResult.info("", details=details)
 
     def ide_config(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         try:
@@ -2947,8 +3574,8 @@ class CanonicalCommands:
         except CommandError as exc:
             return exc.as_result()
         options = [
-            (item["name"], "installed" if item["available"] else "not found", item["name"])
-            for item in status.get("candidates", [])
+            (item["name"], "", item["name"])
+            for item in status.get("candidates", []) if item["available"]
         ]
         if not options:
             return OperationResult.failure(ErrorCode.NOT_FOUND, "no supported IDE found")

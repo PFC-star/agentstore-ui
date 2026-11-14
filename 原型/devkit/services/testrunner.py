@@ -314,3 +314,32 @@ def validate_cases(layout: ProjectLayout, case_id: str = ""):
     for cid in ids:
         report.extend(validate_test(layout, cid))
     return report
+
+
+def rename_case(layout: ProjectLayout, case_id: str, new_id: str) -> dict[str, Any]:
+    """Rename a test case file, its id and its local run history."""
+    source = layout.test_case_path(case_id)
+    if not source.is_file():
+        raise CommandError(ErrorCode.NOT_FOUND, f"test case not found: {case_id}")
+    if not CASE_NAME_RE.match(new_id or ""):
+        raise CommandError(
+            ErrorCode.INVALID_VALUE,
+            f"invalid test case name: {new_id}",
+            remediation=["use lowercase letters, digits and underscores, starting with a letter"],
+        )
+    target = layout.test_case_path(new_id)
+    if target.exists():
+        raise CommandError(ErrorCode.ALREADY_EXISTS, f"test case already exists: {new_id}")
+    data = load_yaml(source, default={}) or {}
+    if isinstance(data, dict):
+        data["id"] = new_id
+    tx = FileTransaction(layout.root)
+    tx.write_text(target, dump_yaml(data if isinstance(data, dict) else {}))
+    tx.delete(source)
+    old_history = _history_path(layout, case_id)
+    if old_history.is_file():
+        tx.write_text(_history_path(layout, new_id), old_history.read_text(encoding="utf-8"))
+        tx.delete(old_history)
+    tx.commit()
+    return {"id": new_id, "previous": case_id,
+            "path": str(target.relative_to(layout.root))}

@@ -54,17 +54,11 @@ def _knowledge_files(directory: Path) -> list[Path]:
     )
 
 
-def _format_name(files: list[Path]) -> str:
-    suffixes = {path.suffix.lower() for path in files}
-    markdown = bool(suffixes & MARKDOWN_SUFFIXES)
-    structured = bool(suffixes & YAML_SUFFIXES)
-    if markdown and structured:
-        return "mixed"
-    if markdown:
-        return "markdown"
-    if structured:
-        return "yaml"
-    return "mixed"
+def _format_name(source: Path | None) -> str:
+    """Knowledge sources are either a single file or a directory."""
+    if source is None:
+        return "-"
+    return "dir" if source.is_dir() else "file"
 
 
 def _formats(files: list[Path]) -> list[str]:
@@ -206,7 +200,7 @@ def list_knowledge(layout: ProjectLayout) -> list[dict[str, Any]]:
             "path": display_path(source, layout.root) if source is not None else "-",
             "file_count": len(files),
             "size_bytes": size_bytes,
-            "format": _format_name(files),
+            "format": _format_name(source),
             "modified": modified,
             "used_by": service.refs_to("knowledge", name),
         })
@@ -234,18 +228,14 @@ def add_knowledge(layout: ProjectLayout, name: str,
                            f"knowledge source must be a file or directory: {source_path}")
 
     files = _files_for_source(source)
-    if not files:
-        if source.is_file():
-            raise CommandError(
-                ErrorCode.UNSUPPORTED,
-                f"unsupported knowledge format: {source.suffix or source.name}",
-                remediation=["use Markdown (.md, .markdown) or YAML (.yaml, .yml)"],
-            )
+    if not files and source.is_file():
         raise CommandError(
-            ErrorCode.INVALID_VALUE,
-            f"no supported knowledge files found in: {source_path}",
-            remediation=["add at least one .md, .markdown, .yaml or .yml file"],
+            ErrorCode.UNSUPPORTED,
+            f"unsupported knowledge format: {source.suffix or source.name}",
+            remediation=["use Markdown (.md, .markdown) or YAML (.yaml, .yml)"],
         )
+    # Directories are registered even when they contain no recognised file yet:
+    # the source is referenced in place and may gain files later.
 
     relative_files = [path.relative_to(source) if source.is_dir() else Path(path.name)
                       for path in files]
@@ -469,3 +459,46 @@ def delete_knowledge(layout: ProjectLayout, name: str) -> dict[str, Any]:
         "touched_files": touched,
         "retrieval": display_path(retrieval_path, layout.root),
     }
+
+
+def rename_knowledge(layout: ProjectLayout, name: str, new_name: str) -> dict[str, Any]:
+    """Rename a Knowledge base key and update every Node reference."""
+    from .base import require_id
+
+    require_id(new_name, kind="Knowledge")
+    if name not in layout.knowledge_names():
+        raise CommandError(ErrorCode.NOT_FOUND, f"Knowledge base not found: {name}")
+    if new_name in layout.knowledge_names():
+        raise CommandError(ErrorCode.ALREADY_EXISTS,
+                           f"Knowledge base already exists: {new_name}")
+    retrieval_path = layout.retrieval_path
+    retrieval = _load_retrieval(retrieval_path)
+    tx = FileTransaction(layout.root)
+    if name in retrieval:
+        entry = retrieval.pop(name)
+        retrieval[new_name] = entry
+        tx.write_text(retrieval_path, dump_yaml(retrieval))
+    touched: list[str] = []
+    for ability in layout.abilities():
+        for node in layout.nodes(ability.id):
+            raw = node.data.get("knowledge") or []
+            if not isinstance(raw, list):
+                continue
+            changed = False
+            values = []
+            for item in raw:
+                if _item_ref(item) == name:
+                    if isinstance(item, str):
+                        values.append(new_name)
+                    elif isinstance(item, dict):
+                        values.append({**item,
+                                       ("ref" if item.get("ref") else "name"): new_name})
+                    changed = True
+                else:
+                    values.append(item)
+            if changed:
+                node.data["knowledge"] = values
+                tx.write_text(node.path, dump_yaml(node.data))
+                touched.append(display_path(node.path, layout.root))
+    tx.commit()
+    return {"name": new_name, "previous": name, "details": sorted(touched)}

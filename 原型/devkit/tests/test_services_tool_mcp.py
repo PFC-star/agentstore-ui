@@ -19,7 +19,6 @@ from devkit.services.mcp import (
     delete_server,
     discover,
     list_servers,
-    parse_add_json,
     schema,
     validate_servers,
 )
@@ -248,36 +247,32 @@ class ToolMcpServiceTest(unittest.TestCase):
         self.assertNotIn(secret, config_path.read_text(encoding="utf-8"))
         self.assertEqual(list_servers(self.layout)[0]["auth"], "authenticated")
 
-    def test_add_json_rejects_non_object_and_inline_secrets(self) -> None:
-        for raw in ("[]", "null", "42", '"text"'):
-            with self.assertRaises(CommandError) as ctx:
-                parse_add_json(raw)
-            self.assertEqual(ctx.exception.code, ErrorCode.INVALID_VALUE)
-        with self.assertRaises(CommandError) as ctx:
-            parse_add_json("{not json")
-        self.assertEqual(ctx.exception.code, ErrorCode.PARSE_ERROR)
-
-        parsed = parse_add_json(
-            '{"type":"remote","url":"https://mcp.example.com/mcp",'
-            '"headers":{"Authorization":"${ENV:MCP_TOKEN}"},'
-            '"auth":{"token_env":"MCP_TOKEN"}}'
-        )
-        self.assertEqual(parsed["type"], "remote")
-        self.assertEqual(parsed["transport"], "remote")
+    def test_add_server_rejects_inline_secrets_and_insecure_urls(self) -> None:
+        created = add_server(self.layout, "secureish", {
+            "type": "remote",
+            "url": "https://mcp.example.com/mcp",
+            "headers": {"Authorization": "${ENV:MCP_TOKEN}"},
+            "auth": {"token_env": "MCP_TOKEN"},
+        })
+        self.assertEqual(created["type"], "remote")
 
         with self.assertRaises(CommandError) as ctx:
-            parse_add_json(
-                '{"type":"remote","url":"https://mcp.example.com/mcp",'
-                '"headers":{"Authorization":"Bearer plaintext"}}'
-            )
+            add_server(self.layout, "plaintext", {
+                "type": "remote",
+                "url": "https://mcp.example.com/mcp",
+                "headers": {"Authorization": "Bearer plaintext"},
+            })
         self.assertEqual(ctx.exception.code, ErrorCode.INVALID_VALUE)
 
         with self.assertRaises(CommandError) as ctx:
-            parse_add_json('{"type":"remote","url":"http://insecure.example.com"}')
+            add_server(self.layout, "insecure", {
+                "type": "remote",
+                "url": "http://insecure.example.com",
+            })
         self.assertEqual(ctx.exception.code, ErrorCode.INVALID_VALUE)
 
         with self.assertRaises(CommandError):
-            parse_add_json('{"type":"local"}')
+            add_server(self.layout, "empty_local", {"type": "local"})
 
     def test_schema_reads_inventory_without_network(self) -> None:
         add_server(self.layout, "catalog", {

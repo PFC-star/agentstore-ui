@@ -39,19 +39,19 @@ class DevKitApp:
         "pending_ide", "pending_object_picker",
     )
     PAGE_COMMANDS = {
-        "Node": {"list", "switch", "ide", "validate", "run", "delete", "help", "exit"},
-        "Workflow": {"list", "switch", "node", "ide", "validate", "run", "delete", "help", "exit"},
-        "Skill": {"new", "list", "validate", "delete", "help", "exit"},
-        "Tool": {"new", "list", "validate", "delete", "mcp", "help", "exit"},
-        "MCP": {"add", "add-json", "discover", "connect", "list", "schema", "delete", "help", "exit"},
+        "Node": {"list", "switch", "ide", "validate", "run", "help", "exit"},
+        "Workflow": {"list", "switch", "node", "ide", "validate", "run", "help", "exit"},
+        "Skill": {"new", "list", "validate", "help", "exit"},
+        "Tool": {"new", "list", "validate", "mcp", "help", "exit"},
+        "MCP": {"add", "discover", "connect", "list", "schema", "help", "exit"},
         "Prompt": {"list", "help", "exit"},
-        "Knowledge": {"list", "add", "delete", "validate", "preview", "help", "exit"},
+        "Knowledge": {"list", "add", "validate", "preview", "help", "exit"},
         "Policy": {"validate", "test", "help", "exit"},
         "Config": {"set", "help", "exit"},
         "Test": {"list", "run", "new", "help", "exit"},
-        "Session": {"list", "delete", "help", "exit"},
+        "Session": {"list", "help", "exit"},
         "IDE": {"status", "config", "help", "exit"},
-        "Workspace": {"list", "new", "delete", "snapshot", "revert", "diff", "help", "exit"},
+        "Workspace": {"list", "new", "snapshot", "revert", "diff", "help", "exit"},
     }
 
     def __init__(self):
@@ -282,8 +282,9 @@ class DevKitApp:
         return None
 
     def _panel_owns_input(self) -> bool:
-        if getattr(self, "canonical", None) is not None and self.canonical.panel is not None:
-            return True
+        if getattr(self, "canonical", None) is not None:
+            if self.canonical.panel is not None or self.canonical.list_page is not None:
+                return True
         return self._pending_panel_field() is not None
 
     def _clear_panel_input(self):
@@ -484,7 +485,8 @@ class DevKitApp:
 
     def _picker_footer_lines(self, width: int) -> list:
         """Live-updating picker list for the bottom reserved region."""
-        if getattr(self, "canonical", None) is not None and self.canonical.panel is not None:
+        if getattr(self, "canonical", None) is not None and (
+                self.canonical.panel is not None or self.canonical.list_page is not None):
             return physical_lines("\n".join(self.canonical.panel_lines(width)))
         if self.state.pending_requirement:
             return self._requirement_footer_lines(width)
@@ -642,7 +644,7 @@ class DevKitApp:
             lines = [
                 f"{Color.cyan()}{Style.BOLD}Project name{Style.RESET}",
                 f"  {Style.DIM}输入项目名（snake-case 或 kebab-case）：{Style.RESET}{typed}",
-                f"  {Style.DIM}Enter 继续 · Esc 取消{Style.RESET}",
+                f"  {Style.DIM}Enter 继续 · Esc 取消 · 输入 exit 退出{Style.RESET}",
             ]
             return physical_lines("\n".join(lines))
         if stage == "template":
@@ -650,6 +652,7 @@ class DevKitApp:
                 ("minimal", "config + trismind/ + test/ + workspace/"),
                 ("full", "+ skills/ tools/ prompts/ knowledge/"),
                 ("empty", "config + trismind/"),
+                ("cancel", "取消创建并退出"),
             ]
             index = int(pending.get("index", 1))
             index = max(0, min(index, len(opts) - 1))
@@ -658,14 +661,14 @@ class DevKitApp:
                 marker = "●" if i == index else "○"
                 color = Color.green() if i == index else Style.DIM
                 lines.append(f"  {color}{marker} {name:<10}{Style.RESET} {Style.DIM}{desc}{Style.RESET}")
-            lines.append(f"  {Style.DIM}↑↓ select · Enter confirm · Esc cancel · 或直接输入 minimal/full/empty{Style.RESET}")
+            lines.append(f"  {Style.DIM}↑↓ select · Enter confirm · 或直接输入 minimal/full/empty{Style.RESET}")
             return physical_lines("\n".join(lines))
         if stage == "path":
             default_path = f"$(pwd)/{pending.get('name','<name>')}"
             lines = [
                 f"{Color.cyan()}{Style.BOLD}Project path{Style.RESET}",
                 f"  {Style.DIM}项目落盘目录（留空 = {default_path}）：{Style.RESET}{typed}",
-                f"  {Style.DIM}Enter 继续 · Esc 取消{Style.RESET}",
+                f"  {Style.DIM}Enter 继续 · Esc 取消 · 输入 exit 退出{Style.RESET}",
             ]
             return physical_lines("\n".join(lines))
         if stage == "overwrite":
@@ -849,7 +852,7 @@ class DevKitApp:
         # command history and before the normal command echo so a panel answer
         # cannot become a second command-line interaction.
         if self._panel_owns_input():
-            if self.canonical.panel is not None:
+            if self.canonical.panel is not None or self.canonical.list_page is not None:
                 # Keys are handled in _handle_pending_picker_key; a stray text
                 # submission must never become a command.
                 return
@@ -1373,6 +1376,14 @@ class DevKitApp:
             cursor_msg_idx=self.cursor_msg_idx,
             normal_mode=normal,
         )
+        # A list page takes over the whole content area until Esc; the stream
+        # underneath is preserved but not shown.
+        full_page = getattr(self, "canonical", None) is not None and self.canonical.list_page is not None
+        if full_page:
+            page_height = max(8, height - max(1, len(top_lines)) - 1)
+            content_lines = physical_lines(
+                "\n".join(self.canonical.list_page_lines(width, page_height)))
+            message_ranges = {}
 
         flash = ""
         if self.flash and time.time() < self.flash_until:
@@ -1402,31 +1413,35 @@ class DevKitApp:
             else:
                 completion_lines = [f"{Style.DIM}{len(self.completions)} completions{Style.RESET}"]
 
-        input_line, input_cursor_col = self._input_line()
-        picker_lines = self._picker_footer_lines(width)
-        # doc 14：底部 Todo strip（仅 run scope 且有 todos；node 单跑无 todos 自动隐藏）
-        todo_lines = physical_lines(render_todo_strip(self.state, width=width)) \
-            if (in_run and getattr(self.state, "run_todos", None)) else []
-        # 输入区框线：上下两条 gray 分隔线；下线之下（未开项目时不追加）挂一条项目名条。
-        sep = f"{Color.gray()}{'─' * width}{Style.RESET}"
-        input_frame_top = [sep]
-        input_frame_bottom = [sep]
-        if self.state.current_project:
-            hint = "↑↓ history · Tab complete · Ctrl+D exit"
-            input_frame_bottom.append(
-                f"  {Style.DIM}{hint}{Style.RESET}"
+        if full_page:
+            input_line, input_cursor_col = "", 0
+            bottom_lines, input_index = [], None
+        else:
+            input_line, input_cursor_col = self._input_line()
+            picker_lines = self._picker_footer_lines(width)
+            # doc 14：底部 Todo strip（仅 run scope 且有 todos；node 单跑无 todos 自动隐藏）
+            todo_lines = physical_lines(render_todo_strip(self.state, width=width)) \
+                if (in_run and getattr(self.state, "run_todos", None)) else []
+            # 输入区框线：上下两条 gray 分隔线；下线之下（未开项目时不追加）挂一条项目名条。
+            sep = f"{Color.gray()}{'─' * width}{Style.RESET}"
+            input_frame_top = [sep]
+            input_frame_bottom = [sep]
+            if self.state.current_project:
+                hint = "↑↓ history · Tab complete · Ctrl+D exit"
+                input_frame_bottom.append(
+                    f"  {Style.DIM}{hint}{Style.RESET}"
+                )
+            bottom_lines, input_index = compose_footer(
+                run_status,
+                input_line,
+                completion_lines,
+                in_run=in_run,
+                picker_lines=picker_lines,
+                todo_lines=todo_lines,
+                input_frame_top=input_frame_top,
+                input_frame_bottom=input_frame_bottom,
+                show_input=not self._panel_owns_input(),
             )
-        bottom_lines, input_index = compose_footer(
-            run_status,
-            input_line,
-            completion_lines,
-            in_run=in_run,
-            picker_lines=picker_lines,
-            todo_lines=todo_lines,
-            input_frame_top=input_frame_top,
-            input_frame_bottom=input_frame_bottom,
-            show_input=not self._panel_owns_input(),
-        )
         input_row_from_bottom = 0 if input_index is None else (len(bottom_lines) - 1) - input_index
 
         anchor_line = None
@@ -1672,7 +1687,7 @@ class DevKitApp:
     def _handle_pending_picker_key(self, key: str) -> bool:
         # Canonical panels (select / input / confirm) own input before any
         # legacy pending state or the line editor.
-        if self.canonical.panel is not None:
+        if self.canonical.panel is not None or self.canonical.list_page is not None:
             result = self.canonical.panel_key(key)
             if result is not None:
                 self.canonical.emit(result)
@@ -1694,6 +1709,9 @@ class DevKitApp:
             if key == le.KEY_ESC:
                 self._dispatch_pending_text("esc")
                 return True
+            if key == le.KEY_CTRL_C and self.state.pending_new:
+                self._dispatch_pending_text("esc")
+                return True
             if key in (le.KEY_ENTER, "\n"):
                 value = self.editor.buffer or "enter"
                 self._dispatch_pending_text(value)
@@ -1707,7 +1725,7 @@ class DevKitApp:
             return True
 
         picker_stages = {
-            "new": {"template"},
+            "new": {"name", "path", "template"},
             "init": {"template", "confirm_overwrite"},
             "workspace": {"init_mode", "mode", "switch", "revert"},
             "test": {"new_case", "failed"},

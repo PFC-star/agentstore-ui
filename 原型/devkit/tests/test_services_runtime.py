@@ -107,7 +107,8 @@ class WorkspaceServiceTests(ServiceTestBase):
         # Directories outside the project are explicitly allowed.
         outside = self.tmp / "outside-ws"
         created = workspace_service.create_workspace(
-            self.layout, self.workspaces, self.save, path=str(outside)
+            self.layout, self.workspaces, self.save, path=str(outside),
+            name="outside_ws",
         )
         self.assertEqual(created["path"], str(outside))
         self.assertTrue((outside / ".git").is_dir())
@@ -247,7 +248,7 @@ class WorkspaceServiceTests(ServiceTestBase):
 
         session = session_service.create_session(
             self.layout, self.sessions, self.workspaces, self.save,
-            name="keep me", workspace_id=ws_id,
+            name="keep_me", workspace=ws_id,
         )
         saves_before = self.save_calls
 
@@ -275,19 +276,19 @@ class WorkspaceServiceTests(ServiceTestBase):
     def test_delete_cascades_records_but_keeps_files(self):
         ws_id, path = self.make_workspace()
         (path / "keep.txt").write_text("stay", encoding="utf-8")
-        other_id, other_path = self.make_workspace("other-ws")
+        other_id, other_path = self.make_workspace("other_ws")
 
         first = session_service.create_session(
             self.layout, self.sessions, self.workspaces, self.save,
-            name="one", workspace_id=ws_id,
+            name="one", workspace=ws_id,
         )
         second = session_service.create_session(
             self.layout, self.sessions, self.workspaces, self.save,
-            name="two", workspace_id=ws_id,
+            name="two", workspace=ws_id,
         )
         unrelated = session_service.create_session(
             self.layout, self.sessions, self.workspaces, self.save,
-            name="other", workspace_id=other_id,
+            name="other", workspace=other_id,
         )
 
         impact = workspace_service.impact_delete(
@@ -333,20 +334,26 @@ class SessionServiceTests(ServiceTestBase):
             self.layout, self.sessions, self.workspaces, self.save
         )
         self.assertEqual(first["id"], "sess_001")
-        self.assertEqual(first["name"], "Session 1")
+        self.assertEqual(first["name"], "sess_001")
         self.assertEqual(first["workspace"], ws_id)
         self.assertEqual(first["status"], "idle")
         self.assertEqual(first["last_input"], "")
         self.assertTrue(first["modified"])
 
+        with self.assertRaises(CommandError) as raised:
+            session_service.create_session(
+                self.layout, self.sessions, self.workspaces, self.save,
+                name=first["name"], workspace=ws_id,
+            )
+        self.assertEqual(raised.exception.code, ErrorCode.DUPLICATE_NAME)
         second = session_service.create_session(
             self.layout, self.sessions, self.workspaces, self.save,
-            name=first["name"], workspace_id=ws_id,
+            name="second", workspace=ws_id,
         )
         self.assertEqual(second["id"], "sess_002")
-        self.assertEqual(second["name"], first["name"], "duplicate names are allowed")
+        self.assertEqual(second["name"], "second")
 
-        other_id, _ = self.make_workspace("second-ws")
+        other_id, _ = self.make_workspace("second_ws")
         touched = session_service.touch_session(
             self.sessions, self.save, first["id"], "hello workspace"
         )
@@ -358,14 +365,15 @@ class SessionServiceTests(ServiceTestBase):
         self.assertEqual([item["id"] for item in listed], ["sess_001", "sess_002"])
         self.assertEqual(
             set(listed[0]),
-            {"id", "name", "workspace", "last_input", "modified", "status"},
+            {"id", "number", "name", "workspace", "workspace_name",
+             "last_input", "modified", "status"},
         )
 
     def test_delete_rejects_running_session(self):
         ws_id, _ = self.make_workspace()
         created = session_service.create_session(
             self.layout, self.sessions, self.workspaces, self.save,
-            workspace_id=ws_id,
+            workspace=ws_id,
         )
         sid = created["id"]
 

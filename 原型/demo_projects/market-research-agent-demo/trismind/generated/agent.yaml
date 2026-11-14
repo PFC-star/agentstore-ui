@@ -31,12 +31,12 @@ skills:
   - skills/research-planner/SKILL.md
   - skills/table-composer/SKILL.md
 tools:
-  - generated: trismind/generated/tools/market_research_exporter/tool.yaml
-    source: tools/market_research_exporter/tool.py
-  - generated: trismind/generated/tools/market_research_exporter_v2/tool.yaml
-    source: tools/market_research_exporter_v2/tool.py
-  - generated: trismind/generated/tools/missing/tool.yaml
-    source: tools/missing/tool.py
+  - generated: trismind/generated/tools/local/market_research_exporter/tool.yaml
+    source: tools/local/market_research_exporter/tool.py
+  - generated: trismind/generated/tools/local/market_research_exporter_v2/tool.yaml
+    source: tools/local/market_research_exporter_v2/tool.py
+  - generated: trismind/generated/tools/local/missing/tool.yaml
+    source: tools/local/missing/tool.py
 mcp:
   - generated: trismind/generated/mcp/custom_http.yaml
     source: tools/mcp/custom_http.yaml

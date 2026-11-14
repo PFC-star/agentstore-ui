@@ -48,7 +48,7 @@
 - `skills/` contains mature `SKILL.md` skill definitions. The editing reference is https://agentskills.io/specification.
 - `skills/full-market-research-workflow/` is a complete skill example with `SKILL.md`, `agents/`, `references/`, `scripts/`, `templates/`, and `assets/`.
 - `tools/` contains tool definitions and custom tool source.
-- `tools/market_research_exporter/` is a complete Custom Tool example with a readable `tool.yaml`, generated schema metadata, interpreter metadata, `@tool` code-as-schema Python code, examples, tests, and developer notes.
+- `tools/local/market_research_exporter/` is a complete Custom Tool example with a readable `tool.yaml`, generated schema metadata, interpreter metadata, `@tool` code-as-schema Python code, examples, tests, and developer notes.
 - `prompts/system.md` is the only developer-editable L5 Agent system prompt.
 - MCP and other external credentials use unified auth references (`connection_ref`, keychain/env refs). Generated MCP files never contain plaintext secrets, and runtime allow/confirm/deny still resolves through `trismind/policy.yaml` and `trismind/generated/effective_policy.yaml`.
 - `knowledge/` contains demo-static facts used by the market research flow.

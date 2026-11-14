@@ -7,7 +7,7 @@ description: Validates that the generated report has required columns and eviden
 
 # entry 指向 Python 文件。Custom Tool 推荐 code-as-schema：
 # 输入输出 schema 从函数类型注解和 docstring 生成，不在 YAML 里重复维护。
-entry: tools/report_quality_checker/report_quality_checker.py
+entry: tools/local/report_quality_checker/report_quality_checker.py
 export:
   - report_quality_checker.run
 

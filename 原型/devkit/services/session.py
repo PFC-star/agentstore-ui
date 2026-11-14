@@ -15,6 +15,7 @@ from typing import Any, Callable
 from ..core.layout import ProjectLayout
 from ..core.paths import resolve
 from ..core.result import CommandError, ErrorCode
+from ..core.text import is_resource_id
 from .base import belongs_to_project
 
 Store = dict[str, dict[str, Any]]
@@ -32,12 +33,48 @@ def _now() -> str:
     return time.strftime(_TIME_FORMAT)
 
 
+def resolve_key(sessions: Store, value: str) -> str:
+    """Resolve a session name, integer id or ``sess_`` code."""
+    text = str(value or "").strip()
+    if not text:
+        raise CommandError(ErrorCode.NOT_FOUND, "Session not found: (empty)")
+    if text in sessions:
+        return text
+    by_name = [key for key, record in sessions.items()
+               if str(record.get("name") or "") == text]
+    if len(by_name) == 1:
+        return by_name[0]
+    by_id = [key for key, record in sessions.items()
+             if str(record.get("id") or "") == text]
+    if len(by_id) == 1:
+        return by_id[0]
+    raise CommandError(ErrorCode.NOT_FOUND, f"Session not found: {value}")
+
+
+def _next_session_number(sessions: Store) -> int:
+    """Next 1-based number used to build the ``sess_`` system code."""
+    numbers: list[int] = []
+    for key, record in sessions.items():
+        suffix = str(key).rsplit("_", 1)[-1]
+        if suffix.isdigit():
+            numbers.append(int(suffix))
+            continue
+        value = record.get("id") if isinstance(record, dict) else None
+        if isinstance(value, int) and not isinstance(value, bool):
+            numbers.append(value + 1)
+    return max(numbers or [0]) + 1
+
+
 def _next_session_id(sessions: Store) -> str:
-    used = set(sessions)
-    n = 1
-    while f"sess_{n:03d}" in used:
-        n += 1
-    return f"sess_{n:03d}"
+    return f"sess_{_next_session_number(sessions):03d}"
+
+
+def _workspace_record(workspaces: Store, value: str) -> tuple[str, dict[str, Any]]:
+    """Resolve a workspace name/id/code to its store key and record."""
+    from .workspace import resolve_key as resolve_workspace_key
+
+    key = resolve_workspace_key(workspaces, value)
+    return key, workspaces[key]
 
 
 def _workspace_path(layout: ProjectLayout, record: dict[str, Any]) -> Path | None:
@@ -49,6 +86,21 @@ def _workspace_path(layout: ProjectLayout, record: dict[str, Any]) -> Path | Non
         base = Path(str(record.get("project_path") or layout.root)).expanduser()
         path = base / path
     return resolve(path, strict=False)
+
+
+def _validate_session_name(name: str) -> str:
+    """Session names follow the same rule as workspace names."""
+    text = str(name or "").strip()
+    if not is_resource_id(text):
+        raise CommandError(
+            ErrorCode.INVALID_VALUE,
+            f"invalid session name: {name}",
+            remediation=[
+                "start with a lowercase letter and use only lowercase letters, "
+                "digits and underscores",
+            ],
+        )
+    return text
 
 
 def _latest_workspace(workspaces: Store) -> str:
@@ -90,8 +142,10 @@ def list_sessions(sessions: Store, layout: ProjectLayout | None = None) -> list[
             continue
         out.append({
             "id": sid,
+            "number": record.get("id"),
             "name": str(record.get("name") or sid),
             "workspace": str(record.get("workspace") or ""),
+            "workspace_name": str(record.get("workspace_name") or ""),
             "last_input": str(record.get("last_input") or ""),
             "modified": str(record.get("modified") or ""),
             "status": str(record.get("status") or "idle"),
@@ -105,12 +159,13 @@ def list_sessions(sessions: Store, layout: ProjectLayout | None = None) -> list[
 
 def create_session(layout: ProjectLayout, sessions: Store, workspaces: Store,
                    save: Save, name: str = "",
-                   workspace_id: str = "") -> dict[str, Any]:
+                   workspace: str = "") -> dict[str, Any]:
     """Create a session bound to an existing workspace.
 
-    When ``workspace_id`` is omitted the most recently created workspace is
-    used, matching the picker's default.  There is no implicit workspace
-    creation: an empty registry is a precondition failure.
+    ``workspace`` accepts a workspace name, integer id or ``ws_`` code.  When
+    omitted the most recently created workspace is used, matching the picker's
+    default.  Session names are unique: a duplicate reports
+    ``duplicate_name`` so the interactive layer can ask again.
     """
     project_workspaces = _project_workspaces(layout, workspaces)
     if not project_workspaces:
@@ -120,13 +175,14 @@ def create_session(layout: ProjectLayout, sessions: Store, workspaces: Store,
             remediation=["workspace → new"],
         )
 
-    requested = str(workspace_id or "").strip()
+    requested = str(workspace or "").strip()
     if requested:
-        record = project_workspaces.get(requested)
-        if record is None:
+        try:
+            requested, record = _workspace_record(project_workspaces, requested)
+        except CommandError:
             raise CommandError(
                 ErrorCode.PRECONDITION,
-                f"Workspace not found: {requested}",
+                f"Workspace not found: {workspace}",
                 remediation=["workspace → new"],
             )
     else:
@@ -137,14 +193,24 @@ def create_session(layout: ProjectLayout, sessions: Store, workspaces: Store,
     if path is None or not path.is_dir():
         raise _binding_error(requested, path)
 
-    sess_id = _next_session_id(sessions)
-    display = name.strip() if name and name.strip() else f"Session {int(sess_id.split('_')[-1])}"
+    number = _next_session_number(sessions)
+    sess_id = f"sess_{number:03d}"
+    # A missing name falls back to the system code, exactly like workspaces.
+    display = _validate_session_name(name) if name and name.strip() else sess_id
+    for other in sessions.values():
+        if str(other.get("name") or "") == display:
+            raise CommandError(
+                ErrorCode.DUPLICATE_NAME,
+                f"session name already exists: {display}",
+            )
     now = _now()
     record_out = {
+        "id": number - 1,
         "project": layout.root.name,
         "project_path": str(layout.root),
         "name": display,
         "workspace": requested,
+        "workspace_name": str(record.get("name") or requested),
         "last_input": "",
         "modified": now,
         "status": "idle",
@@ -154,7 +220,8 @@ def create_session(layout: ProjectLayout, sessions: Store, workspaces: Store,
     updated[sess_id] = record_out
     _replace_store(sessions, updated)
     save()
-    return {"id": sess_id, **record_out}
+    return {**record_out, "id": sess_id, "number": number - 1,
+            "name_defaulted": not str(name or "").strip()}
 
 
 # ---------------------------------------------------------------------------
@@ -165,6 +232,7 @@ def delete_session(sessions: Store, save: Save, session_id: str,
                    running_session: str = "",
                    layout: ProjectLayout | None = None) -> dict[str, Any]:
     """Delete a session record unless it is currently running."""
+    session_id = resolve_key(sessions, session_id)
     record = sessions.get(session_id)
     if record is None:
         raise CommandError(ErrorCode.NOT_FOUND, f"Session not found: {session_id}")
@@ -187,9 +255,34 @@ def delete_session(sessions: Store, save: Save, session_id: str,
     }
 
 
+def rename_session(sessions: Store, save: Save, session_id: str,
+                   new_name: str) -> dict[str, Any]:
+    """Rename a session record (names are unique)."""
+    session_id = resolve_key(sessions, session_id)
+    name = str(new_name or "").strip()
+    if not name:
+        raise CommandError(ErrorCode.INVALID_VALUE, "session name is required")
+    _validate_session_name(name)
+    for key, record in sessions.items():
+        if key != session_id and str(record.get("name") or "") == name:
+            raise CommandError(
+                ErrorCode.DUPLICATE_NAME,
+                f"session name already exists: {name}",
+            )
+    record = dict(sessions[session_id])
+    previous = str(record.get("name") or "")
+    record["name"] = name
+    updated = dict(sessions)
+    updated[session_id] = record
+    _replace_store(sessions, updated)
+    save()
+    return {"id": session_id, "previous": previous, "name": name}
+
+
 def touch_session(sessions: Store, save: Save, session_id: str,
                   last_input: str) -> dict[str, Any]:
     """Record the latest user input and refresh the modified timestamp."""
+    session_id = resolve_key(sessions, session_id)
     record = sessions.get(session_id)
     if record is None:
         raise CommandError(ErrorCode.NOT_FOUND, f"Session not found: {session_id}")
@@ -208,5 +301,7 @@ __all__ = [
     "create_session",
     "delete_session",
     "list_sessions",
+    "rename_session",
+    "resolve_key",
     "touch_session",
 ]

@@ -53,6 +53,23 @@ class DocumentContractTests(unittest.TestCase):
     def output(self):
         return strip_ansi("\n".join(message.text or "" for message in self.app.stream.messages))
 
+    def answer_input(self, value):
+        for char in value:
+            self.app.canonical.panel_key(char)
+        return self.app.canonical.panel_key(le.KEY_ENTER)
+
+    def new_workspace(self, path, name=""):
+        self.run_cmd("new")
+        self.answer_input(path)
+        return self.answer_input(name)
+
+    def new_session(self, name, workspace_index=0):
+        self.run_cmd("new")
+        self.answer_input(name)
+        for _ in range(workspace_index):
+            self.app.canonical.panel_key(le.KEY_DOWN)
+        return self.app.canonical.panel_key(le.KEY_ENTER)
+
     # ------------------------------------------------------------------
     def test_startup_uses_current_directory_and_marker(self):
         with self.quiet():
@@ -156,16 +173,21 @@ class DocumentContractTests(unittest.TestCase):
 
     def test_session_delete_requires_confirmation_and_escape_keeps_record(self):
         self.run_cmd("workspace")
-        self.run_cmd("new workspace/ws_a")
+        self.new_workspace("workspace/ws_a", "ws_a")
         self.run_cmd("exit")
         self.run_cmd("session")
-        self.run_cmd("new demo --workspace ws_001")
-        self.run_cmd("delete sess_001")
-        self.assertIsNotNone(self.app.canonical.panel)
-        footer = strip_ansi("\n".join(self.app._picker_footer_lines(100)))
-        self.assertIn("Delete session", footer)
+        self.new_session("demo")
+        self.run_cmd("list")
+        self.app._handle_pending_picker_key(self.app.canonical.LIST_CTRL_D)
+        page = self.app.canonical.list_page
+        self.assertEqual(page.mode, "confirm")
+        confirm = strip_ansi("\n".join(self.app.canonical.list_page_lines(80)))
+        self.assertIn("demo", confirm)
+        self.assertIn("● Cancel", confirm)
+        self.assertIn("○ Delete", confirm)
         with self.quiet():
             self.app._handle_pending_picker_key(le.KEY_ESC)
+        self.assertEqual(page.mode, "list")
         self.assertIn("sess_001", self.app.state.sessions)
 
     def test_resources_are_project_level_and_never_node_private(self):

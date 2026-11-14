@@ -24,7 +24,7 @@ interpreter:
   package_manager: pip
 
 # entry 是相对项目根的源码入口。
-entry: tools/market_research_exporter/tool.py
+entry: tools/local/market_research_exporter/tool.py
 
 # export 是被 DevKit 暴露为 callable 的函数。
 # 函数 schema 由 @tool + 类型注解 + docstring 生成。
@@ -32,7 +32,7 @@ export:
   - market_research_exporter.export_report
 
 # ==================== 源码解析 / CLI 生成区 ====================
-# 以下内容来自 tools/market_research_exporter/tool.py。
+# 以下内容来自 tools/local/market_research_exporter/tool.py。
 # 开发者阅读它来理解工具契约；不要直接手改，否则会被 `/tool sync` 覆盖。
 
 # name/description 从 @tool(...) 解析。

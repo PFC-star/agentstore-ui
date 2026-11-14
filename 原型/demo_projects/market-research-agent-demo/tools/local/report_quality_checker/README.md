@@ -7,7 +7,7 @@ needs (`workspace.read`). It does not decide whether that capability is allowed;
 runtime control is resolved through `trismind/policy.yaml`.
 
 For a complete Custom Tool template with interpreter metadata, `@tool`
-code-as-schema, examples, and tests, see `tools/market_research_exporter/`.
+code-as-schema, examples, and tests, see `tools/local/market_research_exporter/`.
 
 ## Input
 

@@ -1,0 +1,123 @@
+有一些bug 
+例如 trsimind进入新建项目流程时，无法退出
+trismind --version 改成trismind version
+工作区和会话要修改一下，不存在workspace_id或者session id了，而是类似其他资源一样，输入workspace_name 如果用户缺省了name，那么会自动以ws_id为名称
+名称不可重复，如果重复会提示重复，要求重新输入，如果依然缺省，会自动以ws_id id是不一样的哈，属于系统编码 0，1，2，3，4等，同理session
+注意要介绍一下工作区的命名规范哈，文档里面也要进行强调和修正
+然后 workspace和session，skill，tool，node,knowledge,ability等等的list命令,除了prompt，config等只有一个资源的list命令和保持和之前一样哈，其他的list命令 都要类似这种
+进入一个新的交互页面：
+╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ⌕ Search…                                                                                                                                                                          │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+❯ 解决一下 ➜ agentstore-ui claude --dangerously-skip-permissions Can't read the current directory (EPERM). Start Claude Code from a different directory.
+  4 days ago · HEAD · 572.2 KB
+
+  <command-name>/model</command-name> <command-message>model</command-message> <command-args></command-args>
+  1 week ago · HEAD · 149.0 KB
+
+  attach
+  1 week ago · HEAD · 8.0 KB
+
+  <command-name>/model</command-name> <command-message>model</command-message> <command-args></command-args>
+  2 weeks ago · HEAD · 10.7 MB
+
+  Ctrl+A to show all projects · Ctrl+B to toggle branch · Ctrl+V to preview · Ctrl+R to rename · Type to search · Esc to cancel ·
+不过注意那些命令提示需要按需修改一下，我们的只有 Ctrl+V to preview · Ctrl+R to rename · Type to search · Esc to cancel
+类似claude -r的操作一样哈
+
+
+是可以上下箭头选择的哈，同时把delete的功能也放到这个界面去
+
+并删除之前的delete命令
+ Ctrl+V to preview 就是会显示 name       guide
+  path       /Users/alice/agents/travel-guide/workspace/guide
+  created    2026-10-24 09:12
+  modified   2026-10-24 16:40
+  files      18 files · 2.4 MB
+  snapshots
+    id        created            message
+    snap_001  2026-10-24 09:15   initial
+    snap_002  2026-10-24 13:30   before-refactor
+    snap_003  2026-10-24 16:40   final-draft
+  sessions
+    id        project             name
+    sess_001  travel-guide-agent  东京三日游
+    sess_004  food-blog-agent     京都攻略 这些东西哈
+
+一定要注意层级关系，要有tab格式哈
+```text
+Workspace ▸ snapshot ws_001
+  please input message ▏
+```
+注意这个地方的原型要修改一下，我修改了一下文档
+
+当前的系统里面有很多的老旧工作区，导致虽然list但是没办法使用，就是snapshot时候不补全，session也挂靠补上会报错说not available
+这个要解决掉
+
+
+ide 的 status删掉这个 source字段 还有| `status` | 与编辑器的连接状态：`connected` 表示可以正常打开文件 |这个字段
+然后IDE ▸ config 这个下面会存在一些没有检测到的IDE，这个是不需要显示的
+另外如果cancel的话，不应该显示一个叉叉说报错，这个就是单纯的cancel，其他的也有类似的问题
+然后ide 是没有这个功能的- **文件名**，例如 `ability.yaml`。TrisMind 在项目内查找同名文件。只能是输入了abilit这样，然后会给出完整的路径提���
+所以需要做到项目内的全局的检索
+
+在具体的资源管理位置（如`Skill ▸`、`Tool ▸`、`Knowledge ▸`）也可以只写名称，例如在 `Skill ▸` 输入 `validate parse_intent`，效果等同于在 `project ▸` 输入`validate skill.parse_intent`。
+注意文档这个地方有修改，不知道原型要不要对应的修改
+
+文档Manager Agent 的 Prompt很奇怪，可以改成调度Ability的Prompt
+Node 属于 Ability，需要校验单个 Node 时，先进入所属 Ability，再进入该 Node，最后执行 `validate`。 这个有点奇怪，应该也可以Ability.node的吧
+
+
+validate的输出还需要再设计一下哈，目前格式混乱
+然后错误信息：
+| `missing_file` | 必需文件不存在 | `expected`：文件应存在的路径 |
+下面不能举那个ability缺失的例子，因为ability是可以缺失的
+
+不能缺失的就config，policy,prompt,这些
+然后build也需要进行和validate输出log对应的修改哈
+然后build不需要这个  tests      4
+build一般产物是啥？4. 产出 manifest 和 package。嘛，再确认一下哈，如果不是的话需要修改
+
+submit的--note 改为--message
+
+然后| 上架信息 | 名称、描述等必填内容缺失 |这个不属于提交前检查，应该属于validate里面就检查的了
+同理| 权限 | Policy 不完整，或资源使用了未声明的权限 |
+
+| 包一致性 | manifest、package 和目标版本不一致 | 这个是啥意思呢，怎么存在不一致的情况呢，要不要修正呢？
+注意同步修正文档里面的和原型里面的哈，一定要确保两者完全一致，细致到格式等
+
+然后  status      pending_review这个就删掉吧（submit输出的log下面的）
+
+
+
+资源命令章节 本地 Tool 放在 `tools/local/`，MCP 放在 `tools/mcp/`， 注意我们的demo也要如此组织，文档里面说什么，原型就要怎么做，不能有差别
+ 
+
+我看现在每条命令执行都会带时间，这个不需要带时间的哈
+
+
+
+```text
+Tool ▸ mcp
+MCP ▸
+```
+这个跟文档实现的不一致，原型里面好像还多了个什么enter mcp-> 这个没必要哈，其他的切换也是类似的
+
+mcp删除 `add-json` 接受一个完整 JSON 对象，适合已有配置的情况。JSON 顶层必须是对象，且字段符合 [MCP 配置](../resources/mcp-config.md)；解析或校验失败时不创建目录。含 token 的配置不能直接写在命令行，应改用环境变量引用。这个东西
+
+
+knowledge 这边
+我添加这个/Users/amstroy/Downloads/rust_learn 一直说类型不对，这是不行的哈，这个是个目录，肯定是对的哇
+
+congig里的这个没必要吧
+但不能把已有标量或列表改成映射。例如 `set metadata.owner.name Alice` 可以创建 `owner.name`；如果 `metadata.owner` 已经是字符串，则拒绝修改
+
+
+对于名称包含 `secret`、`token`、`password`、`api_key` 的敏感 key，命令不接受行内明文。只输入 key，例如 `set integrations.github.token`，随后在遮罩输入界面填写值；明文不显示，也不进入命令历史。普通 key 省略 value 时会提示补充，不能创建空值。
+这个暂时也没必要，不需要实现
+
+然后如果这个地方修改错了，例如把格式等修改错了，是不是也得有提示呢，和validate那边的规则一致，这个需要补充，文档和原型都要
+
+根据以上修改原型和文档，一点一点修改，最后要检查一遍两者是否一致，原型要和文档一致哈，尤其是log输出等
+（文档我已经改了一些，改过的你不用恢复了，你在我改过的基础上继续改即可）

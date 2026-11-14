@@ -136,9 +136,9 @@ help
 ability            # 选择或新建 Ability，之后 node 选择 Node
 validate
 build
-submit --note "first release"
-workspace          # 新建/快照/对比/回滚/删除工作区
-session            # 新建/列出/删除会话
+submit --message "first release"
+workspace          # 新建/快照/对比/回滚/列出工作区
+session            # 新建/列出会话
 skill / tool / knowledge / prompt / policy / config / test
 run "帮我规划一次京都旅行"
 ```

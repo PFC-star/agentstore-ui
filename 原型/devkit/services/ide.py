@@ -21,7 +21,6 @@ from typing import Any
 from ..core.layout import ProjectLayout
 from ..core.paths import (
     display_path,
-    find_named_files,
     is_relative_to,
     normalize,
     resolve as resolve_path,
@@ -218,12 +217,43 @@ def _inside(path: Path, root: Path) -> bool:
     return is_relative_to(path, root)
 
 
-def resolve_file(layout: ProjectLayout, target: str) -> dict[str, Any]:
-    """Resolve a project-relative path, an absolute path or a bare filename.
+def fuzzy_search_files(root: Path, query: str, *, limit: int = 50) -> list[Path]:
+    """Fuzzy-match project files by relative path or basename."""
+    import os
 
-    Bare names search the project.  One hit returns ``{"path", "absolute"}``;
-    several hits return ``{"multiple": [...]}`` for the caller's selector.
-    Paths that escape the project are rejected.
+    from ..core.text import fuzzy_score
+
+    root = resolve_path(root, strict=False)
+    scored: list[tuple[int, str, Path]] = []
+    skipped = {".git", "__pycache__", ".venv", "venv", "node_modules", ".trismind"}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d not in skipped and not d.startswith((".devkit-", ".build-"))
+        )
+        for filename in sorted(filenames):
+            if filename.startswith("."):
+                continue
+            path = Path(dirpath) / filename
+            relative = path.relative_to(root).as_posix()
+            scores = [fuzzy_score(query, relative), fuzzy_score(query, filename)]
+            best = max((score for score in scores if score is not None), default=None)
+            if best is None:
+                continue
+            scored.append((best, relative, path))
+            if len(scored) >= limit * 4:
+                break
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [path for _, _, path in scored[:limit]]
+
+
+def resolve_file(layout: ProjectLayout, target: str) -> dict[str, Any]:
+    """Resolve a project-relative path, an absolute path or a fuzzy query.
+
+    Queries without a path separator are fuzzy-matched against every project
+    file's relative path.  One hit returns ``{"path", "absolute"}``; several
+    hits return ``{"multiple": [...]}`` for the caller's selector.  Paths that
+    escape the project are rejected.
     """
     raw = str(target or "").strip()
     if not raw:
@@ -234,7 +264,7 @@ def resolve_file(layout: ProjectLayout, target: str) -> dict[str, Any]:
     is_bare = not requested.is_absolute() and "/" not in raw and "\\" not in raw
 
     if is_bare:
-        matches = find_named_files(root, raw)
+        matches = fuzzy_search_files(root, raw)
         if not matches:
             raise CommandError(
                 ErrorCode.NOT_FOUND,
@@ -302,6 +332,7 @@ def open_file(command: str, path: str | os.PathLike[str]) -> dict[str, Any]:
 __all__ = [
     "SUPPORTED_IDES",
     "detect_available",
+    "fuzzy_search_files",
     "open_file",
     "resolve",
     "resolve_file",

@@ -207,3 +207,8 @@ def delete_skill(layout: ProjectLayout, name: str) -> dict[str, Any]:
     tx.delete(layout.skill_dir(name), tree=True)
     tx.commit()
     return {"name": name, "owners": owners, "touched_files": touched}
+
+
+def rename_skill(layout: ProjectLayout, name: str, new_name: str) -> dict[str, Any]:
+    from .base import rename_project_resource
+    return rename_project_resource(layout, "skill", name, new_name)

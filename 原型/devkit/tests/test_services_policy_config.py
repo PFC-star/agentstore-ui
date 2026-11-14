@@ -102,9 +102,9 @@ class ConfigReadTests(_ServiceCase):
         self.assertEqual(by_key["metadata.name"], "demo-agent")
         self.assertTrue(all(set(row) == {"key", "value"} for row in rows))
 
-    def test_get_returns_value_and_masked_flag(self) -> None:
+    def test_get_returns_value(self) -> None:
         result = config_service.get_config(self.layout, "metadata.name")
-        self.assertEqual(result, {"key": "metadata.name", "value": "demo-agent", "masked": False})
+        self.assertEqual(result, {"key": "metadata.name", "value": "demo-agent"})
 
     def test_get_missing_key_is_not_found(self) -> None:
         self.assert_command_error(
@@ -119,20 +119,15 @@ class ConfigReadTests(_ServiceCase):
                 lambda key=key: config_service.get_config(self.layout, key),
             )
 
-    def test_sensitive_values_are_masked_in_list_and_get(self) -> None:
+    def test_values_are_not_masked(self) -> None:
         document = _config_document()
         document["variables"]["client_secret"] = "super-secret-value"
         self.write_config(document)
 
         rows = {row["key"]: row["value"] for row in config_service.list_config(self.layout)}
-        masked_row = rows["variables.client_secret"]
-        self.assertNotEqual(masked_row, "super-secret-value")
-        self.assertIn("*", masked_row)
-
+        self.assertEqual(rows["variables.client_secret"], "super-secret-value")
         result = config_service.get_config(self.layout, "variables.client_secret")
-        self.assertTrue(result["masked"])
-        self.assertNotEqual(result["value"], "super-secret-value")
-        self.assertNotIn("super-secret-value", repr(result))
+        self.assertEqual(result["value"], "super-secret-value")
 
     def test_validate_config_uses_canonical_report(self) -> None:
         self.assertTrue(config_service.validate_config(self.layout).ok)
@@ -177,70 +172,50 @@ class ConfigWriteTests(_ServiceCase):
         self.assertEqual(document["metadata"]["name"], "demo-agent")
         self.assertTrue(config_service.validate_config(self.layout).ok)
 
-    def test_set_rejects_scalar_traversal_without_writing(self) -> None:
-        before = self.config_bytes()
-        self.assert_command_error(
-            ErrorCode.INVALID_VALUE,
-            lambda: config_service.set_config(self.layout, "variables.label.nested", "x"),
-        )
-        self.assertEqual(self.config_bytes(), before)
+    def test_set_replaces_scalar_with_mapping(self) -> None:
+        result = config_service.set_config(self.layout, "variables.label.nested", "x")
+        self.assertEqual(result["value"], "x")
+        document = self.read_config()
+        self.assertEqual(document["variables"]["label"], {"nested": "x"})
 
-    def test_set_rejects_list_traversal_without_writing(self) -> None:
+    def test_set_replaces_list_with_mapping(self) -> None:
         document = _config_document()
         document["variables"]["tags"] = ["only"]
         self.write_config(document)
-        before = self.config_bytes()
-        self.assert_command_error(
-            ErrorCode.INVALID_VALUE,
-            lambda: config_service.set_config(self.layout, "variables.tags.first", "x"),
-        )
-        self.assertEqual(self.config_bytes(), before)
+        result = config_service.set_config(self.layout, "variables.tags.first", "x")
+        self.assertEqual(result["value"], "x")
+        document = self.read_config()
+        self.assertEqual(document["variables"]["tags"], {"first": "x"})
 
-    def test_sensitive_key_rejects_inline_value(self) -> None:
-        before = self.config_bytes()
-        error = self.assert_command_error(
-            ErrorCode.INVALID_INPUT,
-            lambda: config_service.set_config(
-                self.layout, "integrations.github.token", "super-secret-value"
-            ),
-        )
-        self.assertIn("masked", (error.message + " " + " ".join(error.remediation)).lower())
-        self.assertNotIn("super-secret-value", repr(error))
-        self.assertEqual(self.config_bytes(), before)
+    def test_sensitive_key_accepts_inline_value(self) -> None:
+        result = config_service.set_config(
+            self.layout, "integrations.github.token", "super-secret-value")
+        self.assertEqual(result["value"], "super-secret-value")
+        document = self.read_config()
+        self.assertEqual(document["integrations"]["github"]["token"], "super-secret-value")
 
-    def test_missing_value_requests_masked_input_and_does_not_write(self) -> None:
+    def test_missing_value_requests_input_and_does_not_write(self) -> None:
         before = self.config_bytes()
         result = config_service.set_config(self.layout, "integrations.github.token")
-        self.assertEqual(result, {"needs_input": True, "masked": True})
+        self.assertEqual(result, {"needs_input": True})
         self.assertEqual(self.config_bytes(), before)
 
         plain = config_service.set_config(self.layout, "metadata.description")
-        self.assertEqual(plain, {"needs_input": True, "masked": False})
+        self.assertEqual(plain, {"needs_input": True})
         self.assertEqual(self.config_bytes(), before)
 
-    def test_masked_input_writes_secret_but_response_is_masked(self) -> None:
+    def test_plain_value_is_written_and_echoed(self) -> None:
         secret = "super-secret-value"
         result = config_service.set_config(
-            self.layout,
-            "integrations.github.token",
-            secret,
-            masked_input=True,
-        )
+            self.layout, "integrations.github.token", secret)
         self.assertEqual(result["key"], "integrations.github.token")
         self.assertEqual(result["validation"], "successful")
-        self.assertNotEqual(result["value"], secret)
-        self.assertIn("*", result["value"])
-        self.assertNotIn(secret, repr(result))
+        self.assertEqual(result["value"], secret)
+        self.assertEqual(self.read_config()["integrations"]["github"]["token"], secret)
 
-        # The user explicitly supplied the value, so it is persisted; it is
-        # just never echoed by the service.
-        document = self.read_config()
-        self.assertEqual(document["integrations"]["github"]["token"], secret)
-
-        # A follow-up prompt-style call must not overwrite it.
         before = self.config_bytes()
         again = config_service.set_config(self.layout, "integrations.github.token")
-        self.assertEqual(again, {"needs_input": True, "masked": True})
+        self.assertEqual(again, {"needs_input": True})
         self.assertEqual(self.config_bytes(), before)
 
     def test_invalid_result_leaves_file_byte_identical(self) -> None:

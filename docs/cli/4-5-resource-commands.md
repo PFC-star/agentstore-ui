@@ -1,15 +1,15 @@
 # 资源管理命令
 
-**资源**是 Agent 开发时需要编写的内容，例如能力、技能、工具和知识库。本章的命令用于新建、查看、校验和删除这些资源，以及维护项目的主配置和权限策略。
+**资源**是 Agent 开发时需要编写的内容，例如能力、技能、工具和知识库。本章的命令用于新建、查看和删除这些资源，以及维护项目的主配置和权限策略。
 
 资源按管理方式分为两类：
 
 | 分类 | 包含 | 可以做什么 |
 |---|---|---|
-| 增删资源 | Ability、Node、Skill、Tool、MCP、Knowledge | 新建、列出、校验、删除 |
-| 项目配置 | Policy、Config | 列出、读取、修改、校验 |
+| 增删资源 | Ability、Node、Skill、Tool、MCP、Knowledge | 新建、列出、删除 |
+| 项目配置 | Policy、Config | 列出、读取、修改 |
 
-资源的入口都在 [project ▸](4-1-command-system.md#项目开发) 下输入，进入后提示符变为对应的管理位置。但Node和MCP除外，Node 只从 Ability 进入，MCP 只从 Tool 进入。
+资源的入口都在 [project ▸](4-1-command-system.md#项目开发) 下输入，进入后提示符变为对应的管理位置。但 Node 和 MCP 除外，Node 只从 Ability 进入，MCP 只从 Tool 进入。
 
 每类资源对应的提示符和文件位置如下：
 
@@ -29,13 +29,31 @@
 
 本章输出中的 `path` 都相对项目根目录，例如 `abilities/guide_planning/`；指向项目之外的位置时使用绝对路径，例如外部 Knowledge 目录。
 
-各类资源的命令形式基本一致：`new` 创建，`list` 查看，`validate` 校验，`delete` 删除，`switch` 切换当前对象，`exit` 返回上一层。需要输入名称的参数都支持 `Tab` 补全。删除资源时，TrisMind 会同时清理其它配置中对它的引用，并把删除与引用修复作为一次完整操作：全部成功才写入，任一步失败则所有文件保持原样。
+各类资源的命令形式基本一致：`new` 创建，`list` 查看，`switch` 切换当前对象，`exit` 返回上一层。需要输入名称的参数都支持 `Tab` 补全。
+
+`list` 打开整页列表，原来的日志内容被暂时覆盖，退出列表后恢复：
+
+```text
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ Search…                                                                │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+
+  ❯ collect_info
+    entry · requirements
+
+    generate_itinerary
+    normal · dod
+
+  ↑↓ select · Ctrl+V preview · Ctrl+R rename · Ctrl+D delete · Type to search · Esc close
+```
+
+`↑` `↓` 选择条目，`Ctrl+V` 打开选中条目的详情页，`Ctrl+R` 打开重命名界面，`Ctrl+D` 删除，`Esc` 返回或关闭列表。详情页和重命名界面占用同一整页，`Esc` 返回列表。删除资源时，TrisMind 会同时清理其它配置中对它的引用，并把删除与引用修复作为一次完整操作：全部成功才写入，任一步失败则所有文件保持原样。
 
 打开资源文件可使用 [`ide <path>`](4-3-common-commands.md#打开文件)。
 
 ## Ability
 
-Ability 是Agent可以直接选择和调用的能力单位。
+Ability 是 Agent 可以直接选择和调用的能力单位。
 
 每个 Ability 自己持有一组 Node，并用 `ability.md` 说明如何选择和组织这些 Node；Manager Agent 不直接调用 Node。
 
@@ -46,26 +64,27 @@ Ability 是Agent可以直接选择和调用的能力单位。
 ```text
 project ▸ ability
   Select ability
-  ● guide_planning  行程规划   2 nodes
-  ○ guide_review    行程审核   1 node
-  + New Ability
+  ● guide_planning  行程规划  2 nodes
+  ○ guide_review  行程审核  1 node
+  + New Ability  create a new Ability
+  ↑↓ select · Enter confirm · Esc cancel
 ```
 
 上下方向键选择 Ability，按 `Enter` 进入，提示符变为 `Ability(guide_planning) ▸`。选中 **New Ability** 则新建一个 Ability，见[新建 Ability](#新建-ability)。
 
 项目还没有 Ability 时，选择器只有 **New Ability**，选中后先创建第一个 Ability。
 
-进入后可以使用 `new`、`list`、`switch`、`validate`、`node`、`delete` 和 `exit`。
+进入后可以使用 `new`、`list`、`switch`、`node` 和 `exit`。
 
 ### 新建 Ability
 
-在 `Ability(name) ▸` 输入 `new <name>`，或从选择器选择 **New Ability**，创建一个新 Ability。
+在 `Ability(name) ▸` 输入 `new [name]`，或从选择器选择 **New Ability**，创建一个新 Ability。
 
-名称只能包含小写字母、数字和下划线，必须以字母开头，在项目内唯一。名称同时用作目录名和提示符中显示的标识，后续命令一律使用这个名称。省略名称时打开输入界面：
+名称只能包含小写字母、数字和下划线，必须以字母开头，在项目内唯一。名称同时用作目录名和提示符中显示的标识，后续命令一律使用这个名称。名称必填：可以直接在命令后给出，也可以在打开的输入界面中填写，留空无法提交。
 
 ```text
 Ability(guide_planning) ▸ new guide_review
-✓ created ability guide_review
+created ability guide_review
   path   abilities/guide_review/
   files  ability.yaml · ability.md
 ```
@@ -82,30 +101,28 @@ Ability(guide_planning) ▸ new guide_review
 
 ### 列出 Ability
 
-`list` 列出项目中的全部 Ability，按名称排序：
+`list` 打开整页列表，按名称排序列出项目中的全部 Ability。按 `Ctrl+V` 查看详情，显示描述、Node 和路径：
 
 ```text
-Ability(guide_planning) ▸ list
+  guide_planning
 
-guide_planning
-  description  行程规划：收集需求并生成日程
-  nodes        2 nodes · collect_info, generate_itinerary
-  path         abilities/guide_planning/
+    description  行程规划：收集需求并生成日程
+    nodes        2
+      collect_info
+      generate_itinerary
+    path         abilities/guide_planning/
 
-guide_review
-  description  行程审核：检查路线和时间冲突
-  nodes        1 node · collect_info
-  path         abilities/guide_review/
+  Esc back to list
 ```
 
 | 字段 | 含义 |
 |---|---|
 | 标题行 | Ability 的 name，其它命令用它指定 Ability |
-| `description` | 这个 Ability 适合处理什么任务，默认配置为Ability 的 name |
-| `nodes` | 当前 Ability 下的 Node 数量和名称，按名称排序；没有 Node 时显示 `none` |
+| `description` | 这个 Ability 适合处理什么任务，默认配置为 Ability 的 name |
+| `nodes` | 当前 Ability 下的 Node 数量，每个 Node 名称单独一行；没有 Node 时显示 `none` |
 | `path` | Ability 目录 |
 
-`list` 只读，不切换当前 Ability，也不修改文件。没有 Ability 时显示 `(none)`。Node 名称在这里一并列出，便于确认每个 Ability 覆盖了哪些执行步骤，而不必逐个进入查看。
+`list` 只读，不切换当前 Ability，也不修改文件。没有 Ability 时列表页显示 `(none)`。
 
 ### 切换 Ability
 
@@ -121,24 +138,12 @@ Ability(guide_review) ▸
 ```text
 Ability(guide_planning) ▸ switch
   Select ability
-  ● guide_planning  行程规划   2 nodes
-  ○ guide_review    行程审核   1 node
+  ● guide_planning  行程规划  2 nodes
+  ○ guide_review  行程审核  1 node
+  ↑↓ select · Enter confirm · Esc cancel
 ```
 
-名称支持 `Tab` 补全。切换只改变当前操作对象，不修改任何文件。切换后提示符中的名称随之改变，`new`、`list`、`validate` 等命令都作用于新的 Ability。
-
-### 校验 Ability
-
-`validate` 输出当前 Ability 的检查树，检查以下内容：
-
-- `ability.yaml`、`ability.md` 和 `nodes/` 是否存在；
-- 两个 Ability 文件是否符合各自格式；
-- `ability.yaml` 声明的 Node 是否都位于当前 `nodes/`；
-- Node 名称是否重复；
-- Ability 引用的其它项目级资源是否存在；
-- 当前 Ability 下每个 Node 的必需文件、字段和资源引用是否合法。
-
-Node 的检查结果嵌套显示在当前 Ability 下，与项目级 `validate ability.<name>` 的输出一致。
+名称支持 `Tab` 补全。切换只改变当前操作对象，不修改任何文件。切换后提示符中的名称随之改变，`new`、`list` 等命令都作用于新的 Ability。
 
 ### 进入 Node
 
@@ -146,24 +151,23 @@ Node 的检查结果嵌套显示在当前 Ability 下，与项目级 `validate a
 
 ### 删除 Ability
 
-`delete` 删除当前 Ability。确认界面显示 Ability 目录、包含的 Node 数量，以及需要同步移除引用的配置文件：
+删除是列表页动作。执行 `list` 打开 Ability 列表页，选中条目后按 `Ctrl+D`。确认界面显示 Ability 目录、包含的 Node 数量，以及需要同步移除引用的配置文件：
 
 ```text
-┌ Delete ability ────────────────────────────────────────┐
-│ guide_planning                                         │
-│ path   abilities/guide_planning/                       │
-│ nodes  2                                               │
-│                                                       │
-│ 同步更新                                               │
-│   • trismind/config.yaml                               │
-│                                                       │
-│   Cancel                              Delete           │
-└───────────────────────────────────────────────────────┘
+  guide_planning
+  path   abilities/guide_planning/
+  nodes  2
+
+  同步更新
+    • trismind/config.yaml
+
+  ● Cancel
+  ○ Delete
+
+  ↑↓ select · Enter confirm · Esc cancel
 ```
 
-确认后删除整个 `abilities/<name>/`，并从 Config 和其它相关配置中移除该 Ability 的引用。成功后回到 `project ▸`。
-
-删除不可由 TrisMind 撤回；资源删除和引用修复中的任何一步失败时，所有文件都保持原样。
+确认后删除整个 `abilities/<name>/`，并从 Config 和其它相关配置中移除该 Ability 的引用。删除不可由 TrisMind 撤回；资源删除和引用修复中的任何一步失败时，所有文件都保持原样。
 
 ### 退出 Ability
 
@@ -178,7 +182,7 @@ project ▸
 
 Node 是 Ability 内部的执行单元。每个 Node 只属于一个 Ability；不同 Ability 可以使用同一个 Node 名称，配置互不影响。
 
-Node 只能从 Ability 进入，项目根不提供 Node 入口，项目级 `validate` 也没有单独的 Node 目标。
+Node 只能从 Ability 进入，项目根不提供 Node 入口。
 
 ### 进入 Node
 
@@ -187,21 +191,22 @@ Node 只能从 Ability 进入，项目根不提供 Node 入口，项目级 `vali
 ```text
 Ability(guide_planning) ▸ node
   Select node
-  ● collect_info        收集信息    entry
+  ● collect_info  收集信息  entry
   ○ generate_itinerary  生成行程
-  + New Node
+  + New Node  create a Node in this Ability
+  ↑↓ select · Enter confirm · Esc cancel
 ```
 
-选择器只显示当前 Ability 自己的 Node，不会列出其它 Ability 下的同名 Node。选中后进入 `Node(name) ▸`，可以使用 `new`、`list`、`switch`、`validate`、`delete` 和 `exit`。
+选择器只显示当前 Ability 自己的 Node，不会列出其它 Ability 下的同名 Node。选中后进入 `Node(name) ▸`，可以使用 `new`、`list`、`switch` 和 `exit`。
 
 ### 新建 Node
 
-`new` 在当前 Ability 下创建 Node。名称规则与 Ability 相同，只需要在当前 Ability 内唯一；省略名称时打开输入界面：
+`new [name]` 在当前 Ability 下创建 Node。名称规则与 Ability 相同，只需要在当前 Ability 内唯一。名称必填：可以直接在命令后给出，也可以在打开的输入界面中填写，留空无法提交。
 
 ```text
 Ability(guide_planning) ▸ node
 Node(collect_info) ▸ new review
-✓ created node review
+created node review
   ability  guide_planning
   path     abilities/guide_planning/nodes/review/
 ```
@@ -218,24 +223,19 @@ Node(collect_info) ▸ new review
 
 存在 `requirements.md` 时，Ability 在计划阶段统一读取要求并向用户提问；缺失时不增加额外提问。`dod.md` 缺失时以 Node 正常返回结果作为完成；存在时还要满足文件中定义的条件。
 
-### 列出 Node【具体log字段待对齐后修正】
+### 列出 Node
 
-`list` 列出当前 Ability 的全部 Node，按名称排序：
+`list` 打开整页列表，按名称排序列出当前 Ability 的全部 Node。按 `Ctrl+V` 查看详情：
 
 ```text
-Node(collect_info) ▸ list
+  collect_info
 
-collect_info
-  entry         yes
-  requirements  present
-  dod           absent
-  path          abilities/guide_planning/nodes/collect_info/
+    entry         yes
+    requirements  present
+    dod           absent
+    path          abilities/guide_planning/nodes/collect_info/
 
-generate_itinerary
-  entry         no
-  requirements  absent
-  dod           present
-  path          abilities/guide_planning/nodes/generate_itinerary/
+  Esc back to list
 ```
 
 | 字段 | 含义 |
@@ -259,31 +259,26 @@ Node(generate_itinerary) ▸
 
 省略名称时打开当前 Ability 的 Node 选择器。名称支持 `Tab` 补全，候选只包含当前 Ability 的 Node。切换不修改文件。
 
-### 校验 Node
-
-`validate` 只校验当前 Node，检查必需文件、各文件格式，以及引用的 Skill、Tool 和 Knowledge 是否存在。
-
-`requirements.md` 与 `dod.md` 缺失不算 error；文件存在但格式不合法时仍为 error。输出与项目级 `validate ability.<name>` 中该 Node 的检查结果一致。
-
 ### 删除 Node
 
-`delete` 删除当前 Node。确认界面显示 Node 目录，以及 `ability.yaml`、`ability.md` 中需要移除的引用：
+删除是 Node 列表页动作。执行 `list` 打开当前 Ability 的 Node 列表页，选中条目后按 `Ctrl+D`。确认界面显示 Node 目录，以及 `ability.yaml`、`ability.md` 中需要移除的引用：
 
 ```text
-┌ Delete node ───────────────────────────────────────────┐
-│ review                                                 │
-│ ability  guide_planning                                │
-│ path     abilities/guide_planning/nodes/review/        │
-│                                                       │
-│ 同步更新                                               │
-│   • abilities/guide_planning/ability.yaml              │
-│   • abilities/guide_planning/ability.md                │
-│                                                       │
-│   Cancel                              Delete           │
-└───────────────────────────────────────────────────────┘
+  review
+  ability  guide_planning
+  path     abilities/guide_planning/nodes/review/
+
+  同步更新
+    • abilities/guide_planning/ability.yaml
+    • abilities/guide_planning/ability.md
+
+  ● Cancel
+  ○ Delete
+
+  ↑↓ select · Enter confirm · Esc cancel
 ```
 
-确认后删除整个 Node 目录并同步移除引用，成功后回到所属 Ability。任何一步失败时，所有文件保持原样。
+确认后删除整个 Node 目录并同步移除引用，列表自动刷新。任何一步失败时，所有文件保持原样。
 
 ### 退出 Node
 
@@ -307,7 +302,7 @@ project ▸ skill
 Skill ▸
 ```
 
-进入后可以使用 `new`、`list`、`validate`、`delete` 和 `exit`。
+进入后可以使用 `new`、`list` 和 `exit`。
 
 ### 新建 Skill
 
@@ -315,7 +310,7 @@ Skill ▸
 
 ```text
 Skill ▸ new parse_intent
-✓ created skill parse_intent
+created skill parse_intent
   path  skills/parse_intent/
 ```
 
@@ -333,17 +328,18 @@ Skill ▸ new parse_intent
 
 ### 列出 Skill
 
-`list` 按名称排序列出全部 Skill，显示资源文件数量和路径：
+`list` 打开整页列表，按名称排序列出全部 Skill。按 `Ctrl+V` 查看各资源目录的文件数量：
 
 ```text
-Skill ▸ list
+  parse_intent
 
-parse_intent
-  scripts     2 files
-  templates   1 file
-  references  none
-  assets      none
-  path        skills/parse_intent/
+    scripts      2 files
+    templates    1 file
+    references   none
+    assets       none
+    path         skills/parse_intent/
+
+  Esc back to list
 ```
 
 | 字段 | 含义 |
@@ -354,29 +350,14 @@ parse_intent
 
 没有 Skill 时显示 `(none)`。`list` 只读取文件，不执行脚本，也不校验内容。
 
-### 校验 Skill
-
-`validate` 不带名称时校验全部 Skill，带名称时只校验指定项，例如 `validate parse_intent`。名称支持 `Tab` 补全。
-
-检查内容包括：
-
-- `SKILL.md` 是否存在，frontmatter 和正文结构是否合法；
-- `SKILL.md` 引用的脚本、模板、参考资料和静态资源是否存在；
-- `scripts/` 中脚本是否可解析；
-- 文件路径是否仍位于当前 Skill 目录内。
-
-输出使用与项目级 [`validate`](4-4-project-commands.md#validate) 相同的 `✅` / `❎` 检查树。
-
 ### 删除 Skill
 
-`delete <name>` 支持 `Tab` 补全。确认界面显示整个 `skills/<name>/` 目录，以及需要同步清理引用的 Ability 和 Node。
+删除是列表页动作。执行 `list` 打开 Skill 列表页，选中条目后按 `Ctrl+D`。确认界面显示整个 `skills/<name>/` 目录，以及需要同步清理引用的 Ability 和 Node。
 
-确认后删除 Skill 目录，并从相关配置中移除该 Skill。资源删除和引用修复全部成功后才写入；失败时所有文件保持原样。成功后停在 `Skill ▸`：
+确认后删除 Skill 目录，并从相关配置中移除该 Skill。资源删除和引用修复全部成功后才写入；失败时所有文件保持原样。列表自动刷新，仍停在 `Skill ▸`：
 
 ```text
-✓ deleted skill parse_intent
-  updated  abilities/guide_planning/ability.yaml
-  updated  abilities/guide_planning/nodes/collect_info/node.yaml
+deleted parse_intent
 ```
 
 ### 退出 Skill
@@ -407,7 +388,7 @@ project ▸ tool
 Tool ▸
 ```
 
-进入后可以使用 `new`、`list`、`validate`、`delete`、`mcp` 和 `exit`。
+进入后可以使用 `new`、`list`、`mcp` 和 `exit`。
 
 ### 新建本地 Tool
 
@@ -415,7 +396,7 @@ Tool ▸
 
 ```text
 Tool ▸ new weather_query
-✓ created tool weather_query
+created tool weather_query
   entry  tools/local/weather_query/tool.py
 ```
 
@@ -428,53 +409,30 @@ Tool ▸ new weather_query
 
 ### 列出 Tool
 
-`list` 分为 **本地 Tool** 和 **MCP 服务器** 两段：
+`list` 打开整页列表，显示本地 Tool 的入口文件和函数名。MCP 服务器在 `MCP ▸` 中执行 `list` 查看。按 `Ctrl+V` 查看详情：
 
 ```text
-Tool ▸ list
-
-Local tools
   weather_query
+
     entry     tools/local/weather_query/tool.py
     function  weather_query
 
-MCP servers
-  github
-    type      remote
-    state     connected
-    tools     12 tools
-    enabled   3 tools
+  Esc back to list
 ```
 
-本地 Tool 显示入口文件、函数名和引用位置；MCP 服务器显示连接状态、已发现工具数和已启用工具数。`list` 只读取配置，不导入 Python，也不连接服务器。
-
-### 校验 Tool
-
-`validate` 不带名称时校验全部本地 Tool 和 MCP 服务器，带名称时只校验指定的本地 Tool，例如 `validate weather_query`。名称支持 `Tab` 补全。
-
-本地 Tool 的检查包括：
-
-- `tool.py` 和 `README.md` 是否存在；
-- Python 文件是否可以解析和导入；
-- 可调用函数是否存在；
-- 参数名、参数类型和返回值是否完整；
-- Tool 名称与函数声明是否一致；
-- 引用的文件是否仍在 Tool 目录内。
-
-具体格式见 [tool.py](../resources/tool-py.md)。单个 MCP 服务器在 `MCP ▸` 下执行 `validate <name>`。
+`list` 只读取配置，不导入 Python，也不连接服务器。MCP 服务器在 `MCP ▸` 的 `list` 中查看。
 
 ### 删除本地 Tool
 
-`delete <name>` 支持 `Tab` 补全，只删除 `tools/local/<name>/`，不会触碰 `tools/mcp/`。
+删除是 Tool 列表页动作。执行 `list` 打开列表页，选中本地 Tool 后按 `Ctrl+D`。只删除 `tools/local/<name>/`，不会触碰 `tools/mcp/`。
 
 确认界面列出 Tool 目录，以及需要同步清理引用的 Ability 和 Node。确认后删除 Tool，并从相关配置中移除它的引用。全部修改成功后输出：
 
 ```text
-✓ deleted tool weather_query
-  updated  abilities/guide_planning/nodes/collect_info/node.yaml
+deleted weather_query
 ```
 
-任一步失败时，Tool 和引用文件都保持原样。成功后停在 `Tool ▸`。
+任一步失败时，Tool 和引用文件都保持原样。列表自动刷新，仍停在 `Tool ▸`。
 
 ### 进入 MCP
 
@@ -507,9 +465,9 @@ Tool ▸ mcp
 MCP ▸
 ```
 
-进入后可以使用 `add`、`add-json`、`discover`、`connect`、`list`、`schema`、`validate`、`delete` 和 `exit`。项目根不提供 MCP 入口。
+进入后可以使用 `add`、`discover`、`connect`、`list`、`schema` 和 `exit`。项目根不提供 MCP 入口。
 
-### 添加MCP
+### 添加 MCP
 
 `add <name>` 添加一个 MCP 服务器。名称只能包含小写字母、数字和下划线，必须以字母开头；省略名称时先要求输入名称。已有同名服务器时不覆盖。
 
@@ -520,7 +478,7 @@ MCP ▸
 | `remote` | HTTPS URL；可选请求头和认证方式 |
 | `local` | 可执行命令与参数；可选环境变量 |
 
-remote URL 必须以HTTP开头。
+remote URL 必须以 HTTP 开头。
 
 确认后生成 `tools/mcp/<name>/config.yaml`，状态为 `not_connected`。具体字段见 [MCP 配置](../resources/mcp-config.md)。
 
@@ -529,9 +487,9 @@ remote URL 必须以HTTP开头。
 ```text
 Tool ▸ mcp
 MCP ▸ add github
-  Select transport
-  ● Remote        HTTPS endpoint
-    Local         spawn a local command
+  Add MCP github
+  ● Remote  HTTPS endpoint
+  ○ Local  spawn a local command
   ↑↓ select · Enter confirm · Esc cancel
 ```
 
@@ -546,7 +504,7 @@ MCP ▸ add github
 添加完成后输出：
 
 ```text
-✓ added MCP server github
+added MCP server github
   type    remote
   config  tools/mcp/github/config.yaml
   state   not_connected
@@ -557,10 +515,10 @@ MCP ▸ add github
 
 ```text
 MCP ▸ add local_docs
-  Select transport
+  Add MCP local_docs
   ● Remote
-    Local
-  → Enter
+  ○ Local
+  ↑↓ select · Enter confirm
 
   Add MCP local_docs · command
   Command: npx -y @modelcontextprotocol/server-filesystem /Users/alice/docs
@@ -578,8 +536,6 @@ MCP ▸ add
 
 随后仍然是连接类型选择与 URL/命令输入。
 
-
-
 ### 发现与连接
 
 MCP 有两个常用操作：
@@ -587,49 +543,42 @@ MCP 有两个常用操作：
 - **`connect <name>`**：完成认证与握手，确认服务器当前可用。
 - **`discover <name>`**：连接服务器并读取工具名、说明、输入结构和权限信息，同步工具清单。
 
-`discover <name>` 成功后更新 `config.yaml` 中的工具清单；新发现的工具默认关闭，明确启用后才会进入构建产物。：
+`discover <name>` 成功后更新 `config.yaml` 中的工具清单；新发现的工具默认关闭，明确启用后才会进入构建产物。
 
 ```text
 MCP ▸ discover github
-✓ discovered github
-  found      12 tools
-  added       3
-  updated     1
-  disabled   12
+discovered github
+  found     12 tools
+  added     3
+  updated   1
+  disabled  12
 ```
 
 `connect <name>` 需要 OAuth 时自动打开浏览器；超过 3 秒未打开时显示可点击链接。token 从本机环境变量读取，不写入项目。连接成功后输出服务器名称和连接状态：
 
 ```text
 MCP ▸ connect github
-✓ connected github
+connected github
   status  connected
 ```
 
 已有工具清单的服务器可以只重新连接，不必每次执行 `discover`。
 
-### 列出、查看和校验
+### 列出和查看
 
-`list` 显示服务器名称、类型、地址或启动命令、连接状态、认证状态、已发现工具数和已启用工具数：
+`list` 打开整页列表，显示服务器名称与类型。按 `Ctrl+V` 查看地址或启动命令、连接状态、认证状态、已发现工具数和已启用工具数：
 
 ```text
-MCP ▸ list
+  github
 
-github
-  type      remote
-  endpoint  https://mcp.github.example
-  state     connected
-  auth      authenticated
-  tools     12 tools
-  enabled   3 tools
+    type      remote
+    endpoint  https://mcp.github.example
+    state     connected
+    auth      authenticated
+    tools     12 tools
+    enabled   3 tools
 
-filesystem
-  type      local
-  endpoint  npx @modelcontextprotocol/server-filesystem
-  state     not_connected
-  auth      none
-  tools     5 tools
-  enabled   2 tools
+  Esc back to list
 ```
 
 | 字段 | 含义 |
@@ -644,13 +593,11 @@ filesystem
 
 `schema <server> <tool>` 只读，不连接服务器，也不执行工具。它输出工具说明、输入字段、必填项、返回值和权限；服务器和工具名称都支持 `Tab` 补全。
 
-`validate` 省略名称时校验全部服务器，带名称时只校验指定项。它检查配置文件、连接字段、工具清单和启用工具的权限声明，但不发起网络连接。
+### 删除 MCP 服务器
 
-### 删除服MCP
+删除是 MCP 列表页动作。执行 `list` 打开列表页，选中服务器后按 `Ctrl+D`。确认界面显示服务器目录，以及需要同步清理引用的 Ability、Node 和 Policy。确认后删除 `tools/mcp/<name>/`，并从相关配置中移除这个服务器提供的工具引用。
 
-`delete <name>` 支持 `Tab` 补全。确认界面显示服务器目录，以及需要同步清理引用的 Ability、Node 和 Policy。确认后删除 `tools/mcp/<name>/`，并从相关配置中移除这个服务器提供的工具引用。
-
-全部修改成功后才写入；失败时服务器目录和引用文件保持原样。成功后停在 `MCP ▸`。
+全部修改成功后才写入；失败时服务器目录和引用文件保持原样。列表自动刷新，仍停在 `MCP ▸`。
 
 ### 退出 MCP
 
@@ -674,87 +621,74 @@ project ▸ knowledge
 Knowledge ▸
 ```
 
-进入后可以使用 `add`、`list`、`validate`、`preview`、`delete` 和 `exit`。
+进入后可以使用 `add`、`list`、`preview` 和 `exit`。
 
 ### 添加 Knowledge
 
-`add <name> <source>` 添加一个知识库。名称只能包含小写字母、数字和下划线，必须以字母开头。源路径可以是 Markdown、YAML 文件，或包含这些文件的目录。
+`add <name> <source>` 添加一个知识库。名称只能包含小写字母、数字和下划线，必须以字母开头。源路径可以是 Markdown、YAML 文件，或任意目录。
 
-知识库按**原地引用**登记：TrisMind 只记录源路径，不复制任何文件。源路径可以是项目内的相对路径，也可以是绝对路径；源目录中的变化会直接反映到检索结果里。
+知识库按**原地引用**登记：TrisMind 只记录源路径，不复制任何文件。源路径可以是项目内的相对路径，也可以是绝对路径；源目录中的变化会直接反映到检索结果里。目录中暂时没有 `.md`、`.markdown`、`.yaml` 或 `.yml` 文件时也可以登记，后续加入文件即可被检索到。
 
-添加操作依次完成：
-
-1. 在 `knowledge/retrieval.yaml` 中登记名称、源路径和格式；
-2. 校验源文件与配置。
+添加时会检查源路径是否存在，然后在 `knowledge/retrieval.yaml` 中登记名称、源路径和格式。
 
 ```text
 project ▸ knowledge
 Knowledge ▸ add travel_guides ./source/guides
-✓ added Knowledge travel_guides
-  source  source/guides
-  files   18 files · 1.2 MB
-  config  knowledge/retrieval.yaml
+added Knowledge travel_guides
+  source      source/guides
+  files       18 files · 1.2 MB
+  config      knowledge/retrieval.yaml
 ```
 
 源路径位于项目外时写法相同，只是显示为绝对路径：
 
 ```text
 Knowledge ▸ add rust /Users/alice/shared/rust-learn
-✓ added Knowledge rust
-  source  /Users/alice/shared/rust-learn
-  files   42 files · 3.6 MB
-  config  knowledge/retrieval.yaml
+added Knowledge rust
+  source      /Users/alice/shared/rust-learn
+  files       42 files · 3.6 MB
+  config      knowledge/retrieval.yaml
 ```
 
 添加后可以直接验证检索：
 
 ```text
-Knowledge ▸ validate rust
 Knowledge ▸ preview rust --query "ownership"
 ```
 
 `preview` 会显示命中的源文件和行号，例如：
 
 ```text
-/Users/alice/shared/rust-learn/src/ownership.md:12-24  score=0.82
-  Rust ownership means each value has exactly one owner.
+    /Users/alice/shared/rust-learn/src/ownership.md:12-24  score=0.82
+      Rust ownership means each value has exactly one owner.
 ```
 
 名称已存在时不覆盖。任何一步失败时，`retrieval.yaml` 保持执行前的状态。
 
 ### 列出 Knowledge
 
-`list` 显示知识库名称、文件数量、格式、最后修改时间和源路径：
+`list` 打开整页列表，显示知识库名称、文件数量和格式。按 `Ctrl+V` 查看源路径和最后修改时间：
 
 ```text
-Knowledge ▸ list
+  travel_guides
 
-travel_guides
-  files     18 files · 1.2 MB
-  format    markdown
-  modified  2026-10-24 16:40
-  path      source/guides
+    files      18 files · 1.2 MB
+    format     dir
+    modified   2026-10-24 16:40
+    path       source/guides
 
-rust
-  files     42 files · 3.6 MB
-  format    markdown
-  modified  2026-10-24 17:10
-  path      /Users/alice/shared/rust-learn
+  Esc back to list
 ```
 
 | 字段 | 含义 |
 |---|---|
 | 标题行 | 后续命令使用的知识库名称 |
 | `path` | 登记的源路径：项目内相对路径，或项目外绝对路径 |
-| `files` | 源目录中的文件数量与总大小 |
-| `format` | `markdown`、`yaml` 或 `mixed` |
-| `modified` | 源内容最近一次变更时间 |
+| `files` | 源中可检索文件的数量与总大小 |
+| `format` | `file` 表示源是单个文件，`dir` 表示源是目录 |
+| `modified` | 可检索文件最近一次变更时间 |
 
 列表不执行检索，也不修改文件。
-
-### 校验 Knowledge
-
-`validate` 检查知识库目录、文件编码、支持的格式、`retrieval.yaml` 配置和资源引用。名称省略时校验全部 Knowledge，带名称时只校验指定项。
 
 ### 预览检索
 
@@ -763,22 +697,20 @@ rust
 ```text
 Knowledge ▸ preview travel_guides --query "东京交通"
 
-1. knowledge/travel_guides/tokyo.md:42-58
-   relevance  0.91
-   东京地铁使用 Suica 或 PASMO 进站……
+    source/guides/tokyo.md:42-58  score=0.91
+      东京地铁使用 Suica 或 PASMO 进站……
 
-2. knowledge/travel_guides/transport.md:10-21
-   relevance  0.84
-   高峰时段建议避开山手线……
+    source/guides/transport.md:10-21  score=0.84
+      高峰时段建议避开山手线……
 ```
 
 `preview` 只执行检索，不调用模型，不修改文件。
 
 ### 删除 Knowledge
 
-`delete <name>` 支持 `Tab` 补全。确认界面显示源路径、`retrieval.yaml` 中对应配置，以及需要同步清理引用的 Ability 和 Node。
+删除是 Knowledge 列表页动作。执行 `list` 打开列表页，选中条目后按 `Ctrl+D`。确认界面显示源路径、`retrieval.yaml` 中对应配置，以及需要同步清理引用的 Ability 和 Node。
 
-确认后只移除检索配置和相关引用，**不会删除源目录或其中的文件**。所有修改成功后才写入；失败时文件保持原样。成功后停在 `Knowledge ▸`。
+确认后只移除检索配置和相关引用，**不会删除源目录或其中的文件**。所有修改成功后才写入；失败时文件保持原样。列表自动刷新，仍停在 `Knowledge ▸`。
 
 ### 退出 Knowledge
 
@@ -802,7 +734,7 @@ project ▸ prompt
 Prompt ▸
 ```
 
-进入后可以使用 `list`、`validate` 和 `exit`。
+进入后可以使用 `list` 和 `exit`。
 
 ### 列出 Prompt
 
@@ -811,9 +743,9 @@ Prompt ▸
 ```text
 Prompt ▸ list
 
-system
-  path     prompts/system.md
-  size     2.1 KB
+    system
+      path  prompts/system.md
+      size  2.1 KB
 ```
 
 | 字段 | 含义 |
@@ -824,10 +756,6 @@ system
 
 `list` 只读取文件信息。
 
-### 校验 Prompt
-
-`validate` 检查 `prompts/system.md` 是否存在、文本编码、模板语法和变量引用，输出与项目级 [`validate prompt`](4-4-project-commands.md#validate) 相同的检查树。
-
 ### 编辑 Prompt
 
 Prompt 页面不新建或删除文件，编辑时用 `ide` 给出明确路径：
@@ -836,7 +764,7 @@ Prompt 页面不新建或删除文件，编辑时用 `ide` 给出明确路径：
 Prompt ▸ ide prompts/system.md
 ```
 
-编辑器打开后，提示符仍是 `Prompt ▸`。修改保存后重新执行 `validate` 即可确认结果。
+编辑器打开后，提示符仍是 `Prompt ▸`。
 
 ### 退出 Prompt
 
@@ -860,7 +788,7 @@ project ▸ policy
 Policy ▸
 ```
 
-进入后可以使用 `list`、`get`、`set`、`validate` 和 `exit`。
+进入后可以使用 `list`、`get`、`set` 和 `exit`。
 
 ### 列出策略项
 
@@ -869,10 +797,12 @@ Policy ▸
 ```text
 Policy ▸ list
 
-key                     value
-web.read                ask
-web.write               deny
-tools.default_control   ask
+      key                                   value
+      permissions.filesystem.project_write  ask
+      permissions.filesystem.workspace      allow
+      permissions.network.enabled           false
+      permissions.tools.local               ask
+      permissions.tools.mcp                 ask
 ```
 
 | 字段 | 含义 |
@@ -887,31 +817,27 @@ tools.default_control   ask
 `get <key>` 只显示一项：
 
 ```text
-Policy ▸ get web.read
-web.read  ask
+Policy ▸ get permissions.tools.local
+▸  permissions.tools.local  ask
 ```
 
-`key` 使用点号表示 YAML 层级，例如 `web.read`、`tools.default_control`。每一段只能包含小写字母、数字和下划线，必须以字母开头；不能包含空格、连字符、斜杠或连续两个点。`get` 支持 `Tab` 补全已有 key。
+`key` 使用点号表示 YAML 层级，例如 `permissions.tools.local`、`permissions.network.enabled`。每一段只能包含小写字母、数字和下划线，必须以字母开头；不能包含空格、连字符、斜杠或连续两个点。`get` 支持 `Tab` 补全已有 key。
 
 ### 修改策略项
 
-`set <key> <value>` 修改已有项；key 不存在时按点号路径创建。中间层不存在时一并创建，但不能覆盖已有的标量或列表。例如 `set web.read ask` 可以创建 `web` 映射和 `read` 字段；如果 `web` 已经是字符串，则拒绝修改。
+`set <key> <value>` 修改已有项；key 不存在时按点号路径创建，缺失的中间层会自动补上。已存在的字段类型保持不变。
 
 value 的允许范围由 [policy.yaml](../resources/policy-yaml.md) 中对应字段决定，常见权限值是 `allow`、`ask`、`deny`。`set` 支持 `Tab` 补全已有 key。
 
 写入前先校验修改后的完整 Policy；失败时原文件保持不变。成功后显示修改前后的值，并输出校验结果：
 
 ```text
-Policy ▸ set web.read ask
-✓ updated web.read
+Policy ▸ set permissions.tools.local ask
+updated permissions.tools.local
   before      deny
   after       ask
   validation  successful
 ```
-
-### 校验 Policy
-
-`validate` 校验整个 `trismind/policy.yaml`，检查字段、取值、HTTP 规则和 MCP 引用是否符合 [policy.yaml](../resources/policy-yaml.md)。
 
 ### 退出 Policy
 
@@ -935,7 +861,7 @@ project ▸ config
 Config ▸
 ```
 
-进入后可以使用 `list`、`get`、`set`、`validate` 和 `exit`。
+进入后可以使用 `list`、`get`、`set` 和 `exit`。
 
 ### 列出配置项
 
@@ -944,34 +870,34 @@ Config ▸
 ```text
 Config ▸ list
 
-key                         value
-metadata.name               travel-guide-agent
-metadata.description        旅行规划助手
-runtime.default_ability     general
-variables.default_region    jp
+      key                       value
+      metadata.name             travel-guide-agent
+      metadata.description      旅行规划助手
+      runtime.default_ability   general
+      variables.default_region  jp
 ```
 
 | 字段 | 含义 |
 |---|---|
 | `key` | 配置项的点号路径 |
-| `value` | 当前值；敏感项显示为 `********` |
+| `value` | 当前值 |
 
 列表按 key 排序，只读取文件。
 
 ### 查看配置项
 
-`get <key>` 只显示一项。敏感值遮罩，不显示明文：
+`get <key>` 只显示一项：
 
 ```text
 Config ▸ get metadata.name
-metadata.name  travel-guide-agent
+▸  metadata.name  travel-guide-agent
 ```
 
 `key` 使用点号表示 YAML 层级，例如 `metadata.name`、`runtime.default_ability`。每一段只能包含小写字母、数字和下划线，必须以字母开头；不能包含空格、连字符、斜杠或连续两个点。`get` 支持 `Tab` 补全已有 key。
 
 ### 修改配置项
 
-`set <key> [value]` 修改已有字段，也可以创建新字段。但不能把已有标量或列表改成映射。例如 `set metadata.owner.name Alice` 可以创建 `owner.name`；如果 `metadata.owner` 已经是字符串，则拒绝修改。`set` 支持 `Tab` 补全已有 key。
+`set <key> [value]` 修改已有字段，也可以创建新字段，缺失的中间层会自动补上。`set` 支持 `Tab` 补全已有 key。
 
 已有字段沿用原类型。新字段的值按以下规则解析：
 
@@ -984,21 +910,16 @@ metadata.name  travel-guide-agent
 | 其它内容 | 字符串 |
 
 含空格的字符串用引号包裹。
- 
 
-写入前，TrisMind 按 [config.yaml](../resources/config-yaml.md) 校验修改后的完整配置。失败时原文件保持不变。成功后显示 key、修改后的值和校验状态：
+写入前，TrisMind 按 [config.yaml](../resources/config-yaml.md) 校验修改后的完整配置。失败时输出与 [`validate`](4-4-project-commands.md#校验输出) 相同的错误块，原文件保持不变。成功后显示 key、修改后的值和校验状态：
 
 ```text
 Config ▸ set metadata.description "旅行规划助手"
-✓ updated metadata.description
+updated metadata.description
   before      旅行助手
   after       旅行规划助手
   validation  successful
 ```
-
-### 校验 Config
-
-`validate` 校验整个 `trismind/config.yaml`，检查必填字段、类型、取值范围和默认 Ability 引用是否符合 [config.yaml](../resources/config-yaml.md)。
 
 ### 删除配置字段
 

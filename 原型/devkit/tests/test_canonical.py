@@ -59,6 +59,25 @@ class CanonicalHarness(unittest.TestCase):
         self.key(le.KEY_DOWN)
         return self.key(le.KEY_ENTER)
 
+    def new_workspace(self, path: str, name: str = ""):
+        """Submit the workspace path, then the (optional) name."""
+        if self.app.canonical.panel is None:
+            self.run_cmd("new")
+        self.assertEqual(self.app.canonical.panel.kind, "input")
+        self.answer_input(path)
+        self.assertIsNotNone(self.app.canonical.panel)
+        return self.answer_input(name)
+
+    def new_session(self, name: str, workspace_index: int = 0):
+        """Submit the session name, then pick a workspace."""
+        if self.app.canonical.panel is None:
+            self.run_cmd("new")
+        result = self.answer_input(name)
+        self.assertIsNotNone(self.app.canonical.panel)
+        for _ in range(workspace_index):
+            self.key(le.KEY_DOWN)
+        return self.key(le.KEY_ENTER)
+
     def enter_ability(self, ability_id="general"):
         result = self.run_cmd("ability")
         while self.app.canonical.panel is not None:
@@ -88,8 +107,8 @@ class RegistryTests(unittest.TestCase):
     def test_parser_quotes_flags_and_choices(self):
         registry = CommandRegistry()
         spec_ = registry.find("submit", "project")
-        parsed = parse(spec_, tokenize('--note "two words" --bump minor'))
-        self.assertEqual(parsed.get("note"), "two words")
+        parsed = parse(spec_, tokenize('--message "two words" --bump minor'))
+        self.assertEqual(parsed.get("message"), "two words")
         self.assertEqual(parsed.get("bump"), "minor")
         with self.assertRaises(Exception):
             parse(spec_, tokenize("--bump enormous"))
@@ -244,10 +263,16 @@ class CommandFlowTests(CanonicalHarness):
         self.assertTrue((self.project / "abilities/general/nodes/review/node.yaml").is_file())
         result = self.run_cmd("validate")
         self.assertTrue(result.ok, result.details)
-        result = self.run_cmd("delete")
+        # Deleting is a list-page action now (Ctrl+D on the selected row).
+        self.run_cmd("list")
+        page = self.app.canonical.list_page
+        names = [item["name"] for item in page.filtered]
+        page.index = names.index("review")
+        self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
         self.assertEqual(self.app.canonical.prompt_label(), "Ability(general)")
         self.assertFalse((self.project / "abilities/general/nodes/review").exists())
+        self.app.canonical.list_page = None
         result = self.run_cmd("exit")
         self.assertEqual(self.app.canonical.prompt_label(), "project")
 
@@ -256,9 +281,11 @@ class CommandFlowTests(CanonicalHarness):
         self.run_cmd("new alpha")
         self.assertTrue((self.project / "skills/alpha/SKILL.md").is_file())
         self.assertTrue(self.run_cmd("validate").ok)
-        self.run_cmd("delete alpha")
+        self.run_cmd("list")
+        self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
         self.assertFalse((self.project / "skills/alpha").exists())
+        self.app.canonical.list_page = None
         self.run_cmd("exit")
         self.run_cmd("tool")
         keyword = self.run_cmd("new class")
@@ -266,9 +293,11 @@ class CommandFlowTests(CanonicalHarness):
         self.run_cmd("new beta")
         self.assertTrue((self.project / "tools/local/beta/tool.py").is_file())
         self.assertTrue(self.run_cmd("validate").ok)
-        self.run_cmd("delete beta")
+        self.run_cmd("list")
+        self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
         self.assertFalse((self.project / "tools/local/beta").exists())
+        self.app.canonical.list_page = None
         self.run_cmd("exit")
 
     def test_knowledge_add_preview_delete(self):
@@ -286,8 +315,10 @@ class CommandFlowTests(CanonicalHarness):
         preview = self.run_cmd("preview guides --query Kyoto")
         self.assertTrue(preview.ok)
         self.assertTrue(any("guide.md" in line for line in preview.details))
-        self.run_cmd("delete guides")
+        self.run_cmd("list")
+        self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
+        self.app.canonical.list_page = None
         self.assertTrue((source / "guide.md").is_file())
         retrieval = load_yaml(self.project / "knowledge/retrieval.yaml", default={})
         self.assertNotIn("guides", retrieval)
@@ -306,18 +337,14 @@ class CommandFlowTests(CanonicalHarness):
         self.assertTrue(self.run_cmd("validate").ok)
         self.run_cmd("exit")
 
-    def test_config_sensitive_inline_rejected_and_masked_input_works(self):
+    def test_config_values_are_not_masked(self):
         self.run_cmd("config")
         result = self.run_cmd("set integrations.github.token plain")
-        self.assertFalse(result.ok)
-        self.assertEqual(result.code, "invalid_input")
-        result = self.run_cmd("set integrations.github.token")
-        self.assertIsNotNone(self.app.canonical.panel)
-        self.assertTrue(self.app.canonical.panel.masked)
-        self.answer_input("secret-value")
-        self.assertTrue(result.ok or self.app.canonical.panel is None)
-        # The value is stored but never echoed in plain text.
-        self.assertFalse(any("secret-value" in (m.text or "") for m in self.app.stream.messages))
+        self.assertTrue(result.ok, result.details)
+        fetched = self.run_cmd("get integrations.github.token")
+        self.assertIn("plain", fetched.message)
+        listed = "\n".join(self.run_cmd("list").details)
+        self.assertIn("plain", listed)
 
     def test_test_runner_reports_failure(self):
         failing = self.project / "test" / "fail.test.yaml"
@@ -326,51 +353,61 @@ class CommandFlowTests(CanonicalHarness):
         result = self.run_cmd("run")
         self.assertFalse(result.ok)
         self.assertTrue(any("impossible-token" in line for line in result.details))
-        self.run_cmd("delete fail")
+        self.run_cmd("list")
+        page = self.app.canonical.list_page
+        names = [item["name"] for item in page.filtered]
+        page.index = names.index("fail")
+        self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
+        self.app.canonical.list_page = None
 
     def test_workspace_snapshot_diff_revert_delete(self):
         if not shutil.which("git"):
             self.skipTest("git is not installed")
         self.run_cmd("workspace")
-        result = self.run_cmd("new workspace/ws_a")
+        result = self.new_workspace("workspace/ws_a", "ws_a")
         self.assertTrue(result.ok, result.details)
-        self.assertTrue(self.run_cmd("snapshot ws_001 first").ok)
+        self.assertEqual(self.app.state.workspaces["ws_001"]["name"], "ws_a")
+        # Names are the user-facing identifiers; legacy codes still resolve.
+        self.assertTrue(self.run_cmd("snapshot ws_a first").ok)
         self.assertTrue(self.run_cmd("snapshot ws_001 second").ok)
         note = self.project / "workspace/ws_a/note.txt"
         note.write_text("hello\n")
-        diff = self.run_cmd("diff ws_001 snap_001")
+        diff = self.run_cmd("diff ws_a snap_001")
         self.assertTrue(diff.ok)
         self.assertTrue(any("note.txt" in line and "added" in line for line in diff.details))
-        self.run_cmd("revert ws_001 snap_001")
+        self.run_cmd("revert ws_a snap_001")
         self.confirm()
         self.assertFalse(note.exists())
         record = self.app.state.workspaces["ws_001"]
         self.assertEqual([s["id"] for s in record["snapshots"]], ["snap_001"])
-        self.run_cmd("delete ws_001")
+        self.run_cmd("list")
+        self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
+        self.app.canonical.list_page = None
         self.assertNotIn("ws_001", self.app.state.workspaces)
         self.assertTrue((self.project / "workspace/ws_a").is_dir())
 
     def test_session_requires_workspace_and_binding_is_immutable(self):
         self.run_cmd("session")
-        result = self.run_cmd("new demo")
+        result = self.run_cmd("new")
         self.assertFalse(result.ok)
         self.run_cmd("exit")
         self.run_cmd("workspace")
-        self.run_cmd("new workspace/ws_a")
+        self.new_workspace("workspace/ws_a", "ws_a")
         self.run_cmd("exit")
         self.run_cmd("session")
-        result = self.run_cmd("new demo --workspace ws_001")
+        result = self.new_session("demo")
         self.assertTrue(result.ok, result.details)
         self.assertEqual(self.app.state.sessions["sess_001"]["workspace"], "ws_001")
         # Deleting a running session is rejected.
         self.app.state.current_session = "sess_001"
         self.app.state.run_state = "executing"
-        result = self.run_cmd("delete sess_001")
-        self.assertTrue(result.ok)  # opens confirmation
+        self.run_cmd("list")
+        self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
         self.assertIn("sess_001", self.app.state.sessions)
+        self.app.canonical.list_page = None
         self.app.state.run_state = "idle"
         self.app.state.current_session = None
 
@@ -397,7 +434,12 @@ class CommandFlowTests(CanonicalHarness):
         note = target / "note.txt"
         note.write_text("old\n")
         self.run_cmd("workspace")
-        result = self.run_cmd("new existing")
+        self.run_cmd("new")
+        self.assertIsNotNone(self.app.canonical.panel)
+        # Path comes first; an empty name keeps the system code.
+        self.answer_input("./existing")
+        self.assertIsNotNone(self.app.canonical.panel)
+        self.answer_input("")
         self.assertIsNotNone(self.app.canonical.panel)
         self.assertEqual(self.app.canonical.panel.title, "Create workspace")
         panel_text = "\n".join(self.app.canonical.panel.impact)
@@ -416,8 +458,9 @@ class CommandFlowTests(CanonicalHarness):
         self.key(le.KEY_ENTER)
         self.answer_input("https://example.com/mcp")
         self.assertTrue((self.project / "tools/mcp/srv/config.yaml").is_file())
-        listed = self.run_cmd("list")
-        self.assertTrue(any("srv" in line for line in listed.details))
+        self.run_cmd("list")
+        names = [item["name"] for item in self.app.canonical.list_page.filtered]
+        self.assertIn("srv", names)
         discovered = self.run_cmd("discover srv")
         self.assertTrue(discovered.ok, discovered.details)
         self.assertTrue(discovered.data.get("found", 0) >= 1)
@@ -426,20 +469,22 @@ class CommandFlowTests(CanonicalHarness):
         schema = self.run_cmd("schema srv weather")
         self.assertTrue(schema.ok, schema.details)
         self.assertTrue(self.run_cmd("validate").ok)
-        self.run_cmd("delete srv")
+        self.run_cmd("list")
+        self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
+        self.app.canonical.list_page = None
         self.assertFalse((self.project / "tools/mcp/srv").exists())
         self.assertNotIn("srv", [s["name"] for s in self.run_cmd("list").details or []])
 
-    def test_masked_config_value_keeps_project_valid(self):
+    def test_config_value_keeps_project_valid(self):
         self.run_cmd("config")
         self.run_cmd("set integrations.github.token")
-        self.assertTrue(self.app.canonical.panel.masked)
-        self.answer_input("super-secret")
+        self.assertIsNotNone(self.app.canonical.panel)
+        self.answer_input("plain-secret")
         result = self.run_cmd("validate")
         self.assertTrue(result.ok, result.details)
         data = load_yaml(self.project / "trismind/config.yaml")
-        self.assertEqual(data["integrations"]["github"]["token"], "super-secret")
+        self.assertEqual(data["integrations"]["github"]["token"], "plain-secret")
 
     def test_question_mark_is_help_and_validate_accepts_targets_everywhere(self):
         result = self.run_cmd("?")
@@ -491,12 +536,6 @@ class DispatchTests(CanonicalHarness):
     def test_flag_value_completion_is_scoped(self):
         values = [item.text for item in self.app.canonical.complete("submit --bump m")]
         self.assertIn("minor", values)
-        self.run_cmd("workspace")
-        self.run_cmd("new workspace/ws_a")
-        self.run_cmd("exit")
-        self.run_cmd("session")
-        values = [item.text for item in self.app.canonical.complete("new demo --workspace ")]
-        self.assertIn("ws_001", values)
 
     def test_scope_survives_restart_for_the_same_project(self):
         self.enter_ability("general")
@@ -517,7 +556,7 @@ class DispatchTests(CanonicalHarness):
         self.app.state.logged_in = True
         self.app.state.account = "dev@example.com"
         self.app.state.online = True
-        result = self.run_cmd("submit --version 1.2.3 --note release")
+        result = self.run_cmd("submit --version 1.2.3 --message release")
         self.assertTrue(result.ok, result.details)
         config = load_yaml(self.project / "trismind/config.yaml")
         self.assertEqual(config["metadata"]["version"], "1.2.3")
@@ -557,14 +596,14 @@ class DispatchTests(CanonicalHarness):
     def test_workspace_cannot_target_managed_source_directories(self):
         self.run_cmd("workspace")
         for target in ("abilities", "trismind", "skills", "tools", "knowledge", "prompts", "test"):
-            result = self.run_cmd(f"new {target}")
+            result = self.new_workspace(f"./{target}")
             self.assertFalse(result.ok, target)
             self.assertEqual(result.code, "forbidden_path", target)
         self.assertTrue((self.project / "abilities/general/ability.yaml").is_file())
 
     def test_workspaces_and_sessions_are_scoped_to_the_current_project(self):
         self.run_cmd("workspace")
-        self.run_cmd("new workspace/ws_a")
+        self.new_workspace("workspace/ws_a", "ws_a")
         self.run_cmd("exit")
         other = Path(tempfile.mkdtemp(prefix="devkit-other-"))
         old = Path.cwd()
@@ -584,14 +623,21 @@ class DispatchTests(CanonicalHarness):
             # workspace on the machine, including the other project's ws_001.
             rec, result = other_app.canonical.dispatch("list")
             self.assertTrue(result.ok)
-            self.assertTrue(any("ws_001" in line for line in result.details))
+            names = [item["name"] for item in other_app.canonical.list_page.filtered]
+            self.assertIn("ws_a", names)
+            other_app.canonical.list_page = None
             # Sessions, by contrast, stay scoped to their own project.
             rec, sessions = other_app.canonical.dispatch("session")
             rec, sessions = other_app.canonical.dispatch("list")
             self.assertTrue(sessions.ok)
-            self.assertFalse(any("sess_" in line for line in sessions.details))
+            self.assertFalse(any("demo" in line for line in sessions.details))
+            other_app.canonical.list_page = None
             # A session may still bind a workspace created by another project.
-            rec, result = other_app.canonical.dispatch("new demo --workspace ws_001")
+            rec, result = other_app.canonical.dispatch("new")
+            for char in "demo":
+                other_app.canonical.panel_key(char)
+            other_app.canonical.panel_key(le.KEY_ENTER)  # name → workspace picker
+            result = other_app.canonical.panel_key(le.KEY_ENTER)  # first workspace
             self.assertTrue(result.ok, result.details)
         finally:
             os.chdir(old)
@@ -601,7 +647,7 @@ class DispatchTests(CanonicalHarness):
         self.assertEqual(self.app.canonical.complete("ide /etc/"), [])
         self.assertEqual(self.app.canonical.complete("ide ../"), [])
 
-    def test_required_rest_argument_is_enforced(self):
+    def test_add_json_is_removed(self):
         self.run_cmd("tool")
         self.run_cmd("mcp")
         result = self.run_cmd("add-json github")
@@ -731,18 +777,23 @@ class DispatchTests(CanonicalHarness):
     def test_mcp_rejects_credentials_in_command_and_url_userinfo(self):
         self.run_cmd("tool")
         self.run_cmd("mcp")
-        result = self.run_cmd('add-json leaky {"transport":"local","command":["server","--api-key","sk-live-123"]}')
-        self.assertFalse(result.ok)
-        result = self.run_cmd('add-json leaky2 {"transport":"remote","url":"https://user:pass@example.com/mcp"}')
-        self.assertFalse(result.ok)
+        self.run_cmd("add leaky")
+        self.key(le.KEY_ENTER)  # Remote
+        self.answer_input("https://user:pass@example.com/mcp")
         self.assertFalse((self.project / "tools/mcp/leaky").exists())
+        self.run_cmd("add leaky2")
+        self.key(le.KEY_DOWN)   # Local
+        self.key(le.KEY_ENTER)
+        self.answer_input("server --api-key sk-live-123")
+        self.assertFalse((self.project / "tools/mcp/leaky2").exists())
 
     def test_workspace_help_only_lists_workspace_commands(self):
         self.run_cmd("workspace")
         result = self.run_cmd("help")
         text = "\n".join(result.details)
-        for command in ("list", "new", "snapshot", "diff", "revert", "delete", "exit"):
+        for command in ("list", "new", "snapshot", "diff", "revert", "exit"):
             self.assertIn(command, text)
+        self.assertNotIn("delete", text)
         for hidden in ("login", "logout", "workspace", "session", "ide"):
             self.assertNotIn(f"  {hidden}", text)
 
@@ -835,16 +886,15 @@ class DispatchTests(CanonicalHarness):
             entry = load_yaml(self.project / "knowledge/retrieval.yaml")["rust"]
             self.assertEqual(entry["path"], str(external.resolve()))
             self.assertNotIn("external", entry)
-            listed = self.run_cmd("list")
-            text = "\n".join(listed.details)
-            self.assertIn("rust", text)
-            self.assertFalse(any(line.strip().startswith("external") for line in listed.details))
-            self.assertIn(str(external.resolve()), text)
+            self.run_cmd("list")
+            names = [item["name"] for item in self.app.canonical.list_page.filtered]
+            self.assertIn("rust", names)
             self.assertTrue(self.run_cmd("validate").ok)
             preview = self.run_cmd("preview rust --query ownership")
             self.assertTrue(any("guide.md" in line for line in preview.details))
-            self.run_cmd("delete rust")
+            self.key(self.app.canonical.LIST_CTRL_D)
             self.confirm()
+            self.app.canonical.list_page = None
             self.assertTrue((external / "guide.md").is_file())
         finally:
             shutil.rmtree(external, ignore_errors=True)
@@ -879,27 +929,38 @@ class DispatchTests(CanonicalHarness):
             os.chdir(old)
             shutil.rmtree(root, ignore_errors=True)
 
-    def test_lists_render_aligned_tables(self):
+    def test_lists_render_full_screen_pages(self):
         self.run_cmd("workspace")
-        self.run_cmd("new workspace/ws_a")
-        result = self.run_cmd("list")
-        text = "\n".join(result.details)
+        self.new_workspace("workspace/ws_a", "ws_a")
+        self.run_cmd("list")
+        page = self.app.canonical.list_page
+        self.assertEqual([item["name"] for item in page.filtered], ["ws_a"])
+        self.key(self.app.canonical.LIST_CTRL_V)
+        self.assertEqual(page.mode, "detail")
+        text = "\n".join(page.detail_lines)
         for token in ("path", "created", "modified", "files", "snapshots", "sessions"):
             self.assertIn(token, text)
         self.assertIn("0 files · 0 B", text)
-        self.assertTrue(all(len(line) <= 140 for line in result.details))
+        self.key(le.KEY_ESC)
+        self.assertEqual(page.mode, "list")
+        self.app.canonical.list_page = None
         self.run_cmd("exit")
         self.run_cmd("session")
-        self.run_cmd("new demo --workspace ws_001")
-        result = self.run_cmd("list")
-        self.assertIn("last", "\n".join(result.details))
+        self.new_session("demo")
+        self.run_cmd("list")
+        page = self.app.canonical.list_page
+        self.assertEqual([item["name"] for item in page.filtered], ["demo"])
+        self.key(self.app.canonical.LIST_CTRL_V)
+        self.assertIn("workspace", "\n".join(page.detail_lines))
+        self.key(le.KEY_ESC)
+        self.app.canonical.list_page = None
         self.run_cmd("exit")
         self.enter_ability("general")
-        result = self.run_cmd("list")
-        text = "\n".join(result.details)
-        for token in ("description", "nodes", "path"):
-            self.assertIn(token, text)
-        self.assertIn("1 node · respond", text)
+        self.run_cmd("list")
+        page = self.app.canonical.list_page
+        self.assertEqual([item["name"] for item in page.filtered], ["general"])
+        self.assertIn("1 node", page.filtered[0]["subtitle"])
+        self.app.canonical.list_page = None
 
     def test_explicit_project_path_opens_existing_project(self):
         root = Path(tempfile.mkdtemp(prefix="devkit-explicit-"))
@@ -940,6 +1001,246 @@ class DispatchTests(CanonicalHarness):
         finally:
             os.chdir(old)
             shutil.rmtree(root, ignore_errors=True)
+
+
+class NewContractTests(CanonicalHarness):
+    """Acceptance coverage for the prototype/documentation alignment plan."""
+
+    def test_version_subcommand(self):
+        with mock.patch("builtins.print") as printer:
+            code = cli.main(["version"])
+        self.assertEqual(code, 0)
+        lines = [call.args[0] for call in printer.call_args_list]
+        self.assertEqual(len(lines), 2)
+        self.assertIn("TrisMind DevKit", lines[0])
+
+    def test_new_wizard_esc_cancels_name_and_path_silently(self):
+        before = len(self.app.stream.messages)
+        self.app.state.pending_new = {"stage": "name"}
+        self.app.handler.resolve_pending_new("esc")
+        self.assertIsNone(self.app.state.pending_new)
+        self.app.state.pending_new = {"stage": "path", "name": "demo", "template": "full"}
+        self.app.handler.resolve_pending_new("esc")
+        self.assertIsNone(self.app.state.pending_new)
+        self.assertEqual(len(self.app.stream.messages), before, "cancelling prints nothing")
+
+    def test_cancelled_result_is_silent(self):
+        from devkit.core.result import OperationResult
+        before = len(self.app.stream.messages)
+        self.app.canonical.emit(OperationResult.cancelled())
+        self.assertEqual(len(self.app.stream.messages), before)
+
+    def test_workspace_asks_path_then_name_and_defaults_to_system_code(self):
+        self.run_cmd("workspace")
+        result = self.run_cmd("new")
+        self.assertIsNotNone(self.app.canonical.panel)
+        self.answer_input("workspace/custom")
+        self.assertIsNotNone(self.app.canonical.panel)
+        result = self.answer_input("")
+        self.assertTrue(result.ok, result.details)
+        self.assertEqual(self.app.state.workspaces["ws_001"]["name"], "ws_001")
+        self.assertIn("created ws_001 (system code)", result.message)
+
+    def test_workspace_path_cannot_be_empty(self):
+        self.run_cmd("workspace")
+        self.run_cmd("new")
+        panel = self.app.canonical.panel
+        self.assertEqual(panel.kind, "input")
+        result = self.answer_input("")
+        self.assertIsNone(result)
+        # Still the same path input panel, now showing the required error.
+        self.assertIs(self.app.canonical.panel, panel)
+        self.assertIn("required", panel.error.lower())
+        self.assertFalse(self.app.state.workspaces)
+
+    def test_workspace_rejects_arguments(self):
+        self.run_cmd("workspace")
+        result = self.run_cmd("new foo")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.code, "invalid_input")
+
+    def test_workspace_duplicate_name_reopens_input(self):
+        self.run_cmd("workspace")
+        self.assertTrue(self.new_workspace("workspace/guide", "guide").ok)
+        self.run_cmd("new")
+        self.answer_input("workspace/other")
+        self.answer_input("guide")
+        self.assertIsNotNone(self.app.canonical.panel)
+        self.assertIn("workspace name already exists: guide", self.app.canonical.panel.error)
+
+    def test_session_asks_name_then_workspace_and_defaults_to_system_code(self):
+        self.run_cmd("workspace")
+        self.new_workspace("workspace/guide", "guide")
+        self.run_cmd("exit")
+        self.run_cmd("session")
+        rejected = self.run_cmd("new foo")
+        self.assertFalse(rejected.ok)
+        self.assertEqual(rejected.code, "invalid_input")
+        self.run_cmd("new")
+        self.answer_input("")
+        self.assertIsNotNone(self.app.canonical.panel)
+        result = self.key(le.KEY_ENTER)
+        self.assertTrue(result.ok, result.details)
+        self.assertEqual(self.app.state.sessions["sess_001"]["name"], "sess_001")
+        self.assertIn("created sess_001 (system code)", result.message)
+
+    def test_session_rejects_invalid_name(self):
+        self.run_cmd("workspace")
+        self.new_workspace("workspace/guide", "guide")
+        self.run_cmd("exit")
+        self.run_cmd("session")
+        result = self.new_session("东京三日游")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.code, "invalid_value")
+        self.assertFalse(self.app.state.sessions)
+
+    def test_ability_and_node_names_are_required(self):
+        self.enter_ability("general")
+        self.run_cmd("new")
+        panel = self.app.canonical.panel
+        self.assertEqual(panel.kind, "input")
+        self.assertIsNone(self.answer_input(""))
+        self.assertIn("required", panel.error.lower())
+        self.key(le.KEY_ESC)
+        self.run_cmd("node")
+        self.key(le.KEY_DOWN)  # New Node is after `respond`
+        self.key(le.KEY_ENTER)
+        panel = self.app.canonical.panel
+        self.assertEqual(panel.kind, "input")
+        self.assertIsNone(self.answer_input(""))
+        self.assertIn("required", panel.error.lower())
+        self.key(le.KEY_ESC)
+
+    def test_ide_completion_is_live_and_fuzzy(self):
+        expected = {
+            "ide general": "abilities/general/ability.yaml",
+            "ide ability.md": "abilities/general/ability.md",
+            "ide abilit": "abilities/general/ability.yaml",
+        }
+        for query, path in expected.items():
+            values = [item.text for item in self.app.canonical.complete(query)]
+            self.assertIn(path, values, query)
+
+    def test_ability_detail_lists_nodes_vertically(self):
+        self.enter_ability("general")
+        self.run_cmd("list")
+        page = self.app.canonical.list_page
+        self.app.canonical._page_open_detail(page.current)
+        text = "\n".join(page.detail_lines)
+        self.assertIn("    respond", text)
+        self.assertNotIn("nodes        1 node · respond", text)
+        self.app.canonical.list_page = None
+
+    def test_missing_file_issue_reports_expected_path(self):
+        from devkit.core.validation import ValidationIssue, ValidationReport
+
+        report = ValidationReport(
+            scope="project",
+            issues=[ValidationIssue(
+                "missing_file", "trismind/config.yaml",
+                "trismind/config.yaml is required")],
+            checks=1,
+        )
+        text = "\n".join(self.app.canonical._issue_tree(report))
+        self.assertIn("expected  trismind/config.yaml", text)
+        self.assertNotIn("file      trismind/config.yaml", text)
+
+    def test_legacy_workspace_records_migrate(self):
+        from devkit.state import AppState
+        legacy = self.project / "legacy"
+        legacy.mkdir()
+        payload = {
+            "projects": [{"name": "project", "path": str(self.project)}],
+            "workspaces": {
+                "ws_003": {"path": str(legacy), "created": "2026-01-01 00:00"},
+                "ws_004": {"path": "", "created": "2026-01-01 00:00"},
+            },
+            "sessions": {"sess_002": {"workspace": "ws_003"}},
+        }
+        (self.home / "state.json").write_text(__import__("json").dumps(payload), encoding="utf-8")
+        state = AppState.load()
+        record = state.workspaces["ws_003"]
+        self.assertEqual(record["id"], 2)
+        self.assertEqual(record["name"], "legacy")
+        self.assertEqual(record["project_path"], str(self.project.resolve()))
+        self.assertTrue(state.workspaces["ws_004"]["unavailable"])
+        self.assertEqual(state.sessions["sess_002"]["name"], "sess_002")
+
+    def test_validate_ability_node_target(self):
+        result = self.run_cmd("validate ability.general.node.respond")
+        self.assertTrue(result.ok, result.details)
+        result = self.run_cmd("validate ability.general.node.missing")
+        self.assertFalse(result.ok)
+
+    def test_build_output_has_no_tests_counter(self):
+        result = self.run_cmd("build")
+        self.assertTrue(result.ok, result.details)
+        self.assertFalse(any(line.strip().startswith("tests") for line in result.details))
+
+    def test_submit_uses_message_and_preflight_checks(self):
+        self.app.state.logged_in = True
+        self.app.state.account = "dev@example.com"
+        self.app.state.online = True
+        result = self.run_cmd('submit --version 1.2.3 --message "增加行程审核"')
+        self.assertTrue(result.ok, result.details)
+        text = "\n".join(result.details)
+        for label in ("login and network", "version"):
+            self.assertIn(label, text)
+        for removed in ("secrets", "package consistency", "listing info", "permissions"):
+            self.assertNotIn(removed, text)
+        self.assertFalse(any(line.strip().startswith("status      pending") for line in result.details))
+        import json as _json
+        record = _json.loads(next((self.project / ".trismind/submissions").glob("*.json")).read_text(
+            encoding="utf-8"))
+        self.assertEqual(record["note"], "增加行程审核")
+
+    def test_ide_fuzzy_search_opens_file_selector(self):
+        live = [item.text for item in self.app.canonical.complete("ide abilit")]
+        self.assertIn("abilities/general/ability.yaml", live)
+        result = self.run_cmd("ide abilit")
+        self.assertTrue(result.ok, result.details)
+        panel = self.app.canonical.panel
+        self.assertIsNotNone(panel)
+        self.assertEqual(panel.title, "Select file")
+        labels = [option[0] for option in panel.options]
+        self.assertIn("abilities/general/ability.yaml", labels)
+
+    def test_list_page_search_preview_rename_delete(self):
+        self.run_cmd("workspace")
+        self.assertTrue(self.new_workspace("workspace/guide", "guide").ok)
+        self.run_cmd("list")
+        page = self.app.canonical.list_page
+        self.assertIsNotNone(page)
+        for char in "gui":
+            page.index = 0
+            self.key(char)
+        self.assertEqual([item["name"] for item in page.filtered], ["guide"])
+        self.key(self.app.canonical.LIST_CTRL_V)
+        self.assertEqual(page.mode, "detail")
+        self.assertEqual(page.selected["name"], "guide")
+        self.assertIn("path", "\n".join(page.detail_lines))
+        self.key(le.KEY_ESC)
+        self.assertEqual(page.mode, "list")
+        self.key(self.app.canonical.LIST_CTRL_R)
+        self.assertEqual(page.mode, "rename")
+        self.assertIsNone(self.app.canonical.panel)
+        for _ in range(len(page.rename_buffer)):
+            self.key(le.KEY_BACKSPACE)
+        for char in "journal":
+            self.key(char)
+        self.key(le.KEY_ENTER)
+        self.assertEqual(page.mode, "list")
+        self.assertEqual([item["name"] for item in page.filtered], ["journal"])
+        # Backspace edits the search box, not the selected item.
+        self.key("x")
+        self.key(le.KEY_BACKSPACE)
+        self.assertEqual(page.query, "")
+        self.key(self.app.canonical.LIST_CTRL_D)
+        self.assertEqual(page.mode, "confirm")
+        self.confirm()
+        self.assertEqual(page.mode, "list")
+        self.assertFalse(self.app.state.workspaces)
+        self.assertTrue((self.project / "workspace/guide").is_dir())
 
 
 def devkit_layout(root: Path):

@@ -226,3 +226,8 @@ def delete_tool(layout: ProjectLayout, name: str) -> dict[str, Any]:
         "owners": owners,
         "touched": touched,
     }
+
+
+def rename_tool(layout: ProjectLayout, name: str, new_name: str) -> dict[str, Any]:
+    from .base import rename_project_resource
+    return rename_project_resource(layout, "tool", name, new_name)

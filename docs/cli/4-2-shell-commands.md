@@ -27,15 +27,18 @@ trismind
 目录为空时，TrisMind 打开项目创建选择区：
 
 ```text
-┌ Create TrisMind project ───────────────────────────────┐
+┌ Create TrisMind project ──────────────────────────────┐
 │                                                       │
 │  ● Empty project                                      │
-│    最简、可运行的项目                                  │
+│    最简、可运行的项目                                 │
 │                                                       │
 │  ○ Travel agent                                       │
-│    包含完整资源的旅游攻略示例                          │
+│    包含完整资源的旅游攻略示例                         │
 │                                                       │
-│  Enter create · Esc cancel                            │
+│  ○ Cancel                                             │
+│    不创建项目，退出 TrisMind                          │
+│                                                       │
+│  Enter create                                         │
 └───────────────────────────────────────────────────────┘
 ```
 
@@ -44,7 +47,7 @@ trismind
 - **Empty project**：生成一个最简、可直接运行的项目骨架，包含最基本的配置文件和一个示例 Agent。适合从零开始搭建自己的项目。
 - **Travel agent**：生成一套内容完整的旅游攻略 Agent 示例，包含 Ability、Node、Skill、Tool、Knowledge、Prompt 和测试用例。这是一个可以直接运行的垂类项目，即面向旅游规划这一具体业务场景的完整实现，可以在此基础上修改，快速搭建自己的项目。
 
-用上下方向键选择模板，按 `Enter` 创建，按 `Esc` 取消并退出 TrisMind。取消不会写入任何文件。
+用上下方向键选择模板，按 `Enter` 创建。选择 **Cancel** 取消并退出 TrisMind；取消不会写入任何文件。
 
 创建成功后进入 `project ▸`：
 

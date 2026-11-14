@@ -68,27 +68,33 @@ class Handler:
         return fallback or project_dir.name or "local-agent"
 
     def ts(self) -> str:
-        return time.strftime("[%H:%M:%S]")
+        """Command output no longer carries a wall-clock prefix."""
+        return ""
+
+    def _stamp(self) -> str:
+        stamp = self.ts()
+        return f"{Color.gray()}{stamp}{Style.RESET} " if stamp else ""
 
     def info(self, text: str, tier: str = "user"):
-        """Info line: dim timestamp + blue ▸ + content."""
-        self.msg(f"{Color.gray()}{self.ts()}{Style.RESET} {Color.blue()}▸{Style.RESET}  {text}", tier=tier)
+        """Info line: blue ▸ + content."""
+        self.msg(f"{self._stamp()}{Color.blue()}▸{Style.RESET}  {text}", tier=tier)
 
     def ok(self, text: str, details: List[str] = None, tier: str = "user"):
-        """Success: dim timestamp + green ✓ + content + indented details."""
-        self.msg(f"{Color.gray()}{self.ts()}{Style.RESET} {Color.green()}✓{Style.RESET}  {text}", tier=tier)
+        """Success: message + indented details."""
+        if text:
+            self.msg(f"{self._stamp()}{text}", tier=tier)
         if details:
             for d in details:
                 self.msg(f"  {Style.DIM}{d}{Style.RESET}", tier=tier)
         self.msg("", tier=tier)
 
     def warn(self, text: str):
-        """Warning: dim timestamp + yellow ⚠ + content."""
-        self.msg(f"{Color.gray()}{self.ts()}{Style.RESET} {Color.yellow()}⚠{Style.RESET}  {text}")
+        """Warning: yellow ⚠ + content."""
+        self.msg(f"{self._stamp()}{Color.yellow()}⚠{Style.RESET}  {text}")
 
     def error(self, text: str, root: str = "", suggested: List[Tuple[str, str]] = None):
-        """三段式错误（§21）：✗ 简述 / 根因 / Suggested。"""
-        self.msg(f"{Color.gray()}{self.ts()}{Style.RESET} {Color.red()}✗{Style.RESET}  {Color.red()}{text}{Style.RESET}")
+        """三段式错误（§21）：❌ 简述 / 根因 / Suggested。"""
+        self.msg(f"{self._stamp()}{Color.red()}❌{Style.RESET}  {Color.red()}{text}{Style.RESET}")
         if root:
             self.msg(f"  {Style.DIM}{root}{Style.RESET}")
         if suggested:
@@ -506,6 +512,7 @@ class Handler:
             ("minimal", "trismind/config.yaml + policy + test/ + workspace/"),
             ("full", "+ skills/ tools/ prompts/ knowledge/"),
             ("empty", "trismind/config.yaml only"),
+            ("cancel", "取消创建并退出"),
         ]
 
     def _render_new_template_picker(self, index: int = 1):
@@ -545,6 +552,13 @@ class Handler:
         pending = self.state.pending_new or {}
         stage = pending.get("stage", "")
         value = raw.strip()
+        if stage in ("name", "path") and value.lower() in (
+                "esc", "escape", "cancel", "q", "exit", "quit", "退出"):
+            # Esc during the free-text stages cancels the wizard without an
+            # error line; the template stage handles its own cancellation.
+            self.state.pending_new = None
+            self.state.save()
+            return
         if stage == "name":
             if not value:
                 self.error("new.name.required", "Project name cannot be empty.")
@@ -561,10 +575,9 @@ class Handler:
                 self.state.pending_new = pending
                 self.state.save()
                 return
-            if template == "__cancel__":
+            if template in ("__cancel__", "cancel"):
                 self.state.pending_new = None
                 self.state.save()
-                self.ok("new.cancelled", ["scope      devkit"])
                 return
             if template == "__invalid__":
                 self.error("new.template.invalid", "Choose one of: minimal, full, empty.")
@@ -9600,7 +9613,6 @@ variables:
             self.msg("")
             self.msg("  Actions:")
             self.msg(f"    {Color.green()}add{Style.RESET}                  register server (type: local|remote)")
-            self.msg(f"    {Color.green()}add-json <name> <json>{Style.RESET}  从 JSON 定义注册（复刻 claude mcp add-json）")
             self.msg(f"    {Color.green()}discover <name>{Style.RESET}      探测 server 暴露的工具，写入配置(enabled: false)")
             self.msg(f"    {Color.green()}connect <name>{Style.RESET}       认证并连接 server（校验配置+鉴权+握手，落 authenticated/status）")
             self.msg(f"    {Color.green()}list{Style.RESET}                 list installed servers")
@@ -9629,8 +9641,6 @@ variables:
                 self.cmd_tool("help")
         elif sub == "add":
             self._mcp_add(name)
-        elif sub in ("add-json", "add_json"):
-            self._mcp_add_json(name)
         elif sub == "list":
             self._mcp_list()
         elif sub == "discover":
@@ -9827,73 +9837,6 @@ variables:
             "export": [f"{name}.search"],
             "controls": {f"{name}.search": "auto_permissions"},
             "env": env, "headers": headers, "scope": scope})
-
-    def _mcp_add_json(self, args: str):
-        """复刻 claude mcp add-json <name> '<json>'：从 JSON server 定义注册。
-
-        JSON 支持字段：type(stdio|http|sse)、command、args、env、url、headers；
-        另接受 devkit 扩展 tools/controls（每工具权限），缺省时按 name.search 兜底。
-        """
-        args = (args or "").strip()
-        parts = args.split(maxsplit=1)
-        if len(parts) < 2:
-            self.error("Usage: add-json <name> '<json>'",
-                       "复刻 claude mcp add-json：JSON 描述 server 定义。",
-                       [("add-json gh '{\"type\":\"http\",\"url\":\"https://mcp.gh.example.com/mcp\"}'", "remote"),
-                        ("add-json fs '{\"type\":\"stdio\",\"command\":\"fs-mcp\",\"args\":[\"--root\",\".\"]}'", "local")])
-            return
-        name, raw = parts[0], parts[1].strip()
-        import json
-        try:
-            spec = json.loads(raw)
-        except (ValueError, TypeError) as e:
-            self.error("mcp.add-json.parse", f"JSON 解析失败：{e}",
-                       [("add-json <name> '{...}'", "整段 JSON 用单引号包住")])
-            return
-        if not isinstance(spec, dict):
-            self.error("mcp.add-json.parse", "JSON 顶层需为对象 {...}")
-            return
-        tmap = {"stdio": "stdio", "sse": "sse", "http": "streamable_http",
-                "streamable_http": "streamable_http", "remote": "streamable_http", "local": "stdio"}
-        raw_type = str(spec.get("type", "")).strip().lower()
-        command = spec.get("command", "")
-        url = spec.get("url", "")
-        transport = tmap.get(raw_type) or ("stdio" if command else "streamable_http")
-        env = spec.get("env") if isinstance(spec.get("env"), dict) else {}
-        headers = spec.get("headers") if isinstance(spec.get("headers"), dict) else {}
-        cmd_args = spec.get("args") if isinstance(spec.get("args"), list) else []
-        controls = self._mcp_controls_from_spec(name, spec)
-        export = list(controls.keys())
-        self._mcp_finalize_add({
-            "name": name,
-            "transport": transport,
-            "type": "stdio" if transport == "stdio" else "remote",
-            "url": url or "", "command": command or f"{name}-mcp-server",
-            "args": cmd_args, "registry": spec.get("registry", ""),
-            "docker_id": spec.get("docker_id", ""),
-            "export": export, "controls": controls,
-            "env": env, "headers": headers, "scope": spec.get("scope") or "project"})
-
-    def _mcp_controls_from_spec(self, name: str, spec: dict) -> dict:
-        """从 add-json 定义抽出每工具权限；校验取值，非法则回退默认并提示。"""
-        allowed = ("auto_permissions", "user_confirm", "deny")
-        controls: dict = {}
-        raw_controls = spec.get("controls") if isinstance(spec.get("controls"), dict) else {}
-        raw_tools = spec.get("tools") if isinstance(spec.get("tools"), dict) else {}
-        for tool, ctrl in raw_controls.items():
-            controls[tool] = ctrl if ctrl in allowed else "user_confirm"
-        for tool, tspec in raw_tools.items():
-            if tool in controls:
-                continue
-            ctrl = tspec.get("control") if isinstance(tspec, dict) else None
-            controls[tool] = ctrl if ctrl in allowed else "user_confirm"
-        bad = [(t, c) for t, c in {**raw_controls}.items() if c not in allowed]
-        if bad:
-            self.info("mcp.add-json.control",
-                      "非法 control 值已回退 user_confirm（合法：auto_permissions|user_confirm|deny）")
-        if not controls:
-            controls = {f"{name}.search": "auto_permissions"}
-        return controls
 
     def _parse_mcp_add(self, args: str):
         """复刻 claude mcp add 语法：[flags] <name> [url | -- command args...]

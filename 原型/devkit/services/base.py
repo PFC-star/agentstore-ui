@@ -113,6 +113,135 @@ class ProjectService:
         tx.commit()
 
 
+def _copy_tree(tx: FileTransaction, source: Path, target: Path) -> None:
+    for path in sorted(source.rglob("*")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(source)
+        tx.write_bytes(target / relative, path.read_bytes())
+    tx.delete(source, tree=True)
+
+
+def _rename_node_refs(layout: ProjectLayout, section: str, old: str, new: str,
+                      tx: FileTransaction) -> list[str]:
+    touched: list[str] = []
+    for ability in layout.abilities():
+        for node in layout.nodes(ability.id):
+            raw = node.data.get(section)
+            if not isinstance(raw, list):
+                continue
+            changed = False
+            values = []
+            for item in raw:
+                if isinstance(item, str) and item == old:
+                    values.append(new)
+                    changed = True
+                elif isinstance(item, dict) and item.get("ref") == old:
+                    values.append({**item, "ref": new})
+                    changed = True
+                else:
+                    values.append(item)
+            if changed:
+                node.data[section] = values
+                tx.write_text(node.path, dump_yaml(node.data))
+                touched.append(str(node.path.relative_to(layout.root)))
+    return touched
+
+
+def rename_project_resource(layout: ProjectLayout, kind: str, old: str, new: str,
+                            *, ability_id: str = "") -> dict[str, Any]:
+    """Rename a project resource and keep cross-references consistent.
+
+    The row is written as one transaction: a failure restores every file.
+    """
+    require_id(new, kind=kind.capitalize())
+    if old == new:
+        return {"name": new, "previous": old, "details": []}
+    tx = FileTransaction(layout.root)
+    details: list[str] = []
+    if kind == "skill":
+        source = layout.skill_dir(old)
+        target = layout.skills_dir / new
+    elif kind == "tool":
+        source = layout.tool_dir(old)
+        target = layout.local_tools_dir / new
+    elif kind == "mcp":
+        source = layout.mcp_server_dir(old)
+        target = layout.mcp_dir / new
+    elif kind == "ability":
+        source = layout.ability_dir(old)
+        target = layout.abilities_dir / new
+    elif kind == "node":
+        if not ability_id:
+            raise CommandError(ErrorCode.PRECONDITION, "Node rename requires its Ability")
+        source = layout.node_dir(ability_id, old)
+        target = layout.nodes_dir(ability_id) / new
+    else:
+        raise CommandError(ErrorCode.UNSUPPORTED, f"cannot rename {kind}")
+    if not source.exists():
+        raise CommandError(ErrorCode.NOT_FOUND, f"{kind} not found: {old}")
+    ensure_absent(target, message=f"{kind} already exists: {new}")
+
+    _copy_tree(tx, source, target)
+    details.append(str(target.relative_to(layout.root)))
+
+    if kind == "ability":
+        config_path = layout.config_path
+        if config_path.is_file():
+            data = load_yaml(config_path, default={}) or {}
+            changed = _replace_values(data, old, new)
+            if changed:
+                tx.write_text(config_path, dump_yaml(data))
+                details.append(str(config_path.relative_to(layout.root)))
+    elif kind == "node":
+        ability_yaml = layout.ability_yaml(ability_id)
+        data = load_yaml(ability_yaml, default={}) or {}
+        entries = []
+        for entry in data.get("nodes") or []:
+            name = entry.get("id") if isinstance(entry, dict) else entry
+            if name == old:
+                entries.append({**entry, "id": new} if isinstance(entry, dict) else new)
+            else:
+                entries.append(entry)
+        data["nodes"] = entries
+        if data.get("entry") == old:
+            data["entry"] = new
+        tx.write_text(ability_yaml, dump_yaml(data))
+        details.append(str(ability_yaml.relative_to(layout.root)))
+        ability_md = layout.ability_md(ability_id)
+        if ability_md.is_file():
+            text = ability_md.read_text(encoding="utf-8")
+            replaced = text.replace(old, new)
+            if replaced != text:
+                tx.write_text(ability_md, replaced)
+                details.append(str(ability_md.relative_to(layout.root)))
+    elif kind in ("skill", "tool", "mcp"):
+        section = "skills" if kind == "skill" else "tools"
+        details.extend(_rename_node_refs(layout, section, old, new, tx))
+    tx.commit()
+    return {"name": new, "previous": old, "details": details}
+
+
+def _replace_values(data: Any, old: str, new: str) -> bool:
+    """Recursively replace exact scalar matches; return True when changed."""
+    changed = False
+    if isinstance(data, dict):
+        for key, value in list(data.items()):
+            if value == old:
+                data[key] = new
+                changed = True
+            elif isinstance(value, (dict, list)):
+                changed = _replace_values(value, old, new) or changed
+    elif isinstance(data, list):
+        for index, value in enumerate(list(data)):
+            if value == old:
+                data[index] = new
+                changed = True
+            elif isinstance(value, (dict, list)):
+                changed = _replace_values(value, old, new) or changed
+    return changed
+
+
 def require_id(value: str, *, kind: str, allow_hyphen: bool = False) -> str:
     if not is_resource_id(value, allow_hyphen=allow_hyphen):
         raise CommandError(

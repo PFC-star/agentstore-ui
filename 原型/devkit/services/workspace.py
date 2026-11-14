@@ -31,6 +31,7 @@ from ..core.paths import (
     workspace_path_allowed,
 )
 from ..core.result import CommandError, ErrorCode
+from ..core.text import is_resource_id
 
 Store = dict[str, dict[str, Any]]
 Save = Callable[[], None]
@@ -65,19 +66,45 @@ def _display(layout: ProjectLayout, path: Path) -> str:
     return display_path(path, layout.root)
 
 
+def resolve_key(workspaces: Store, value: str) -> str:
+    """Resolve a user-supplied workspace name, integer id or ``ws_`` code."""
+    text = str(value or "").strip()
+    if not text:
+        raise CommandError(ErrorCode.NOT_FOUND, "Workspace not found: (empty)")
+    if text in workspaces:
+        return text
+    by_name = [key for key, record in workspaces.items()
+               if str(record.get("name") or "") == text]
+    if len(by_name) == 1:
+        return by_name[0]
+    by_id = [key for key, record in workspaces.items()
+             if str(record.get("id") or "") == text]
+    if len(by_id) == 1:
+        return by_id[0]
+    raise CommandError(ErrorCode.NOT_FOUND, f"Workspace not found: {value}")
+
+
 def _require_workspace(workspaces: Store, ws_id: str) -> dict[str, Any]:
-    record = workspaces.get(ws_id)
-    if record is None:
-        raise CommandError(ErrorCode.NOT_FOUND, f"Workspace not found: {ws_id}")
-    return record
+    return workspaces[resolve_key(workspaces, ws_id)]
+
+
+def _next_workspace_number(workspaces: Store) -> int:
+    """Next 1-based number used to build the ``ws_`` system code."""
+    numbers: list[int] = []
+    for key, record in workspaces.items():
+        suffix = str(key).rsplit("_", 1)[-1]
+        if suffix.isdigit():
+            numbers.append(int(suffix))
+            continue
+        value = record.get("id") if isinstance(record, dict) else None
+        if isinstance(value, int) and not isinstance(value, bool):
+            # ``id`` is 0-based; the ws code is 1-based.
+            numbers.append(value + 1)
+    return max(numbers or [0]) + 1
 
 
 def _next_workspace_id(workspaces: Store) -> str:
-    used = set(workspaces)
-    n = 1
-    while f"ws_{n:03d}" in used:
-        n += 1
-    return f"ws_{n:03d}"
+    return f"ws_{_next_workspace_number(workspaces):03d}"
 
 
 def _dir_stats(path: Path) -> tuple[int, int, float]:
@@ -249,9 +276,19 @@ def list_workspaces(layout: ProjectLayout, workspaces: Store,
     the output is unambiguous outside the current project.
     """
     out: list[dict[str, Any]] = []
-    for ws_id in sorted(workspaces):
-        record = workspaces[ws_id]
-        path = _workspace_abs(layout, record)
+    ordered = sorted(
+        workspaces.items(),
+        key=lambda item: (
+            item[1].get("id") if isinstance(item[1].get("id"), int) else 0,
+            item[0],
+        ),
+    )
+    for ws_id, record in ordered:
+        try:
+            path = _workspace_abs(layout, record)
+        except CommandError:
+            path = Path(str(record.get("path") or ""))
+            record = {**record, "unavailable": True}
         created = str(record.get("created") or "")
         file_count, size_bytes, newest = _dir_stats(path)
         if newest:
@@ -283,7 +320,9 @@ def list_workspaces(layout: ProjectLayout, workspaces: Store,
         ]
         out.append({
             "id": ws_id,
+            "number": record.get("id"),
             "name": str(record.get("name") or path.name),
+            "unavailable": bool(record.get("unavailable")) or not path.exists(),
             "path": str(path),
             "created": created,
             "modified": modified,
@@ -299,23 +338,56 @@ def list_workspaces(layout: ProjectLayout, workspaces: Store,
 # Creation
 # ---------------------------------------------------------------------------
 
+def _validate_workspace_name(name: str) -> str:
+    text = str(name or "").strip()
+    if not is_resource_id(text):
+        raise CommandError(
+            ErrorCode.INVALID_VALUE,
+            f"invalid workspace name: {name}",
+            remediation=[
+                "start with a lowercase letter and use only lowercase letters, "
+                "digits and underscores",
+            ],
+        )
+    return text
+
+
+def _ensure_unique_name(workspaces: Store, name: str, *, skip: str = "") -> None:
+    for key, record in workspaces.items():
+        if key == skip:
+            continue
+        if str(record.get("name") or "") == name:
+            raise CommandError(
+                ErrorCode.DUPLICATE_NAME,
+                f"workspace name already exists: {name}",
+            )
+
+
 def create_workspace(layout: ProjectLayout, workspaces: Store, save: Save,
                      path: str | os.PathLike[str] | None = None,
-                     confirm: bool = False) -> dict[str, Any]:
+                     confirm: bool = False, name: str = "") -> dict[str, Any]:
     """Create (and register) a workspace directory.
 
-    ``path`` is resolved from the project root when relative.  An existing
-    non-empty directory is used as-is and never modified or cleared; without
-    ``confirm=True`` a ``CONFIRM_REQUIRED`` error carries the file count and
-    size so the caller can render a confirmation panel.
+    ``path`` is resolved from the project root when relative.  ``name`` is the
+    user-facing identifier; when omitted it is the directory's basename.  Names
+    are unique machine-wide.  An existing non-empty directory is used as-is and
+    never modified or cleared; without ``confirm=True`` a
+    ``CONFIRM_REQUIRED`` error carries the file count and size so the caller
+    can render a confirmation panel.
     """
-    ws_id = _next_workspace_id(workspaces)
+    number = _next_workspace_number(workspaces)
+    ws_id = f"ws_{number:03d}"
 
     if path is None or str(path).strip() == "":
-        target = resolve(layout.root / "workspace" / ws_id, strict=False)
+        leaf = name.strip() or ws_id
+        target = resolve(layout.root / "workspace" / leaf, strict=False)
     else:
         raw = Path(str(path)).expanduser()
         target = resolve(raw if raw.is_absolute() else layout.root / raw, strict=False)
+
+    # A missing name falls back to the system code (``ws_001``), never to the
+    # directory basename.  ``id`` is a separate 0-based system number.
+    resolved_name = _validate_workspace_name(name.strip() or ws_id)
 
     # The project root, every ancestor of it, and the project's source trees
     # are off limits.
@@ -336,6 +408,10 @@ def create_workspace(layout: ProjectLayout, workspaces: Store, save: Save,
                 f"workspace path is already registered as {other_id}: {target}",
                 remediation=["choose another directory"],
             )
+
+    # Names are unique machine-wide; a different directory with the same name
+    # is rejected so user commands stay unambiguous.
+    _ensure_unique_name(workspaces, resolved_name)
 
     existed = target.exists()
     if existed:
@@ -389,7 +465,10 @@ def create_workspace(layout: ProjectLayout, workspaces: Store, save: Save,
 
     now = time.strftime(_TIME_FORMAT)
     record = {
-        "name": target.name,
+        # ``id`` is the 0-based internal number; the name shown to users is
+        # either their choice or the ``ws_`` system code.
+        "id": number - 1,
+        "name": resolved_name,
         "project": layout.root.name,
         "project_path": str(layout.root),
         "mode": "versioned",
@@ -406,7 +485,24 @@ def create_workspace(layout: ProjectLayout, workspaces: Store, save: Save,
     _replace_store(workspaces, updated)
     save()
 
-    return {"id": ws_id, **record}
+    return {**record, "id": ws_id, "number": number - 1,
+            "name_defaulted": not str(name or "").strip()}
+
+
+def rename_workspace(layout: ProjectLayout, workspaces: Store, save: Save,
+                     value: str, new_name: str) -> dict[str, Any]:
+    """Rename a workspace record.  The directory on disk is never moved."""
+    key = resolve_key(workspaces, value)
+    name = _validate_workspace_name(new_name)
+    _ensure_unique_name(workspaces, name, skip=key)
+    record = dict(workspaces[key])
+    previous = str(record.get("name") or "")
+    record["name"] = name
+    updated = dict(workspaces)
+    updated[key] = record
+    _replace_store(workspaces, updated)
+    save()
+    return {"id": key, "number": record.get("id"), "previous": previous, "name": name}
 
 
 # ---------------------------------------------------------------------------
@@ -416,7 +512,8 @@ def create_workspace(layout: ProjectLayout, workspaces: Store, save: Save,
 def snapshot(layout: ProjectLayout, workspaces: Store, save: Save,
              ws_id: str, message: str) -> dict[str, Any]:
     """Commit the workspace's current contents and record a stable snapshot id."""
-    record = _require_workspace(workspaces, ws_id)
+    ws_id = resolve_key(workspaces, ws_id)
+    record = workspaces[ws_id]
     path = _workspace_abs(layout, record)
     if not path.is_dir():
         raise CommandError(
@@ -442,7 +539,12 @@ def snapshot(layout: ProjectLayout, workspaces: Store, save: Save,
     _replace_store(workspaces, updated)
     save()
 
-    return {"id": snap_id, "workspace": ws_id, "message": message or ""}
+    return {
+        "id": snap_id,
+        "workspace": ws_id,
+        "workspace_name": str(record.get("name") or ws_id),
+        "message": message or "",
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -508,7 +610,8 @@ def diff(layout: ProjectLayout, workspaces: Store, ws_id: str,
 
     This function never changes the repository or the store.
     """
-    record = _require_workspace(workspaces, ws_id)
+    ws_id = resolve_key(workspaces, ws_id)
+    record = workspaces[ws_id]
     path = _workspace_abs(layout, record)
 
     refs = [ref for ref in (a, b) if str(ref).strip()]
@@ -585,7 +688,8 @@ def _dirty_file_count(path: Path) -> int:
 def impact_revert(layout: ProjectLayout, workspaces: Store,
                   ws_id: str, snap_id: str) -> dict[str, Any]:
     """Describe what ``revert`` would discard, for a confirmation panel."""
-    record = _require_workspace(workspaces, ws_id)
+    ws_id = resolve_key(workspaces, ws_id)
+    record = workspaces[ws_id]
     index, snap = _find_snapshot(record, snap_id)
     path = _workspace_abs(layout, record)
     later = _snapshots(record)[index + 1:]
@@ -619,7 +723,8 @@ def impact_revert(layout: ProjectLayout, workspaces: Store,
 def revert(layout: ProjectLayout, workspaces: Store, save: Save,
            ws_id: str, snap_id: str) -> dict[str, Any]:
     """Restore the workspace to ``snap_id`` and drop later snapshots."""
-    record = _require_workspace(workspaces, ws_id)
+    ws_id = resolve_key(workspaces, ws_id)
+    record = workspaces[ws_id]
     index, snap = _find_snapshot(record, snap_id)
     path = _workspace_abs(layout, record)
     if not path.is_dir():
@@ -651,7 +756,8 @@ def impact_delete(layout: ProjectLayout, workspaces: Store, sessions: Store,
 
     The directory itself is never part of the deletion; only records are.
     """
-    record = _require_workspace(workspaces, ws_id)
+    ws_id = resolve_key(workspaces, ws_id)
+    record = workspaces[ws_id]
     path = _workspace_abs(layout, record)
     bound_ids = [
         sid for sid, info in sorted(sessions.items())
@@ -675,6 +781,7 @@ def impact_delete(layout: ProjectLayout, workspaces: Store, sessions: Store,
 def delete_workspace(layout: ProjectLayout, workspaces: Store, sessions: Store,
                      save: Save, ws_id: str) -> dict[str, Any]:
     """Remove a workspace record and its bound sessions, keeping every file."""
+    ws_id = resolve_key(workspaces, ws_id)
     impact = impact_delete(layout, workspaces, sessions, ws_id)
 
     updated_workspaces = {key: value for key, value in workspaces.items() if key != ws_id}
@@ -696,6 +803,8 @@ __all__ = [
     "impact_delete",
     "impact_revert",
     "list_workspaces",
+    "rename_workspace",
+    "resolve_key",
     "revert",
     "snapshot",
 ]

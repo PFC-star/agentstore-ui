@@ -301,7 +301,7 @@ attributes decide the actual mount boundary. Permission control belongs in
 
 ### Complete Custom Tool Example
 
-`tools/market_research_exporter/` demonstrates a complete developer-facing custom tool:
+`tools/local/market_research_exporter/` demonstrates a complete developer-facing custom tool:
 
 - `tool.yaml`: editable locator section plus generated metadata/schema/runtime/error section.
 - `tool.py`: `@tool` decorator, code-as-schema annotations, docstrings, path validation, capability declarations, error declarations, and output generation.

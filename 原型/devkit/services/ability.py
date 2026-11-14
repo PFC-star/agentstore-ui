@@ -179,3 +179,14 @@ def delete_node(layout: ProjectLayout, ability_id: str, node_id: str) -> dict[st
     tx.delete(layout.node_dir(ability_id, node_id), tree=True)
     tx.commit()
     return {"ability": ability_id, "node": node_id, "details": details}
+
+
+def rename_ability(layout: ProjectLayout, ability_id: str, new_id: str) -> dict[str, Any]:
+    from .base import rename_project_resource
+    return rename_project_resource(layout, "ability", ability_id, new_id)
+
+
+def rename_node(layout: ProjectLayout, ability_id: str, node_id: str,
+                new_id: str) -> dict[str, Any]:
+    from .base import rename_project_resource
+    return rename_project_resource(layout, "node", node_id, new_id, ability_id=ability_id)
