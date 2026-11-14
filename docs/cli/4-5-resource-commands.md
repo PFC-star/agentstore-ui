@@ -1,6 +1,6 @@
 # 资源管理命令
 
-**资源**是 Agent 运行时使用的内容，例如能力、技能、工具和知识库。本章的命令用于新建、查看、校验和删除这些资源，以及维护项目的主配置和权限策略。
+**资源**是 Agent 开发时需要编写的内容，例如能力、技能、工具和知识库。本章的命令用于新建、查看、校验和删除这些资源，以及维护项目的主配置和权限策略。
 
 资源按管理方式分为两类：
 
@@ -35,7 +35,7 @@
 
 ## Ability
 
-Ability 是 Manager Agent 可以直接选择和调用的能力单位。Manager Agent 是项目最外层、负责理解用户请求并选择 Ability 的 Agent。
+Ability 是Agent可以直接选择和调用的能力单位。
 
 每个 Ability 自己持有一组 Node，并用 `ability.md` 说明如何选择和组织这些 Node；Manager Agent 不直接调用 Node。
 
@@ -578,7 +578,7 @@ MCP ▸ add
 
 随后仍然是连接类型选择与 URL/命令输入。
 
-`add-json` 接受一个完整 JSON 对象，适合已有配置的情况。JSON 顶层必须是对象，且字段符合 [MCP 配置](../resources/mcp-config.md)；解析或校验失败时不创建目录。含 token 的配置不能直接写在命令行，应改用环境变量引用。
+
 
 ### 发现与连接
 
@@ -971,7 +971,7 @@ metadata.name  travel-guide-agent
 
 ### 修改配置项
 
-`set <key> [value]` 修改已有字段，也可以创建新字段。中间层不存在时一并创建，但不能把已有标量或列表改成映射。例如 `set metadata.owner.name Alice` 可以创建 `owner.name`；如果 `metadata.owner` 已经是字符串，则拒绝修改。`set` 支持 `Tab` 补全已有 key。
+`set <key> [value]` 修改已有字段，也可以创建新字段。但不能把已有标量或列表改成映射。例如 `set metadata.owner.name Alice` 可以创建 `owner.name`；如果 `metadata.owner` 已经是字符串，则拒绝修改。`set` 支持 `Tab` 补全已有 key。
 
 已有字段沿用原类型。新字段的值按以下规则解析：
 
@@ -984,8 +984,7 @@ metadata.name  travel-guide-agent
 | 其它内容 | 字符串 |
 
 含空格的字符串用引号包裹。
-
-对于名称包含 `secret`、`token`、`password`、`api_key` 的敏感 key，命令不接受行内明文。只输入 key，例如 `set integrations.github.token`，随后在遮罩输入界面填写值；明文不显示，也不进入命令历史。普通 key 省略 value 时会提示补充，不能创建空值。
+ 
 
 写入前，TrisMind 按 [config.yaml](../resources/config-yaml.md) 校验修改后的完整配置。失败时原文件保持不变。成功后显示 key、修改后的值和校验状态：
 

@@ -20,15 +20,9 @@
 
 ```text
 project ▸ login
-opening   https://agent.trismind/login
-waiting for browser...
 ```
 
-多数情况下浏览器会自动打开。如果超过 3 秒仍未打开，可以点击终端中显示的链接，或把地址复制到浏览器访问。在登录页完成授权后，终端显示当前登录的账号：
-
-```text
-successfully logged in as alice@example.com
-```
+多数情况下浏览器会自动打开。如果超过 3 秒仍未打开，可以点击终端中显示的链接，或把地址复制到浏览器访问。在登录页完成授权后，终端显示当前登录的账号。
 
 登录后，切换项目无需重复登录。已经登录时再执行 `login`，只显示当前账号，不会再次打开浏览器。需要更换账号时，先执行 [`logout`](#登出)，再通过 `login` 登录新的账号。
 
@@ -38,7 +32,6 @@ successfully logged in as alice@example.com
 
 ```text
 project ▸ logout
-successfully logged out alice@example.com
 ```
 
 登出不影响项目文件、工作区、会话和构建产物。本地编辑、校验、构建照常进行，只有需要登录的命令会被拒绝执行，包括 [`submit`](4-4-project-commands.md#submit)、[`run`](4-4-project-commands.md#run)，以及运行过程中访问远端服务的操作。重新执行 `login` 即可恢复登录。
@@ -63,7 +56,7 @@ Workspace ▸
 
 进入后提示符变为 `Workspace ▸`，此时可以使用 `new`、`list`、`snapshot`、`diff`、`revert`、`delete` 和 `exit`。这些命令不能在 `project ▸` 直接输入。
 
-`workspace` 不接收参数，只能在 `project ▸` 下执行。需要离开时执行 [`exit`](#退出工作区管理)。
+`workspace` 不接收参数，只能在 `project ▸` 退出工作区管理时执行 [`exit`](#退出工作区管理)。
 
 ### 新建工作区
 
@@ -104,23 +97,7 @@ Workspace ▸ new
 
 任何一项不满足时，命令直接拒绝，并说明是哪一条限制：
 
-```text
-Workspace ▸ new abilities
-✗ workspace path must not be the project root, an ancestor, or project source: /Users/alice/agents/travel-guide/abilities
-```
-
-如果目标目录不存在，TrisMind 会直接创建。如果目录已存在但为空，就直接使用这个目录。若目录非空，会先要求确认：
-
-```text
-┌ Create workspace ──────────────────────────────────────┐
-│ /Users/alice/agents/travel-guide/workspace/guide       │
-│ 已包含 12 个文件，共 1.8 MB                            │
-│                                                       │
-│ 继续创建后，Agent 运行时可能会修改该目录中的文件。     │
-│                                                       │
-│   Cancel                                  Continue     │
-└───────────────────────────────────────────────────────┘
-```
+如果目标目录不存在，TrisMind 会直接创建。如果目录已存在但为空，就直接使用这个目录。若目录非空，会先要求确认，若
 
 选择 **Continue** 把该目录用作工作区，目录中的现有文件保持原样；选择 **Cancel** 不修改目录，也不创建记录。
 
@@ -189,7 +166,7 @@ Workspace ▸ snapshot ws_001 before-refactor
 
 ```text
 Workspace ▸ snapshot ws_001
-  快照说明 ▏
+  please input message ▏
 ```
 
 说明信息用于在快照列表和补全候选中区分不同版本，应写清这次快照对应的状态，例如 `before-refactor`、`final-draft`。说明信息为空时不能提交。

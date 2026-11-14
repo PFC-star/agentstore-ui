@@ -39,7 +39,7 @@ trismind
 └───────────────────────────────────────────────────────┘
 ```
 
-两种模板适用于不同的起点：
+两种模板适用于不同的场景：
 
 - **Empty project**：生成一个最简、可直接运行的项目骨架，包含最基本的配置文件和一个示例 Agent。适合从零开始搭建自己的项目。
 - **Travel agent**：生成一套内容完整的旅游攻略 Agent 示例，包含 Ability、Node、Skill、Tool、Knowledge、Prompt 和测试用例。这是一个可以直接运行的垂类项目，即面向旅游规划这一具体业务场景的完整实现，可以在此基础上修改，快速搭建自己的项目。
@@ -48,12 +48,6 @@ trismind
 
 创建成功后进入 `project ▸`：
 
-```text
-successfully created Empty project
-path  /Users/alice/agents/travel-guide
-
-project ▸
-```
 
 ### 打开已有项目
 
@@ -66,21 +60,21 @@ trismind
 
 TrisMind 识别到目录中的 `trismind/config.yaml`，直接打开项目并进入 `project ▸`。打开项目只读取已有文件，不创建、不覆盖任何内容。
 
-如果目录非空但没有 `trismind/config.yaml`，TrisMind 退出并提示：当前目录不是 TrisMind 项目，请换到空目录创建项目，或进入包含 `trismind/config.yaml` 的已有项目。
+如果目录非空但没有 `trismind/config.yaml`，TrisMind 退出并提示在空目录新建或打开已有 TrisMind 项目
 
 ## 查看版本
 
 如果需要确认当前安装的 TrisMind 版本，执行：
 
 ```bash
-$ trismind --version
+$ trismind version
 TrisMind DevKit   0.4.2   0.4.3 available
 Agent Core        0.8.4
 ```
 
 | 输出 | 含义 |
 |---|---|
-| `TrisMind DevKit` | 命令行产品版本。右侧显示最新版本；已是最新时显示 `up to date`，无法联网检查时显示 `not checked` |
+| `TrisMind DevKit` | 命令行产品版本。右侧显示最新版本 available；已是最新时显示 `up to date`，无法联网检查时显示 `not checked` |
 | `Agent Core` | 随产品安装的 Agent 运行时版本 |
 
 如果 `TrisMind DevKit` 显示有新版本，可按[升级](#升级)更新。检查最新版本需要联网；
@@ -91,11 +85,6 @@ Agent Core        0.8.4
 
 ```bash
 $ trismind upgrade
-current  TrisMind DevKit 0.4.2 · Agent Core 0.8.4
-latest   TrisMind DevKit 0.4.3 · Agent Core 0.8.5
-upgrading...
-done     TrisMind DevKit 0.4.2 → 0.4.3
-         Agent Core      0.8.4 → 0.8.5
 ```
 
 `trismind upgrade` 同时更新 TrisMind DevKit 和 Agent Core，两者都升级到最新的可用版本。新版本兼容此前创建的项目，升级后不需要修改项目文件。
@@ -104,14 +93,7 @@ done     TrisMind DevKit 0.4.2 → 0.4.3
 
 - **有新版本**：下载并替换安装文件，打印升级前后各自的版本。
 - **已是最新版本**：打印当前版本并提示 `already up to date`，不下载文件。
-- **检查或下载失败**：打印失败发生在哪个阶段和失败原因，返回非零退出码：
-
-```text
-$ trismind upgrade
-current  TrisMind DevKit 0.4.2 · Agent Core 0.8.4
-latest   checking failed
-error    cannot reach update server
-```
+- **检查或下载失败**：打印失败发生在哪个阶段和失败原因，返回非零退出码。
 
 升级只修改 TrisMind 的安装程序，不修改项目文件、工作区或会话。升级失败时保留原版本，不会留下无法启动的半完成安装。升级相关的常见问题见[故障排查](4-7-troubleshooting.md#升级)。
 

@@ -1,6 +1,6 @@
 # 项目生命周期命令
 
-项目写好后，需要依次确认它能通过检查、测试用例能跑通、能生成产物，最后提交到智能体商店并启动运行。本节介绍完成这条流程的五组命令，以及进入各类资源的入口。
+项目开发过程中，需要编写各类配置文件和代码，并对项目进行校验、打包提交到智能体商店并启动运行。本节介绍完成这条流程的五组命令，以及进入各类资源管理的入口。
 
 - [validate](#validate)：检查项目结构和文件格式
 - [test](#test待对齐-run-环节后修正)：管理并运行测试用例
@@ -45,9 +45,9 @@
 - **资源类型**，例如 `validate skill`，校验这一类资源的全部项；
 - **资源类型.名称**，例如 `validate skill.parse_intent`，只校验这一项。
 
-在集合资源位置（`Skill ▸`、`Tool ▸`、`Knowledge ▸`）也可以只写名称，例如在 `Skill ▸` 输入 `validate parse_intent`，效果等同于 `validate skill.parse_intent`。
+在具体的资源管理位置（如`Skill ▸`、`Tool ▸`、`Knowledge ▸`）也可以只写名称，例如在 `Skill ▸` 输入 `validate parse_intent`，效果等同于在 `project ▸` 输入`validate skill.parse_intent`。
 
-可用的 target 如下：
+可选的 target 如下：
 
 | 目标 | 校验范围 | 格式说明 |
 |---|---|---|
@@ -64,11 +64,9 @@
 | `ability.<ability_name>` | 指定 Ability，以及它下面的 Node | [ability.yaml](../resources/ability-yaml.md) |
 | `test` | 全部测试用例 | [测试用例](../resources/test-yaml.md) |
 
-Node 只属于 Ability，因此不作为与 Ability 平级的 target。需要校验单个 Node 时，先进入所属 Ability，再进入该 Node，最后执行 `validate`。
+Node 属于 Ability，需要校验单个 Node 时，先进入所属 Ability，再进入该 Node，最后执行 `validate`。
 
-Prompt 当前只有 `prompts/system.md`，因此只使用 `prompt`，不区分名称。MCP 属于 Tool，也没有独立的 target；`validate tool` 会一起校验 MCP。
-
-target 支持 `Tab` 补全。目标不存在时不开始校验，而是提示该目标不存在，并列出可用目标。
+target 支持 `Tab` 补全。目标不存在时不开始校验，而是提示该目标不存在。
 
 ### 校验输出
 
@@ -79,51 +77,13 @@ target 支持 `Tab` 补全。目标不存在时不开始校验，而是提示该
 
 为了减少重复检查，`validate` 会复用上一次的结果：自上次校验以来没有修改的文件直接视为通过，只有新增和修改过的文件会重新检查。输出开头会说明这一点：
 
-```text
-project ▸ validate
-
-changed since last validate   3 files
-reused without re-checking    39 files
-
-project
-  ✅ trismind/config.yaml
-  ✅ trismind/policy.yaml
-
-config
-  ✅ required fields
-  ✅ field types
-  ✅ default ability reference
-
-ability · guide_planning
-  ✅ abilities/guide_planning/ability.yaml
-  ✅ abilities/guide_planning/ability.md
-  ❎ node references
-     error     unresolved_reference
-     message   node does not exist: review
-     file      abilities/guide_planning/ability.yaml
-     line      18
-     fix       create nodes/review/, or remove the reference
-
-  node · collect_info
-    ✅ node.yaml
-    ✅ prompt.md
-    ✅ description.md
-    ✅ resource references
-
-summary
-  checked     13
-  successful  12
-  error        1
-  status      error
-```
-
 第一次校验，或项目文件变化较多时，`changed since last validate` 一行的数值会相应增大；文件没有变化时直接显示 `no changes since last validate`。
 
 Ability 下的 Node 显示在该 Ability 内，不作为项目顶层资源单独列出。
 
 没有使用某类可选资源时，不显示空分组，也不报错。例如项目没有 Skill，不会出现 `skill` error。只有配置中已经引用某个资源、但该资源不存在时，才显示 `unresolved_reference`。
 
-全部通过时仍显示完整检查清单，末尾状态为：
+全部通过时显示完整检查清单，末尾状态为：
 
 ```text
 summary
@@ -133,7 +93,7 @@ summary
   status      successful
 ```
 
-### 错误信息
+### 错误信息 
 
 每条 error 都包含错误类型、出错位置和修复建议，按下表给出定位方式：
 
@@ -271,13 +231,13 @@ project ▸
 
 `build` 校验当前源码，并生成可以检查或提交的本地产物。
 
-`build` 不接受参数，也不要求先手动执行 `validate`。它会自动先完成完整校验，再打包，因此不需要重复操作。如果项目自上次成功校验以来没有修改过，`build` 会直接复用校验结果，只提示校验通过。
+`build` 不接受参数，也不要求先手动执行 `validate`。它会自动先完成完整校验，再打包，因此不需要重复操作。如果项目自上次成功校验以来没有修改过，`build` 会直接复用校验结果。
 
 `build` 按下面的顺序执行：
 
 1. 执行完整项目校验。自上次成功校验后没有改动时，跳过检查，直接标记校验通过。
 2. 任何检查项为 `error` 时停止，不生成或覆盖产物。
-3. 收集 Config、Policy、Ability、Ability 下的 Node、Skill、Tool、MCP、Knowledge、Prompt 和测试用例。
+3. 收集 Config、Policy、Ability、Ability 下的 Node、Skill、Tool、MCP、Knowledge、Prompt。
 4. 产出 manifest 和 package。
 
 成功输出：
@@ -297,7 +257,6 @@ build
   tools      2 local · 1 MCP
   knowledge  1
   prompts    1
-  tests      4
 
 output
   manifest   /Users/alice/agents/travel-guide/.trismind/builds/manifest.yaml
@@ -345,10 +304,10 @@ submit [--bump <patch|minor|major>] [--version <x.y.z>] [--note "<text>"]
 
 `submit` 自带校验和打包，和 `build` 一样不需要提前手动执行。提交按下面的步骤执行：
 
-1. 根据 Config 中的当前项目版本计算新版本，或使用 `--version`。
+1. 根据 Config 中的当前项目版本计算新版本。
 2. 执行完整项目校验。自上次成功校验后没有改动时复用结果。
 3. 用新版本生成 manifest 和 package。自上次成功构建后没有改动时复用产物。
-4. 执行提交前检查（preflight）。
+4. 执行提交前检查。
 5. 上传 package。
 6. 远端接受后，更新 Config 中的项目版本，并保存本次成功产物。
 
@@ -360,8 +319,6 @@ submit [--bump <patch|minor|major>] [--version <x.y.z>] [--note "<text>"]
 |---|---|
 | 登录与网络 | 未登录、离线或认证失效 |
 | 版本 | 新版本不高于远端版本，或格式不合法 |
-| 上架信息 | 名称、描述等必填内容缺失 |
-| 权限 | Policy 不完整，或资源使用了未声明的权限 |
 | 敏感信息 | package 中包含 token、密钥、凭据文件或项目外路径 |
 | 包一致性 | manifest、package 和目标版本不一致 |
 
@@ -393,7 +350,6 @@ submit successful
   project     travel-guide-agent
   version     0.2.0
   submission  sub_001
-  status      pending_review
   review      https://agent-store.example/submissions/sub_001
 ```
 
@@ -414,10 +370,9 @@ submit stopped · nothing was uploaded
 | `project` | 提交的项目名称，与 Config 中的 `metadata.name` 一致 |
 | `version` | 本次生成并提交的版本 |
 | `submission` | 本次提交的唯一编号；查询、撤回和反馈问题时使用 |
-| `status` | 当前审核状态；提交成功后首先是 `pending_review` |
 | `review` | 提交详情页地址 |
 
-详情页显示提交说明、资源清单、权限声明、检查结果和审核进度。`pending_review` 表示版本已进入审核，尚未替换商店中正在发布的版本。
+详情页显示提交说明、资源清单、权限声明、检查结果和审核进度。
 
 提交成功后，Config、manifest、package 和远端记录使用同一个版本。需要撤回待审核版本时，打开 `review` 地址操作；删除本地 package 不会撤回远端提交。
 
