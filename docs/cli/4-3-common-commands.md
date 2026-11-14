@@ -74,6 +74,7 @@ Workspace ▸ new ./workspace/guide
 ✓ created ws_003
 
 ws_003
+  name       guide
   path       /Users/alice/agents/travel-guide/workspace/guide
   created    2026-10-24 14:30
   modified   2026-10-24 14:30
@@ -133,6 +134,7 @@ Workspace ▸ new abilities
 Workspace ▸ list
 
 ws_001
+  name       guide
   path       /Users/alice/agents/travel-guide/workspace/guide
   created    2026-10-24 09:12
   modified   2026-10-24 16:40
@@ -143,11 +145,12 @@ ws_001
     snap_002  2026-10-24 13:30   before-refactor
     snap_003  2026-10-24 16:40   final-draft
   sessions
-    id        project             
-    sess_001  travel-guide-agent  
-    sess_004  food-blog-agent     
+    id        project             name
+    sess_001  travel-guide-agent  东京三日游
+    sess_004  food-blog-agent     京都攻略
 
 ws_002
+  name       draft
   path       /Users/alice/work/draft
   created    2026-10-24 14:30
   modified   2026-10-24 14:30
@@ -161,12 +164,13 @@ ws_002
 | 字段 | 含义 |
 |---|---|
 | `ws_` 开头的标题行 | 工作区 id，其它命令用它指定工作区 |
+| `name` | 工作区名称，取自目录名，用于识别用途 |
 | `path` | 工作区目录的绝对路径 |
 | `created` | 创建时间 |
 | `modified` | 目录内容最近一次变化的时间 |
 | `files` | 工作区内的文件数量与总大小 |
 | `snapshots` | 已创建的快照，列出 id、创建时间和说明；没有时显示 `(none)` |
-| `sessions` | 绑定到该工作区的会话，列出会话 id、所属项目；没有时显示 `(none)` |
+| `sessions` | 绑定到该工作区的会话，列出会话 id、所属项目和名称；没有时显示 `(none)` |
 
 同一个工作区可能被多个项目的会话绑定，因此 `sessions` 中会标出每个会话所属的项目。没有工作区时，`list` 输出空列表并提示先用 [`new`](#新建工作区) 创建。命令只读取磁盘状态，不会修复、清理或重建任何内容。
 
@@ -311,7 +315,7 @@ Session ▸
 Session ▸ new 东京三日游 --workspace ws_001
 ✓ created sess_001
   name       东京三日游
-  workspace  ws_001 · /Users/alice/agents/travel-guide/workspace/guide
+  workspace  ws_001 · guide · /Users/alice/agents/travel-guide/workspace/guide
 ```
 
 名称可以省略，省略时打开输入界面：
@@ -345,13 +349,13 @@ Session ▸ list
 
 sess_001
   name       东京三日游
-  workspace  ws_001 · /Users/alice/agents/travel-guide/workspace/guide
+  workspace  ws_001 · guide · /Users/alice/agents/travel-guide/workspace/guide
   modified   2026-10-24 10:15
   last       帮我排一次东京三日游
 
 sess_002
   name       京都两日游
-  workspace  ws_001 · /Users/alice/agents/travel-guide/workspace/guide
+  workspace  ws_001 · guide · /Users/alice/agents/travel-guide/workspace/guide
   modified   2026-10-24 11:40
   last       换成京都
 ```
@@ -360,7 +364,7 @@ sess_002
 |---|---|
 | `sess_` 开头的标题行 | 会话 id，其它命令用它指定会话 |
 | `name` | 创建时填写的名称，用于识别用途 |
-| `workspace` | 绑定的工作区 id 和目录 |
+| `workspace` | 绑定的工作区 id、名称和目录 |
 | `modified` | 最后一次运行或修改的时间 |
 | `last` | 最后一条用户输入，便于回忆这个会话在做什么 |
 

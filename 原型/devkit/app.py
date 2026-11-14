@@ -758,42 +758,79 @@ class DevKitApp:
             s.add(f"{Color.yellow()}⚠{Style.RESET} 当前目录不是 TrisMind 项目", navigable=False)
             s.add(f"  {Style.DIM}{cwd}{Style.RESET}", navigable=False)
             s.add("", navigable=False)
-            s.add("  请在一个空目录运行 `trismind` 自动创建最小项目，", navigable=False)
+            s.add("  请在一个空目录运行 `trismind` 自动创建项目，", navigable=False)
             s.add("  或进入包含 trismind/config.yaml 的已有项目目录。", navigable=False)
             s.add("", navigable=False)
-        elif not self.state.logged_in:
-            s.add(f"{Color.cyan()}{Style.BOLD}TrisMind DevKit v{VERSION}{Style.RESET}", navigable=False)
-            s.add("", navigable=False)
-            s.add(f"{Style.DIM}DevKit 是 TrisMind Agent Store 的本地开发台。{Style.RESET}", navigable=False)
-            s.add("", navigable=False)
-            s.add(f"  {Color.cyan()}Ability{Style.RESET}   管理可被 Manager Agent 选择的执行单元", navigable=False)
-            s.add(f"  {Color.cyan()}Workspace{Style.RESET} 运行产物目录（支持快照/对比/回滚）", navigable=False)
-            s.add(f"  {Color.cyan()}Session{Style.RESET}   一次连续对话的上下文", navigable=False)
-            s.add("", navigable=False)
-            s.add(f"  {Style.DIM}当前目录：{cwd}{Style.RESET}", navigable=False)
-            s.add("", navigable=False)
-            s.add(f"{Style.DIM}下一步：{Style.RESET}", navigable=False)
-            s.add(f"  {Color.green()}login{Style.RESET}     连接到开发者中心", navigable=False)
-            s.add(f"  {Color.green()}ability{Style.RESET}   管理 Ability / Node", navigable=False)
-            s.add(f"  {Color.green()}help{Style.RESET}      查看当前层完整命令", navigable=False)
-            s.add("", navigable=False)
         else:
-            s.add(f"{Color.green()}✓{Style.RESET} Project: {self.state.current_project}", navigable=False)
-            layout = self.canonical.layout()
-            abilities = layout.ability_ids()
-            s.add(f"  abilities {len(abilities)}  ·  nodes "
-                  f"{sum(len(layout.node_ids(a)) for a in abilities)}  ·  "
-                  f"logged in as {self.state.account}", navigable=False)
-            s.add("", navigable=False)
-            s.add(f"{Style.DIM}  ability        select or create an Ability{Style.RESET}", navigable=False)
-            s.add(f"{Style.DIM}  validate       check project consistency{Style.RESET}", navigable=False)
-            s.add(f"{Style.DIM}  build          validate and package{Style.RESET}", navigable=False)
-            s.add(f"{Style.DIM}  run            start an agent run{Style.RESET}", navigable=False)
-            s.add(f"{Style.DIM}  help           list commands for this scope{Style.RESET}", navigable=False)
-            s.add("", navigable=False)
+            for line in self._welcome_lines(cwd):
+                s.add(line, navigable=False)
         if getattr(self.state, "persistence_error", ""):
             s.add(f"{Color.yellow()}⚠ {self.state.persistence_error}{Style.RESET}", navigable=False)
             s.add("", navigable=False)
+
+    def _welcome_lines(self, cwd: Path) -> list[str]:
+        """The opening screen: logo, welcome line, project summary, next steps."""
+        logo = [
+            "   ████████╗",
+            "   ╚══██╔══╝",
+            "         ██║",
+            "         ██║",
+            "         ╚═╝",
+        ]
+        marks = [
+            f"{Color.teal()}{Style.BOLD}{logo[0]}{Style.RESET}",
+            f"{Color.sky()}{logo[1]}{Style.RESET}   {Style.BOLD}T R I S M I N D{Style.RESET}",
+            f"{Color.sky()}{logo[2]}{Style.RESET}   {Style.DIM}devkit · v{VERSION}{Style.RESET}",
+            f"{Color.blue()}{logo[3]}{Style.RESET}   {Style.DIM}local agent development{Style.RESET}",
+            f"{Color.blue()}{logo[4]}{Style.RESET}",
+        ]
+        layout = self.canonical.layout()
+        project = self.state.current_project or cwd.name
+        abilities = layout.ability_ids()
+        nodes = sum(len(layout.node_ids(a)) for a in abilities)
+        skills = len(layout.skill_names())
+        if self.state.logged_in and self.state.account:
+            welcome = (f"{Style.BOLD}Welcome back{Style.RESET}  "
+                       f"{Style.DIM}{self.state.account}{Style.RESET}")
+        else:
+            welcome = (f"{Style.BOLD}Welcome to TrisMind{Style.RESET}  "
+                       f"{Style.DIM}run `login` to publish your project{Style.RESET}")
+
+        def plural(count: int, word: str) -> str:
+            return f"{count} {word}" if count == 1 else f"{count} {word}s"
+
+        stats = "  ·  ".join([
+            plural(len(abilities), "ability"),
+            plural(nodes, "node"),
+            plural(skills, "skill"),
+        ])
+        rule = f"{Color.gray()}{Style.DIM}{'─' * 58}{Style.RESET}"
+        lines = list(marks)
+        lines.append("")
+        lines.append(rule)
+        lines.append("")
+        lines.append(f"  {welcome}")
+        lines.append(f"  {Style.DIM}{project}{Style.RESET}  {Color.gray()}·{Style.RESET}  "
+                     f"{Style.DIM}{stats}{Style.RESET}")
+        lines.append("")
+        if not abilities:
+            lines.append(f"  {Color.yellow()}This project has no Ability yet.{Style.RESET}")
+            lines.append(f"  {Style.DIM}Create one with{Style.RESET} "
+                         f"{Color.green()}ability{Style.RESET}")
+        else:
+            quick = [
+                ("ability", "select or create an Ability"),
+                ("validate", "check project consistency"),
+                ("build", "validate and package"),
+                ("run", "start an agent run"),
+                ("help", "list commands at this prompt"),
+            ]
+            lines.append(f"  {Style.DIM}Quick start{Style.RESET}")
+            for command, description in quick:
+                lines.append(f"  {Color.green()}{command:<10}{Style.RESET}"
+                             f"  {Style.DIM}{description}{Style.RESET}")
+        lines.append("")
+        return lines
 
     # ================================================================
     # 命令分发

@@ -117,10 +117,10 @@ uv build --wheel
 
 ```bash
 # 推荐：uv tool
-uv tool install dist/trismind_devkit-0.6.1-py3-none-any.whl
+uv tool install dist/trismind_devkit-0.6.2-py3-none-any.whl
 
 # 或 pipx
-pipx install dist/trismind_devkit-0.6.1-py3-none-any.whl
+pipx install dist/trismind_devkit-0.6.2-py3-none-any.whl
 ```
 
 安装后同样会得到 `trismind` 命令。
@@ -139,7 +139,7 @@ curl -fsSL https://your-host/install.sh \
 - `install.sh` 会 `git clone` 仓库，再安装 `原型/`。
 - 需要目标机器有 `git`。
 - 如果使用内网 Git，把 URL 换成内网地址即可。
-- 也可以把仓库打包成 `agentstore-ui-0.6.1.tar.gz` 放在静态服务器上，让对方下载解压后执行 `bash install.sh`。
+- 也可以把仓库打包成 `agentstore-ui-0.6.2.tar.gz` 放在静态服务器上，让对方下载解压后执行 `bash install.sh`。
 
 > 当前仓库没有配置 Git remote，所以还没有可直接发出的公网 URL。  
 > 发布时只需把 `install.sh` 和 `TRISMIND_REPO_URL` 中的地址替换成实际仓库地址。
@@ -155,17 +155,26 @@ bash scripts/build-release.sh
 脚本会生成：
 
 ```text
-dist/trismind-devkit-0.6.1/
-dist/trismind-devkit-0.6.1.tar.gz
+dist/trismind_devkit-0.6.2-py3-none-any.whl
+dist/trismind-devkit-0.6.2/
+dist/trismind-devkit-0.6.2.tar.gz
 ```
 
-把 `tar.gz` 发给别人，对方执行：
+`wheel` 可以直接发给别人安装：
 
 ```bash
-tar xzf trismind-devkit-0.6.1.tar.gz
-cd trismind-devkit-0.6.1
+uv tool install ./trismind_devkit-0.6.2-py3-none-any.whl
+```
+
+把 `tar.gz` 发给别人时，对方执行：
+
+```bash
+tar xzf trismind-devkit-0.6.2.tar.gz
+cd trismind-devkit-0.6.2
 bash install.sh
 ```
+
+当前公网下载入口：<https://amstroy.com.co/download/>。
 
 ## 7. 依赖和平台
 

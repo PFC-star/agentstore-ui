@@ -102,8 +102,8 @@ trismind
 
 ```bash
 trismind --version
-# TrisMind DevKit 0.6.1
-# Agent Core 0.6.1
+# TrisMind DevKit 0.6.2
+# Agent Core 0.6.2
 ```
 
 ## 4. 最小项目结构

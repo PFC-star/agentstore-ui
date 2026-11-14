@@ -25,9 +25,9 @@ fi
 rm -rf "$SRC" "$SITE"
 mkdir -p "$SRC"
 
-# Product manual pages.
-cp -R "$ROOT/docs/usage" "$ROOT/docs/cli" "$ROOT/docs/resources" "$SRC/"
-cp "$ROOT/docs/GETTING-STARTED.md" "$ROOT/docs/INSTALL-PACKAGE.md" "$SRC/"
+# The public manual keeps Chapter 4. Resources stay as hidden reference pages
+# so links from the CLI chapter continue to resolve.
+cp -R "$ROOT/docs/cli" "$ROOT/docs/resources" "$SRC/"
 cp "$ROOT/deploy/docs/home.md" "$SRC/index.md"
 cp "$ROOT/deploy/docs/download.md" "$SRC/download.md"
 cp -R "$ROOT/deploy/docs/assets" "$SRC/assets"

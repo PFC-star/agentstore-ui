@@ -283,6 +283,7 @@ def list_workspaces(layout: ProjectLayout, workspaces: Store,
         ]
         out.append({
             "id": ws_id,
+            "name": str(record.get("name") or path.name),
             "path": str(path),
             "created": created,
             "modified": modified,
@@ -388,6 +389,7 @@ def create_workspace(layout: ProjectLayout, workspaces: Store, save: Save,
 
     now = time.strftime(_TIME_FORMAT)
     record = {
+        "name": target.name,
         "project": layout.root.name,
         "project_path": str(layout.root),
         "mode": "versioned",

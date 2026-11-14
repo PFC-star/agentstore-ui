@@ -216,3 +216,12 @@
 - 面板标题移入上边框（`┌─ Title ───┐`），底部项目名条改为 `↑↓ history · Tab complete · Ctrl+D exit` 提示，避免与 Topbar 重复。
 - Topbar 改为面包屑：`◆ trismind › 项目 › 会话 › 工作区`，右侧账号与状态点；窄终端从右往左省略段。
 - 打开面板时不再把面板标题重复写进消息流。
+
+## 十四、第三轮字段与欢迎页（2026-11-07）
+
+- `ability new` / `node new` 的输入提示由 `Ability id:` / `Node id:` 改为 `Ability name:` / `Node name:`。
+- 只有 Session 和 Workspace 使用 id：`ws_` 记录新增 `name`（取自目录名），`Workspace ▸ list` 与 `new` 输出都先显示 `name` 再显示绝对路径；会话列表的 `workspace` 字段显示为 `ws_001 · guide · /abs/path`，`sessions` 子表保留 `id / project / name`。
+- 删除 Skill、Tool 列表中的 `used_by` 字段（文档同步删除）。
+- 模板选择区改用 `readchar` 读取按键，修复方向键被当成 Esc、无法选择模板的问题；已用伪终端验证 `↓ + Enter` 能创建 Travel agent。
+- 启动欢迎页重做：ASCII 字标 + `T R I S M I N D` / 版本副标题、分隔线、欢迎语与账号、项目名与资源统计、`Quick start` 常用命令；打开已有项目和新建项目进入时都会显示。
+- 与文档对齐的其它细节：`validate` 首次运行也输出 `changed since last validate` / `reused without re-checking`；`switch` / 进入 / 退出层级只改变提示符，不再额外打印 `returned to …` 之类消息；`validate`、`build`、`test run` 成功时不再打印多余标题行；Ability/Node 选择器的「新建」项显示为 `+ New Ability` / `+ New Node`；知识库删除面板显示源路径而不是目录；MCP `connect` 只输出 `status connected`。

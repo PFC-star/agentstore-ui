@@ -1,5 +1,5 @@
 site_name: DevKit 产品手册
-site_description: TrisMind DevKit 的安装、启动、设计、运行、发布教程与 CLI、资源字段参考。
+site_description: TrisMind DevKit 第四章 CLI 命令手册。
 site_url: https://amstroy.com.co/
 copyright: Agent Store · DevKit Product Manual
 docs_dir: ../.build/docs-src
@@ -66,14 +66,7 @@ plugins:
 
 nav:
   - 首页: index.md
-  - 快速开始: GETTING-STARTED.md
-  - 安装与下载: INSTALL-PACKAGE.md
-  - 使用教程:
-      - 安装、登录与初始化项目: usage/3-1-login-and-new.md
-      - 设计 Agent: usage/3-2-design-agent.md
-      - 调试与运行: usage/3-4-debug-and-run.md
-      - 校验、打包与发布: usage/3-5-validate-build-publish.md
-  - CLI 参考:
+  - 第四章 · CLI:
       - 命令体系: cli/4-1-command-system.md
       - shell 命令: cli/4-2-shell-commands.md
       - 账号、工作区、会话与编辑器: cli/4-3-common-commands.md
@@ -81,27 +74,5 @@ nav:
       - 资源管理命令: cli/4-5-resource-commands.md
       - run 层命令: cli/4-6-run.md
       - 故障排查: cli/4-7-troubleshooting.md
-  - 资源字段:
-      - 总目录: resources/index.md
-      - Ability 与 Node:
-          - ability.yaml: resources/ability-yaml.md
-          - ability.md: resources/ability-md.md
-          - node.yaml: resources/node-yaml.md
-          - Node prompt: resources/node-prompt.md
-          - requirements.md: resources/node-requirements.md
-          - description.md: resources/node-description.md
-          - dod.md: resources/node-dod.md
-      - 配置与治理:
-          - config.yaml: resources/config-yaml.md
-          - policy.yaml: resources/policy-yaml.md
-      - 开发资源:
-          - SKILL.md: resources/skill-md.md
-          - tool.py: resources/tool-py.md
-          - Tool README: resources/tool-readme.md
-          - MCP 配置: resources/mcp-config.md
-          - retrieval.yaml: resources/retrieval-yaml.md
-          - workflow 文件: resources/workflow-yaml.md
-          - 测试用例: resources/test-yaml.md
-          - Prompts: resources/prompts.md
   - 下载: download.md
   - 在线终端演示: https://devkit.amstroy.com.co/

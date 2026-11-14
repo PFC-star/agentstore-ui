@@ -159,42 +159,32 @@ def _choose_template() -> str | None:
     if not interactive:
         return "empty"
 
-    import termios
-    import tty
+    import readchar
 
+    rows = len(_template_lines(0))
     index = 0
-    fd = sys.stdin.fileno()
-    saved = termios.tcgetattr(fd)
-    try:
-        tty.setcbreak(fd)
-        while True:
-            rows = _template_lines(index)
-            sys.stdout.write("\n".join(rows) + "\n")
-            sys.stdout.flush()
-            key = sys.stdin.read(1)
-            if key == "\x1b":
-                # Escape alone cancels; an escape sequence is an arrow key.
-                import select
 
-                if select.select([sys.stdin], [], [], 0.02)[0]:
-                    rest = sys.stdin.read(2)
-                    if rest == "[A":
-                        index = (index - 1) % len(TEMPLATES)
-                    elif rest == "[B":
-                        index = (index + 1) % len(TEMPLATES)
-                else:
-                    return None
-            elif key in ("\n", "\r"):
-                return TEMPLATES[index][0]
-            elif key in ("k", "K"):
-                index = (index - 1) % len(TEMPLATES)
-            elif key in ("j", "J"):
-                index = (index + 1) % len(TEMPLATES)
-            # Clear the previous box before drawing the next frame.
-            sys.stdout.write(f"\033[{len(rows)}A\033[J")
-            sys.stdout.flush()
-    finally:
-        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+    def draw() -> None:
+        sys.stdout.write("\n".join(_template_lines(index)) + "\n")
+        sys.stdout.flush()
+
+    draw()
+    while True:
+        key = readchar.readkey()
+        if key in (readchar.key.UP, "k", "K"):
+            index = (index - 1) % len(TEMPLATES)
+        elif key in (readchar.key.DOWN, "j", "J"):
+            index = (index + 1) % len(TEMPLATES)
+        elif key in (readchar.key.ENTER, "\r", "\n"):
+            return TEMPLATES[index][0]
+        elif key == readchar.key.ESC:
+            return None
+        else:
+            continue
+        # Redraw in place: move up over the previous frame and clear it.
+        sys.stdout.write(f"\033[{rows}A\033[J")
+        sys.stdout.flush()
+        draw()
 
 
 def _latest_version(timeout: float = 5.0) -> str | None:

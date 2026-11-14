@@ -1,62 +1,62 @@
 ---
 title: 概览
-description: TrisMind DevKit 的安装、启动、设计、运行、发布教程与 CLI、资源字段参考。
+description: TrisMind DevKit 产品手册 · 第四章 CLI
 hide:
   - navigation
   - toc
 ---
 
 <div class="dk-hero" markdown>
-<span class="dk-stamp">● DEVKIT 0.6.1 · PRODUCT MANUAL</span>
+<span class="dk-stamp">● DEVKIT 0.6.2 · CHAPTER 4</span>
 
-# 把 Agent 做成<br><em>可进入的工作空间。</em>
+# CLI 命令手册
 
-<p class="dk-lead">TrisMind DevKit 是 Agent Store 的开发者工作台。安装成 <code>trismind</code> 命令后，在项目目录直接启动，完成 Ability、Node、Skill、Tool、Knowledge 的设计、调试和发布。</p>
+<p class="dk-lead">本手册只保留第四章：TrisMind DevKit 的 shell 命令、项目生命周期、资源管理、run 层命令与故障排查。安装包下载和在线演示在下方入口。</p>
 
-[快速开始](GETTING-STARTED.md){ .md-button .md-button--primary }
+[进入第四章](cli/4-1-command-system.md){ .md-button .md-button--primary }
 [下载安装包](download.md){ .md-button }
 [在线终端演示](https://devkit.amstroy.com.co/){ .md-button .dk-demo-button }
 </div>
 
 <div class="dk-grid" markdown>
 <div class="dk-card" markdown>
-<span class="dk-num">01 / START</span>
+<span class="dk-num">4.1 / COMMANDS</span>
 
-### 本地快速开始
+### 命令体系
 
-准备 Python 与 uv，安装依赖，在项目目录用 `python -m devkit.cli` 启动。
+壳层命令与 TUI 内命令的分层、角标和调用约定。
 
-[查看步骤](GETTING-STARTED.md)
+[查看](cli/4-1-command-system.md)
 </div>
 <div class="dk-card" markdown>
-<span class="dk-num">02 / INSTALL</span>
+<span class="dk-num">4.2 / SHELL</span>
 
-### 安装成 trismind
+### shell 命令
 
-下载 0.6.1 wheel 或源码发布包，安装成全局 `trismind` 命令，空目录自动生成项目。
+`trismind`、`trismind demo`、版本与升级。
 
-[下载与安装](download.md)
+[查看](cli/4-2-shell-commands.md)
 </div>
 <div class="dk-card" markdown>
-<span class="dk-num">03 / CLI</span>
+<span class="dk-num">4.4 / PROJECT</span>
 
-### 命令参考
+### 项目生命周期
 
-壳层命令、项目生命周期、资源管理、run 层命令与故障排查的逐项说明。
+validate、build、submit、test 与项目页入口。
 
-[进入 CLI](cli/4-1-command-system.md)
+[查看](cli/4-4-project-commands.md)
 </div>
 <div class="dk-card" markdown>
-<span class="dk-num">04 / LIVE DEMO</span>
+<span class="dk-num">4.5 / RESOURCES</span>
 
-### 在线终端
+### 资源管理
 
-在浏览器中直接进入 DevKit 终端，查看打包版本的 Ability、项目页与运行瀑布流。
+Ability、Node、Skill、Tool、Knowledge、Prompt、Policy、Config。
 
-[打开演示](https://devkit.amstroy.com.co/)
+[查看](cli/4-5-resource-commands.md)
 </div>
 </div>
 
 <div class="dk-note" markdown>
-**0.6.1**　当前文档对应 `trismind-devkit 0.6.1`。安装包同时发布在 [下载页](download.md)，公网演示运行同一个 wheel。资源字段速查见[资源字段总目录](resources/index.md)。
+**范围**　当前文档只维护第四章。资源字段页作为第四章的引用页保留，但不进入导航；安装包获取见[下载与安装](download.md)。
 </div>

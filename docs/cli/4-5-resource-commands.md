@@ -333,7 +333,7 @@ Skill ▸ new parse_intent
 
 ### 列出 Skill
 
-`list` 按名称排序列出全部 Skill，显示资源文件数量、路径，以及被哪些 Ability 或 Node 引用：
+`list` 按名称排序列出全部 Skill，显示资源文件数量和路径：
 
 ```text
 Skill ▸ list
@@ -344,7 +344,6 @@ parse_intent
   references  none
   assets      none
   path        skills/parse_intent/
-  used_by     guide_planning/collect_info
 ```
 
 | 字段 | 含义 |
@@ -352,7 +351,6 @@ parse_intent
 | 标题行 | Skill 的 name |
 | `scripts` 等 | 各资源目录中的文件数量；空目录显示 `none` |
 | `path` | Skill 目录 |
-| `used_by` | 引用该 Skill 的 Ability 或 Node；没有时显示 `(none)` |
 
 没有 Skill 时显示 `(none)`。`list` 只读取文件，不执行脚本，也不校验内容。
 
@@ -439,7 +437,6 @@ Local tools
   weather_query
     entry     tools/local/weather_query/tool.py
     function  weather_query
-    used_by   guide_planning/collect_info
 
 MCP servers
   github
