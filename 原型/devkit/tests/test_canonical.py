@@ -132,6 +132,15 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(rows.count("help"), 1)
         self.assertNotIn("?", rows)
 
+    def test_resource_help_describes_current_list_and_knowledge_semantics(self):
+        registry = CommandRegistry()
+        self.assertEqual(registry.find("list", "tool").summary, "List local Tools")
+        knowledge_summary = registry.find("add", "knowledge").summary
+        knowledge_spec = registry.find("add", "knowledge")
+        self.assertEqual(knowledge_spec.single_usage(), "add [name] [path]")
+        self.assertEqual(knowledge_summary, "Register a Knowledge source in place")
+        self.assertNotIn("Copy", knowledge_summary)
+
 
 class ProjectTemplateTests(unittest.TestCase):
     def test_minimal_template_matches_documented_tree(self):
@@ -322,6 +331,21 @@ class CommandFlowTests(CanonicalHarness):
         self.assertTrue((source / "guide.md").is_file())
         retrieval = load_yaml(self.project / "knowledge/retrieval.yaml", default={})
         self.assertNotIn("guides", retrieval)
+
+    def test_knowledge_add_prompt_accepts_an_external_absolute_path(self):
+        source = self.temp / "shared-knowledge"
+        source.mkdir()
+        (source / "guide.md").write_text("# Shared guide\n")
+        self.run_cmd("knowledge")
+        self.run_cmd("add shared")
+        self.assertEqual(
+            self.app.canonical.panel.prompt,
+            "Source path (project-relative or absolute):",
+        )
+        result = self.answer_input(str(source))
+        self.assertTrue(result.ok, result.details)
+        retrieval = load_yaml(self.project / "knowledge/retrieval.yaml")
+        self.assertEqual(Path(retrieval["shared"]["path"]).resolve(), source.resolve())
 
     def test_policy_and_config_set_validate(self):
         self.run_cmd("policy")

@@ -74,7 +74,7 @@ project ▸ ability
 
 项目还没有 Ability 时，选择器只有 **New Ability**，选中后先创建第一个 Ability。
 
-进入后可以使用 `new`、`list`、`switch`、`node` 和 `exit`。
+进入后可以使用 `new`、`list`、`switch`、`node`、`validate` 和 `exit`。
 
 ### 新建 Ability
 
@@ -197,7 +197,7 @@ Ability(guide_planning) ▸ node
   ↑↓ select · Enter confirm · Esc cancel
 ```
 
-选择器只显示当前 Ability 自己的 Node，不会列出其它 Ability 下的同名 Node。选中后进入 `Node(name) ▸`，可以使用 `new`、`list`、`switch` 和 `exit`。
+选择器只显示当前 Ability 自己的 Node，不会列出其它 Ability 下的同名 Node。选中后进入 `Node(name) ▸`，可以使用 `new`、`list`、`switch`、`validate` 和 `exit`。
 
 ### 新建 Node
 
@@ -302,7 +302,7 @@ project ▸ skill
 Skill ▸
 ```
 
-进入后可以使用 `new`、`list` 和 `exit`。
+进入后可以使用 `new`、`list`、`validate` 和 `exit`。
 
 ### 新建 Skill
 
@@ -388,7 +388,7 @@ project ▸ tool
 Tool ▸
 ```
 
-进入后可以使用 `new`、`list`、`mcp` 和 `exit`。
+进入后可以使用 `new`、`list`、`mcp`、`validate` 和 `exit`。
 
 ### 新建本地 Tool
 
@@ -465,11 +465,11 @@ Tool ▸ mcp
 MCP ▸
 ```
 
-进入后可以使用 `add`、`discover`、`connect`、`list`、`schema` 和 `exit`。项目根不提供 MCP 入口。
+进入后可以使用 `add`、`discover`、`connect`、`list`、`schema`、`validate` 和 `exit`。项目根不提供 MCP 入口。
 
 ### 添加 MCP
 
-`add <name>` 添加一个 MCP 服务器。名称只能包含小写字母、数字和下划线，必须以字母开头；省略名称时先要求输入名称。已有同名服务器时不覆盖。
+`add [name]` 添加一个 MCP 服务器。名称只能包含小写字母、数字和下划线，必须以字母开头；省略名称时先要求输入名称。已有同名服务器时不覆盖。
 
 随后选择连接类型：
 
@@ -478,7 +478,7 @@ MCP ▸
 | `remote` | HTTPS URL；可选请求头和认证方式 |
 | `local` | 可执行命令与参数；可选环境变量 |
 
-remote URL 必须以 HTTP 开头。
+remote URL 必须以 HTTPS 开头。
 
 确认后生成 `tools/mcp/<name>/config.yaml`，状态为 `not_connected`。具体字段见 [MCP 配置](../resources/mcp-config.md)。
 
@@ -621,13 +621,15 @@ project ▸ knowledge
 Knowledge ▸
 ```
 
-进入后可以使用 `add`、`list`、`preview` 和 `exit`。
+进入后可以使用 `add`、`list`、`preview`、`validate` 和 `exit`。
 
 ### 添加 Knowledge
 
-`add <name> <source>` 添加一个知识库。名称只能包含小写字母、数字和下划线，必须以字母开头。源路径可以是 Markdown、YAML 文件，或任意目录。
+`add [name] [source]` 添加一个知识库。名称只能包含小写字母、数字和下划线，必须以字母开头。源路径可以是 Markdown、YAML 文件，或任意目录。
 
 知识库按**原地引用**登记：TrisMind 只记录源路径，不复制任何文件。源路径可以是项目内的相对路径，也可以是绝对路径；源目录中的变化会直接反映到检索结果里。目录中暂时没有 `.md`、`.markdown`、`.yaml` 或 `.yml` 文件时也可以登记，后续加入文件即可被检索到。
+
+省略名称时先要求输入名称；省略源路径时要求输入项目内相对路径或项目外绝对路径。
 
 添加时会检查源路径是否存在，然后在 `knowledge/retrieval.yaml` 中登记名称、源路径和格式。
 
@@ -734,7 +736,7 @@ project ▸ prompt
 Prompt ▸
 ```
 
-进入后可以使用 `list` 和 `exit`。
+进入后可以使用 `list`、`validate` 和 `exit`。
 
 ### 列出 Prompt
 
@@ -788,7 +790,7 @@ project ▸ policy
 Policy ▸
 ```
 
-进入后可以使用 `list`、`get`、`set` 和 `exit`。
+进入后可以使用 `list`、`get`、`set`、`validate` 和 `exit`。
 
 ### 列出策略项
 
@@ -861,7 +863,7 @@ project ▸ config
 Config ▸
 ```
 
-进入后可以使用 `list`、`get`、`set` 和 `exit`。
+进入后可以使用 `list`、`get`、`set`、`validate` 和 `exit`。
 
 ### 列出配置项
 

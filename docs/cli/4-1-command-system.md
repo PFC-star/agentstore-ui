@@ -76,7 +76,7 @@ project ▸                    项目
 | `Prompt ▸` | 调度Agent的Prompt | 列出、校验 | [Prompt](4-5-resource-commands.md#prompt) |
 | `Policy ▸` | 权限策略 | 查看、修改、校验 | [Policy](4-5-resource-commands.md#policy) |
 | `Config ▸` | 项目主配置 | 查看、修改、校验 | [Config](4-5-resource-commands.md#config) |
-| `Test ▸` | 测试用例 | 新建、列出、运行、删除 | [Test](4-4-project-commands.md#test待对齐-run-环节后修正) |
+| `Test ▸` | 测试用例 | 新建、列出、运行、校验、删除 | [Test](4-4-project-commands.md#test待对齐-run-环节后修正) |
 | `Workspace ▸` | 工作区 | 新建、列出、创建快照、比较、回滚、删除 | [工作区管理](4-3-common-commands.md#工作区管理) |
 | `Session ▸` | 会话 | 新建、列出、删除 | [会话管理](4-3-common-commands.md#会话管理) |
 | `IDE ▸` | 编辑器设置 | 查看状态、选择编辑器 | [编辑器管理](4-3-common-commands.md#编辑器管理) |

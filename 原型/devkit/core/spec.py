@@ -401,7 +401,7 @@ CATALOG: list[CommandSpec] = [
     # ---- Tool ---------------------------------------------------------
     CommandSpec("new", (SCOPE_TOOL,), "[name]", "Create a local Tool",
                 args=(_a("name", completer="new_id"),), handler="tool_new"),
-    CommandSpec("list", (SCOPE_TOOL,), "", "List local Tools and MCP servers", handler="tool_list"),
+    CommandSpec("list", (SCOPE_TOOL,), "", "List local Tools", handler="tool_list"),
     CommandSpec("validate", (SCOPE_TOOL,), "[target]", "Validate Tools and MCP or a target",
                 args=(_a("target", completer="validate_target"),), handler="validate"),
     CommandSpec("mcp", (SCOPE_TOOL,), "", "Enter MCP server management", handler="enter_mcp"),
@@ -421,9 +421,9 @@ CATALOG: list[CommandSpec] = [
                 args=(_a("target", completer="validate_target"),), handler="validate"),
 
     # ---- Knowledge ----------------------------------------------------
-    CommandSpec("add", (SCOPE_KNOWLEDGE,), "<name> <path>", "Copy project files into a Knowledge base",
-                args=(_a("name", required=True, completer="new_id"),
-                      _a("path", required=True, completer="project_path")), handler="knowledge_add"),
+    CommandSpec("add", (SCOPE_KNOWLEDGE,), "[name] [path]", "Register a Knowledge source in place",
+                args=(_a("name", completer="new_id"),
+                      _a("path", completer="project_path")), handler="knowledge_add"),
     CommandSpec("list", (SCOPE_KNOWLEDGE,), "", "List Knowledge bases", handler="knowledge_list"),
     CommandSpec("validate", (SCOPE_KNOWLEDGE,), "[target]", "Validate Knowledge or a target",
                 args=(_a("target", completer="validate_target"),), handler="validate"),

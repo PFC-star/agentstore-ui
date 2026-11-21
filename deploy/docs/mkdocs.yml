@@ -1,5 +1,5 @@
-site_name: DevKit 产品手册
-site_description: TrisMind DevKit 第四章 CLI 命令手册。
+site_name: DevKit 安装与 CLI 手册
+site_description: TrisMind DevKit 安装与第四章 CLI 命令手册。
 site_url: https://amstroy.com.co/
 copyright: Agent Store · DevKit Product Manual
 docs_dir: ../.build/docs-src
@@ -65,14 +65,10 @@ plugins:
         - en
 
 nav:
-  - 首页: index.md
+  - 安装: index.md
   - 第四章 · CLI:
-      - 命令体系: cli/4-1-command-system.md
-      - shell 命令: cli/4-2-shell-commands.md
-      - 账号、工作区、会话与编辑器: cli/4-3-common-commands.md
-      - 项目生命周期命令: cli/4-4-project-commands.md
-      - 资源管理命令: cli/4-5-resource-commands.md
-      - run 层命令: cli/4-6-run.md
-      - 故障排查: cli/4-7-troubleshooting.md
-  - 下载: download.md
-  - 在线终端演示: https://devkit.amstroy.com.co/
+      - 4.1 命令体系: cli/4-1-command-system.md
+      - 4.2 shell 命令: cli/4-2-shell-commands.md
+      - 4.3 账号、工作区、会话与编辑器: cli/4-3-common-commands.md
+      - 4.4 项目生命周期命令: cli/4-4-project-commands.md
+      - 4.5 资源管理命令: cli/4-5-resource-commands.md

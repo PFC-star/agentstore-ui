@@ -78,7 +78,7 @@ target 支持 `Tab` 补全。目标不存在时不开始校验，而是提示该
 - `✅ successful`：通过。
 - `❌ error`：不通过，以红色显示，并在下面给出定位信息。
 
-为了减少重复检查，`validate` 会复用上一次的结果：自上次校验以来没有修改的文件直接视为通过，只有新增和修改过的文件会重新检查。
+为了减少重复检查，项目自上次校验以来完全没有修改时，`validate` 会复用上一次的完整结果；只要有文件发生变化，就重新执行完整项目校验。输出中的 `changed` 和 `reused` 用于说明文件的变化情况。
 
 ```text
     changed since last validate   3 files
@@ -139,7 +139,7 @@ target 支持 `Tab` 补全。目标不存在时不开始校验，而是提示该
 
 每份配置还会按自己的格式说明进行检查。例如 Config 的字段见 [config.yaml](../resources/config-yaml.md)，Node 的文件和字段见 [node.yaml](../resources/node-yaml.md)。第四章不重复列出配置字段。
 
-只要出现一个 `❌`，最终状态就是 `error`，并阻止 `build`。修改输出中指出的文件或字段后，重新执行相同的 `validate`，只有改动过的文件会被重新检查。
+只要出现一个 `❌`，最终状态就是 `error`，并阻止 `build`。修改输出中指出的文件或字段后，重新执行相同的 `validate`；项目有任何变化时都会重新执行完整校验。
 
 ## test【待对齐 run 环节后修正】
 
@@ -158,7 +158,7 @@ project ▸ test
 Test ▸
 ```
 
-进入后可以使用 `list`、`new`、`run` 和 `exit`。
+进入后可以使用 `list`、`new`、`run`、`validate` 和 `exit`。
 
 ### 列出用例
 
@@ -344,7 +344,7 @@ submit [--bump <patch|minor|major>] [--version <x.y.z>] [--message "<text>"]
 
 1. 根据 Config 中的当前项目版本计算新版本。
 2. 执行完整项目校验。自上次成功校验后没有改动时复用结果。
-3. 用新版本生成 manifest 和 package。自上次成功构建后没有改动时复用产物。
+3. 用新版本生成 manifest 和 package。
 4. 执行提交前检查。
 5. 上传 package。
 6. 远端接受后，更新 Config 中的项目版本，并保存本次成功产物。

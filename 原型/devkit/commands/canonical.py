@@ -2675,7 +2675,7 @@ class CanonicalCommands:
 
     def _knowledge_ask_path(self, name: str) -> Optional[OperationResult]:
         return self._input(
-            f"Add Knowledge {name}", "Source path (inside the project):",
+            f"Add Knowledge {name}", "Source path (project-relative or absolute):",
             lambda value: self._create_knowledge(name, value),
         )
 
