@@ -1,8 +1,4 @@
-name: basic-travel-guide
-prompt: 计划一次东京三日游，2 人，预算 8000 元，偏好美食和城市漫步。
-variables:
-  default_destination: 东京
-  default_days: 3
-  default_travelers: 2
-  default_budget: 8000 CNY
-  default_preferences: 美食、城市漫步
+id: basic_travel_guide
+name: 旅游攻略包含逐日安排
+input: 计划一次东京三日游，2 人，预算 8000 元，偏好美食和城市漫步。
+expect_contains: Day 1

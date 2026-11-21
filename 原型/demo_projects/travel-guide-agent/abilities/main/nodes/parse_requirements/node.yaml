@@ -1,9 +1,13 @@
-id: parse_requirements
-name: 需求解析
+name: parse_requirements
 description: 从用户描述中抽取目的地、天数、人数、预算与偏好，结构化输出。
-version: 0.1.0
-prompt: prompt.md
+prompt: |
+  你是需求解析 Node。从用户出行描述中提取目的地、日期、天数、人数、预算和偏好。
+  缺失字段标记为“未提供”，不能猜测或补造数值。
+requirements: |
+  需要用户的出行描述。描述可以不完整，但必须保留所有明确给出的限制。
+dod: |
+  目的地、日期或天数、人数、预算和偏好已结构化；所有缺失项均明确标注。
 skills:
-- parse
+  - parse
 tools: []
 knowledge: []

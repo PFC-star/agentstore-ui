@@ -385,8 +385,7 @@ project ▸ ide abilities/guide_planning/ability.yaml
 
 ```text
   Select file
-  ● abilities/guide_planning/ability.md
-  ○ abilities/guide_planning/ability.yaml
+  ● abilities/guide_planning/ability.yaml
   ↑↓ select · Enter confirm · Esc cancel
 ```
 

@@ -1,0 +1,10 @@
+name: templates
+sources:
+  - path: knowledge/templates.md
+    type: file
+    format: markdown
+retrieval:
+  top_k: 6
+  score_threshold: 0.75
+  retrieval_mode: hybrid
+  max_chunks: 3

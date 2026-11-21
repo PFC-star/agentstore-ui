@@ -1,5 +1,0 @@
-id: verify
-name: Verify
-description: 对照来源核验攻略中的事实性陈述。
-timeout: 30s
-retryable: true

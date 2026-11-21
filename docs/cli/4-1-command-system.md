@@ -33,7 +33,7 @@ project ▸
 | 工作区管理 | [`workspace`](4-3-common-commands.md#工作区管理) | 管理运行文件、快照和回滚 |
 | 会话管理 | [`session`](4-3-common-commands.md#会话管理) | 管理运行记录及其绑定的工作区 |
 | 编辑器管理 | [`ide`](4-3-common-commands.md#编辑器管理) | 选择外部编辑器，或打开项目文件 |
-| 项目生命周期 | [`validate`](4-4-project-commands.md#validate)、[`test`](4-4-project-commands.md#test待对齐-run-环节后修正)、[`build`](4-4-project-commands.md#build)、[`submit`](4-4-project-commands.md#submit)、[`run`](4-4-project-commands.md#run) | 校验、测试、构建、提交和运行项目 |
+| 项目生命周期 | [`validate`](4-4-project-commands.md#validate)、[`test`](4-4-project-commands.md#test待对齐后完善)、[`build`](4-4-project-commands.md#build)、[`submit`](4-4-project-commands.md#submit)、[`run`](4-4-project-commands.md#run) | 校验、测试、构建、提交和运行项目 |
 | 资源管理 | [`ability`](4-5-resource-commands.md#ability)、[`skill`](4-5-resource-commands.md#skill)、[`tool`](4-5-resource-commands.md#tool)、[`knowledge`](4-5-resource-commands.md#knowledge)、[`prompt`](4-5-resource-commands.md#prompt)、[`policy`](4-5-resource-commands.md#policy)、[`config`](4-5-resource-commands.md#config) | 创建和维护 Agent 使用的资源 |
 
 在任意位置都可以输入 [`help`](4-3-common-commands.md#help) 查看当前位置可用的命令，输入 [`exit`](4-3-common-commands.md#exit) 返回上一级。
@@ -76,7 +76,7 @@ project ▸                    项目
 | `Prompt ▸` | 调度Agent的Prompt | 列出、校验 | [Prompt](4-5-resource-commands.md#prompt) |
 | `Policy ▸` | 权限策略 | 查看、修改、校验 | [Policy](4-5-resource-commands.md#policy) |
 | `Config ▸` | 项目主配置 | 查看、修改、校验 | [Config](4-5-resource-commands.md#config) |
-| `Test ▸` | 测试用例 | 新建、列出、运行、校验、删除 | [Test](4-4-project-commands.md#test待对齐-run-环节后修正) |
+| `Test ▸` | 测试用例 | 新建、列出、运行、校验、删除 | [Test](4-4-project-commands.md#test待对齐后完善) |
 | `Workspace ▸` | 工作区 | 新建、列出、创建快照、比较、回滚、删除 | [工作区管理](4-3-common-commands.md#工作区管理) |
 | `Session ▸` | 会话 | 新建、列出、删除 | [会话管理](4-3-common-commands.md#会话管理) |
 | `IDE ▸` | 编辑器设置 | 查看状态、选择编辑器 | [编辑器管理](4-3-common-commands.md#编辑器管理) |

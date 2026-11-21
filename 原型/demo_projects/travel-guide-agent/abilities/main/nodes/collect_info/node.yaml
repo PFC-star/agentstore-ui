@@ -1,12 +1,16 @@
-id: collect_info
-name: 信息采集
-description: 按目的地与日期采集天气、活动、交通、住宿，登记来源。
-version: 0.1.0
-prompt: prompt.md
+name: collect_info
+description: 按目的地与日期采集天气、活动、交通与住宿信息，登记来源。
+prompt: |
+  你是信息采集 Node。按目的地与日期采集天气、活动、交通和住宿素材。
+  每条外部事实必须附来源和获取日期；无法获取的信息标记为 information_gap。
+requirements: |
+  执行前需要目的地、出行日期或天数，以及用户偏好。
+dod: |
+  天气、活动、交通和住宿信息均已处理；每条外部事实附有来源与获取日期；缺失项已标记。
 skills:
-- collect
+  - collect
 tools:
-- weather_query
-- activity_query
+  - weather_query
+  - activity_query
 knowledge:
-- guides
+  - guides

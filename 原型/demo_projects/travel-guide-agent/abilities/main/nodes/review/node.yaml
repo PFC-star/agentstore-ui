@@ -1,11 +1,15 @@
-id: review
-name: 审核
-description: 对行程内容做事实与自洽校验，输出通过或驳回。
-version: 0.1.0
-prompt: prompt.md
+name: review
+description: 对行程内容做事实、来源与自洽校验，输出通过或驳回。
+prompt: |
+  你是审核 Node。逐项检查日期、天数、交通、预算、来源和内容是否自洽。
+  只输出通过或驳回；驳回时逐条说明原因和需要返回哪个 Node 修正。
+requirements: |
+  需要待审内容、来源标注、预算和日期限制。
+dod: |
+  每个检查项都有结论；驳回项附有原因和可执行的修改建议。
 skills:
-- review
+  - review
 tools:
-- verify
+  - verify
 knowledge:
-- rules
+  - rules

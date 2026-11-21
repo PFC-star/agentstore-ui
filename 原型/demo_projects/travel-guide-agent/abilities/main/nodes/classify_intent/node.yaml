@@ -1,9 +1,13 @@
-id: classify_intent
-name: 意图分类与补问
+name: classify_intent
 description: 判断本轮输入是新增行程、追问细节还是修改行程，并生成补问清单。
-version: 0.1.0
-prompt: prompt.md
+prompt: |
+  你是意图分类与补问 Node。判断本轮输入是新增行程、追问已有行程细节，还是修改已有行程。
+  输出明确的意图类型。信息不足时生成一次性补问清单，不要分多轮重复询问。
+requirements: |
+  需要用户当前输入；存在已有行程时，还需要已解析的行程要素和最近一次行程结果。
+dod: |
+  意图已归类；需要补充信息时，已生成一次性补问清单。
 skills:
-- intent
+  - intent
 tools: []
 knowledge: []

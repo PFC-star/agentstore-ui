@@ -1,11 +1,11 @@
 ---
 title: 设计 Agent
-description: 写任何资源之前，先想清楚 Agent 的核心功能、拆成哪几个子功能（workflow）与环节（node），以及每个环节要挂哪些 skill、tool、知识库和权限。
+description: 写任何资源之前，先把 Agent 的核心功能拆成 Ability 和 Node，并确定每个 Node 需要的 Skill、Tool、Knowledge 和权限。
 ---
 
 # 设计 Agent
 
-进行具体的开发之前，需要先明确：核心功能是什么，拆成哪几个子功能（workflow）与环节（node），每个环节挂哪些 skill、tool、知识库，权限如何设计。本章以「旅游攻略生成器」为例，介绍如何通过我们的devkit设计一个Agent。
+开发之前需要先明确：Agent 解决什么问题，Manager Agent 可以选择哪些 Ability，每个 Ability 包含哪些 Node，每个 Node 需要哪些 Skill、Tool 和 Knowledge，以及项目权限如何设计。本章以旅游攻略生成器为例说明完整过程。
 
 ## 3.2.1 定义核心功能
 
@@ -19,32 +19,20 @@ description: 写任何资源之前，先想清楚 Agent 的核心功能、拆成
 
 > 字段详解见 [config 字段](../resources/config-yaml.md)
 
-## 3.2.2 拆分子功能与环节
+## 3.2.2 拆分 Ability 与 Node
 
-核心功能确定后，第二步把它拆成两层：
+核心功能确定后，把它拆成两层：
 
-- **子功能（Workflow）**：一段相对固定的流程，由一个或多个**环节（Node）串行**组成，如「意图识别」。
-- **环节（Node）**：流程里的一步，负责一件具体的事，如「需求解析」「审核」。Node 可复用——同一个「审核」节点能被多条 workflow 用；也可独立——不挂任何 workflow，供灵活模式让主 Agent 自己选择。
-
-### 两种运行模式
-
-- **功能模式**：走固定 workflow，一条链按顺序跑完，适合路径确定的场景。
-- **灵活模式**：主 Agent 按这次需求自己组合 node（含未被 workflow 使用的 node），适合用户需求灵活变化的场景。
+- **Ability**：Manager Agent 可以选择的业务能力，例如“旅游攻略规划”。Ability 持有自己的 Node，并通过 `ability.yaml` 的 `prompt` 决定如何组织它们。
+- **Node**：Ability 内负责一项具体任务的执行单元，例如“需求解析”或“审核”。Node 只属于一个 Ability，不作为项目级平行资源。
 
 ### 旅游攻略生成器的拆分
 
-拆成两条 workflow：
-
-| 子功能（Workflow） | 环节（Node，串行） |
-|---|---|
-| 意图识别 | 需求解析 → 意图分类与补问 → 审核 |
-| 行程编排 | 信息采集 → 行程生成 → 审核（复用） |
-
-对应五个 node：
+创建一个 `main` Ability，并在其中创建五个 Node：
 
 - `parse_requirements`（需求解析）
 - `classify_intent`（意图分类与补问）
-- `review`（审核，被两条 workflow 复用）
+- `review`（审核）
 - `collect_info`（信息采集）
 - `generate_itinerary`（行程生成）
 
@@ -52,14 +40,14 @@ description: 写任何资源之前，先想清楚 Agent 的核心功能、拆成
 
 | 命令 | 描述 | 示例 |
 |---|---|---|
-| `workflow` | 进入 workflow 页 | workflow |
-| `node` | 进入 node 页 | node |
+| `ability` | 选择或创建 Ability | `ability` |
+| `node` | 在当前 Ability 中选择或创建 Node | `node` |
 | `new <name>` | 在当前页新建一条资源 | `new intent_recognition` |
 
 资源文件的具体配置方式见：
 
-> - workflow → [workflows/<id>.yaml](../resources/workflow-yaml.md)
-> - node → [nodes/<id>/node.yaml](../resources/node-yaml.md)
+> - Ability → [abilities/<name>/ability.yaml](../resources/ability-yaml.md)
+> - Node → [abilities/<ability-name>/nodes/<name>/node.yaml](../resources/node-yaml.md)
 
 ## 3.2.3 资源拆解
 
@@ -70,13 +58,13 @@ description: 写任何资源之前，先想清楚 Agent 的核心功能、拆成
 - **每个 node 通过配置 node.yaml 的方式引用知识库、skill、tool 等项目级资源**。
 
 
-node 的 prompt 拆成三份文件，都放在 `nodes/<id>/prompts/` 下，本质都是 prompt 的一部分，只是把角色、输入、完成标准分开写：
+Node 的角色、输入和完成标准统一写在一个 `node.yaml` 中：
 
 | 文件 | 作用 |
 |---|---|
-| `system.md` | 角色与职责：这个 node 是谁、做什么、遵守什么 |
-| `requirements.md` | 需要收集的信息：执行前要拿到哪些输入 |
-| `dod.md` | 结束条件（Definition of Done）：满足哪些条件才算做完 |
+| `prompt` | 角色与职责：这个 Node 是谁、做什么、遵守什么 |
+| `requirements` | 执行前必须获得或确认的输入 |
+| `dod` | 满足哪些条件才算完成 |
 
 ### 知识库
 
@@ -110,10 +98,10 @@ node 的 prompt 拆成三份文件，都放在 `nodes/<id>/prompts/` 下，本�
 
 进入后 `new <name>` 新建，如 `new parse`、`new weather_query`、`new rules`。
 
-资源建好后，在 `nodes/<id>/node.yaml` 里声明 node 要引用哪些 tool、skill、knowledge：
+资源建好后，在 Node 的 `node.yaml` 中声明要引用的 Tool、Skill 和 Knowledge：
 
 ```yaml
-# nodes/generate_itinerary/node.yaml
+# abilities/main/nodes/generate_itinerary/node.yaml
 tools:
   - verify
 skills:
@@ -126,33 +114,25 @@ knowledge:
 
 ### 完善主 Agent 的 prompt
 
-资源确定后，写主 Agent 的 prompt（`prompts/system.md`）：角色、行为准则，以及「哪种需求走哪条 workflow」。主 Agent 据此在功能 / 灵活模式间选择，并在灵活模式现场组合 node。
+资源确定后，编写 Manager Agent 的 `prompts/system.md`：说明角色、行为准则，以及哪类请求应选择哪个 Ability。Manager Agent 只选择 Ability，不直接编排 Ability 内部的 Node。
 
 配置修改示例：进入项目后使用 `config` 打开配置页，再执行 `set metadata.description "旅行规划助手"`；也可以直接执行 `config set metadata.description "旅行规划助手"`。
 
 > 主 Agent prompt 怎么写 → [prompts 资源页](../resources/prompts.md)
 
-## 3.2.4 权限与红线设计【待修正完善】
+## 3.2.4 权限与红线设计
 
-权限统一在 `trismind/policy.yaml` 里配置，分三层：
-
-- **capability_permissions**：某类操作是否允许，四态——
-  - `allow`：恒定允许
-  - `auto_permissions`：允许，但还需叠加其它维度联合裁决（如 `web.read` 还要过 `network` 白名单）
-  - `user_confirm`：执行前需用户确认
-  - `deny`：红线，直接拒绝
-- **network**：网络访问控制，`default` + `deny_hosts`（黑名单）+ `allow_hosts`（白名单，按 method 控制）
-- **mcp_policy_refs**：允许被 node 引用的 MCP server 登记
+权限统一在 `trismind/policy.yaml` 中配置：`default` 处理未单独声明的操作，`capabilities` 控制能力，`network` 控制可访问和禁止访问的主机。裁决值为 `allow`、`user_confirm`、`deny` 和 `auto`；使用 `auto` 时由平台根据操作风险和运行环境决定最终裁决。
 
 攻略生成器的规则示例：
 
 ```yaml
-capability_permissions:
+capabilities:
   workspace.delete: deny          # 禁止删除工作区文件
   external.delete: deny           # 禁止删除外部资源
   sandbox.execute: deny           # 不使用沙箱执行
   workspace.write: user_confirm   # 写行程产物需确认
-  web.read: auto_permissions      # 查天气/活动，放行但叠加网络白名单
+  web.read: user_confirm          # 查天气或活动前向用户确认
 ```
 
 > policy.yaml 字段 → [policy-yaml](../resources/policy-yaml.md)

@@ -66,9 +66,9 @@ init
 
 | 模板 | 会生成 | 适用场景 |
 |---|---|---|
-| minimal | `config.yaml` + `trismind/` + `test/` + `workspace/` | 只要一个可调用的 Agent，不要 skill / tool / prompt / node |
-| full | minimal 全部 + `skills/` `tools/` `prompts/` `knowledge/` | 标准 Agent Package，默认选这个 |
-| empty | 仅 `config.yaml` + `trismind/` | 空壳，手写一切骨架 |
+| minimal | `trismind/` + 一个基础 Ability + `test/` + `workspace/` | 只要一个可调用的 Agent，不要额外 Skill、Tool 和 Knowledge |
+| full | minimal 全部 + `skills/`、`tools/`、`prompts/`、`knowledge/` | 标准 Agent Package，默认选这个 |
+| empty | 仅 `trismind/config.yaml` 和 `trismind/policy.yaml` | 空壳，手写资源骨架 |
 
 确认模板后，DevKit 在当前目录生成骨架。
 
@@ -82,19 +82,20 @@ travel-guide/
 │   ├── config.yaml             # 主配置，含 metadata（产品名片）
 │   └── policy.yaml             # 权限治理
 ├── prompts/
-│   ├── system.md               # 主 Agent 系统提示
-│   └── requirements.md         # 主 Agent 需求收集模板
+│   └── system.md               # Manager Agent 角色和行为
+├── abilities/
+│   └── <ability-name>/
+│       ├── ability.yaml        # Ability 定义、Node 清单和执行规则
+│       └── nodes/
+│           └── <node-name>/node.yaml
 ├── skills/
-│   └── <skill>/SKILL.md        # 进入 skill 页后 new <name> 建
+│   └── <skill-name>/SKILL.md   # 进入 Skill 页后 new <name> 创建
 ├── tools/
-│   ├── <tool>/tool.py + tool.yaml
-│   └── mcp/<name>/config.yaml  # MCP 服务配置
-├── knowledge/
-│   └── retrieval.yaml          # 检索配置
-├── nodes/
-│   └── <id>/node.yaml          # 子 Agent 定义
-├── workflows/
-│   └── <id>.yaml               # Workflow 定义
+│   ├── local/<tool-name>/
+│   │   └── tool.py             # Tool 入口、schema 和运行限制
+│   └── mcp/<server-name>/config.yaml
+├── knowledge/<knowledge-name>/
+│   └── retrieval.yaml          # 当前 Knowledge 的检索配置
 └── test/
     └── *.test.yaml
 ```
@@ -105,4 +106,4 @@ travel-guide/
 
 
 
-下一章 [3.2 设计 Agent](3-2-design-agent.md)：真正写 prompts、skills、tools、nodes、workflows 之前，先想清楚职责拆解。
+下一章 [3.2 设计 Agent](3-2-design-agent.md)：真正写 Ability、Node、Skill、Tool 和 Prompt 之前，先想清楚职责拆解。

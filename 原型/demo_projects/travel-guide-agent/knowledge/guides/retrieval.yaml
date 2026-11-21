@@ -1,0 +1,10 @@
+name: guides
+sources:
+  - path: knowledge/guides.md
+    type: file
+    format: markdown
+retrieval:
+  top_k: 10
+  score_threshold: 0.75
+  retrieval_mode: hybrid
+  max_chunks: 5

@@ -1,20 +1,29 @@
-id: main
-name: Main
-description: Migrated from the legacy nodes/ layout.
+name: main
+description: 根据用户需求解析、采集、生成并审核旅游攻略。
 entry: classify_intent
+
 nodes:
-- id: classify_intent
-  name: 意图分类与补问
-  description: 判断本轮输入是新增行程、追问细节还是修改行程，并生成补问清单。
-- id: collect_info
-  name: 信息采集
-  description: 按目的地与日期采集天气、活动、交通、住宿，登记来源。
-- id: generate_itinerary
-  name: 行程生成
-  description: 把素材编排成逐日行程，含预算分项与备选方案。
-- id: parse_requirements
-  name: 需求解析
-  description: 从用户描述中抽取目的地、天数、人数、预算与偏好，结构化输出。
-- id: review
-  name: 审核
-  description: 对行程内容做事实与自洽校验，输出通过或驳回。
+  - name: classify_intent
+    description: 判断本轮输入是新增行程、追问细节还是修改行程，并生成补问清单。
+  - name: parse_requirements
+    description: 从用户描述中抽取目的地、天数、人数、预算与偏好，结构化输出。
+  - name: collect_info
+    description: 按目的地与日期采集天气、活动、交通与住宿信息，登记来源。
+  - name: generate_itinerary
+    description: 把素材编排成逐日行程，包含预算分项与备选方案。
+  - name: review
+    description: 对行程内容做事实、来源与自洽校验，输出通过或驳回。
+
+prompt: |
+  # 旅游攻略规划
+
+  这个 Ability 处理完整的旅游攻略需求。
+
+  1. 先调用 classify_intent 判断用户是在创建、追问还是修改行程。
+  2. 需要创建或重做行程时，调用 parse_requirements 提取目的地、日期、人数、预算和偏好。
+  3. 必要信息不足时，先根据 Node requirements 生成一次性补问清单。
+  4. 信息完整后调用 collect_info 采集带来源的天气、活动、交通和住宿信息。
+  5. 调用 generate_itinerary 生成逐日安排、预算分项和备选方案。
+  6. 最后调用 review；审核驳回时，根据原因返回对应 Node 修正。
+
+  不代替用户预订、付款或执行行程外操作。无法验证的信息必须保留为 information_gap，不能编造。

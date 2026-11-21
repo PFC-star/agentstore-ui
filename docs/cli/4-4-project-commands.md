@@ -3,7 +3,7 @@
 项目开发过程中，需要编写各类配置文件和代码，并对项目进行校验、打包提交到智能体商店并启动运行。本节介绍完成这条流程的五组命令，以及进入各类资源管理的入口。
 
 - [validate](#validate)：检查项目结构和文件格式
-- [test](#test)：管理并运行测试用例
+- [Test](#test待对齐后完善)：管理并运行测试用例
 - [build](#build)：生成本地构建产物
 - [submit](#submit)：生成新版本并提交上架
 - [run](#run)：启动 Agent
@@ -90,11 +90,8 @@ target 支持 `Tab` 补全。目标不存在时不开始校验，而是提示该
       ✅ prompts/system.md
     ability · guide_planning
       ✅ abilities/guide_planning/ability.yaml
-      ✅ abilities/guide_planning/ability.md
       node · collect_info
         ✅ node.yaml
-        ✅ prompt.md
-        ✅ description.md
 
     summary
       checked      42
@@ -141,7 +138,7 @@ target 支持 `Tab` 补全。目标不存在时不开始校验，而是提示该
 
 只要出现一个 `❌`，最终状态就是 `error`，并阻止 `build`。修改输出中指出的文件或字段后，重新执行相同的 `validate`；项目有任何变化时都会重新执行完整校验。
 
-## test【待对齐 run 环节后修正】
+## Test【待对齐后完善】
 
 ```text
 test

@@ -15,8 +15,8 @@
 
 | 资源 | 提示符 | 文件位置 |
 |---|---|---|
-| [Ability](#ability) | `Ability(name) ▸` | `abilities/<name>/` |
-| [Node](#node) | `Node(name) ▸` | `abilities/<ability>/nodes/<name>/` |
+| [Ability](#ability待对齐后完善) | `Ability(name) ▸` | `abilities/<name>/` |
+| [Node](#node待对齐后完善) | `Node(name) ▸` | `abilities/<ability>/nodes/<name>/` |
 | [Skill](#skill) | `Skill ▸` | `skills/<name>/` |
 | [Tool](#tool) | `Tool ▸` | `tools/local/<name>/` |
 | [MCP](#mcp) | `MCP ▸` | `tools/mcp/<name>/` |
@@ -51,11 +51,11 @@
 
 打开资源文件可使用 [`ide <path>`](4-3-common-commands.md#打开文件)。
 
-## Ability
+## Ability【待对齐后完善】
 
 Ability 是 Agent 可以直接选择和调用的能力单位。
 
-每个 Ability 自己持有一组 Node，并用 `ability.md` 说明如何选择和组织这些 Node；Manager Agent 不直接调用 Node。
+每个 Ability 自己持有一组 Node，并用 `ability.yaml` 中的 `prompt` 说明如何选择和组织这些 Node；Manager Agent 不直接调用 Node。
 
 ### 进入 Ability
 
@@ -86,16 +86,15 @@ project ▸ ability
 Ability(guide_planning) ▸ new guide_review
 created ability guide_review
   path   abilities/guide_review/
-  files  ability.yaml · ability.md
+  file   ability.yaml
 ```
 
 创建成功后进入新建的 `Ability(guide_review) ▸`，并生成以下文件：
 
 | 路径 | 作用 | 详细说明 |
 |---|---|---|
-| `abilities/<name>/ability.yaml` | 名称、描述、Node 清单和运行配置 | [ability.yaml](../resources/ability-yaml.md) |
-| `abilities/<name>/ability.md` | 如何选择、组织和调用自己的 Node | [ability.md](../resources/ability-md.md) |
-| `abilities/<name>/nodes/` | 该 Ability 持有的 Node | [Node](#node) |
+| `abilities/<name>/ability.yaml` | 名称、描述、Node 清单，以及选择和调用 Node 的规则 | [ability.yaml](../resources/ability-yaml.md) |
+| `abilities/<name>/nodes/` | 该 Ability 持有的 Node | [Node](#node待对齐后完善) |
 
 `nodes/` 初始为空。Ability 可以先存在，加入 Node 后再通过校验和运行。
 
@@ -147,7 +146,7 @@ Ability(guide_planning) ▸ switch
 
 ### 进入 Node
 
-`node` 打开当前 Ability 的 Node 选择器。选择器只显示当前 Ability 自己的 Node，并提供 **New Node**。选中后进入 `Node(name) ▸`，见 [Node](#node)。
+`node` 打开当前 Ability 的 Node 选择器。选择器只显示当前 Ability 自己的 Node，并提供 **New Node**。选中后进入 `Node(name) ▸`，见 [Node](#node待对齐后完善)。
 
 ### 删除 Ability
 
@@ -178,7 +177,7 @@ Ability(guide_planning) ▸ exit
 project ▸
 ```
 
-## Node
+## Node【待对齐后完善】
 
 Node 是 Ability 内部的执行单元。每个 Node 只属于一个 Ability；不同 Ability 可以使用同一个 Node 名称，配置互不影响。
 
@@ -215,13 +214,9 @@ created node review
 
 | 路径 | 必需 | 作用 | 详细说明 |
 |---|---|---|---|
-| `node.yaml` | 是 | Node 的基本信息、调度条件、资源引用与输入输出声明 | [node.yaml](../resources/node-yaml.md) |
-| `prompt.md` | 是 | Node 执行任务时使用的提示 | [Node prompt](../resources/node-prompt.md) |
-| `description.md` | 是 | 说明 Node 做什么，供 Ability 判断何时调用 | [description.md](../resources/node-description.md) |
-| `requirements.md` | 否 | 定义执行前需要向用户确认的信息 | [requirements.md](../resources/node-requirements.md) |
-| `dod.md` | 否 | 定义完成条件 | [dod.md](../resources/node-dod.md) |
+| `node.yaml` | 是 | Node 的名称、职责、提示、输入要求、完成条件和资源引用 | [node.yaml](../resources/node-yaml.md) |
 
-存在 `requirements.md` 时，Ability 在计划阶段统一读取要求并向用户提问；缺失时不增加额外提问。`dod.md` 缺失时以 Node 正常返回结果作为完成；存在时还要满足文件中定义的条件。
+`node.yaml` 存在 `requirements` 时，Ability 在计划阶段读取要求并向用户提问；缺失时不增加额外提问。`dod` 缺失时以 Node 正常返回结果作为完成；存在时还要满足字段中定义的条件。
 
 ### 列出 Node
 
@@ -242,8 +237,8 @@ created node review
 |---|---|
 | 标题行 | Node 的 name，只在本 Ability 内唯一 |
 | `entry` | 是否为入口 Node；入口 Node 由 Ability 首先调用 |
-| `requirements` | 是否存在 `requirements.md` |
-| `dod` | 是否存在 `dod.md` |
+| `requirements` | `node.yaml` 是否声明 `requirements` |
+| `dod` | `node.yaml` 是否声明 `dod` |
 | `path` | Node 目录 |
 
 `list` 只读，只显示当前 Ability 的 Node。
@@ -261,7 +256,7 @@ Node(generate_itinerary) ▸
 
 ### 删除 Node
 
-删除是 Node 列表页动作。执行 `list` 打开当前 Ability 的 Node 列表页，选中条目后按 `Ctrl+D`。确认界面显示 Node 目录，以及 `ability.yaml`、`ability.md` 中需要移除的引用：
+删除是 Node 列表页动作。执行 `list` 打开当前 Ability 的 Node 列表页，选中条目后按 `Ctrl+D`。确认界面显示 Node 目录，以及 `ability.yaml` 中需要移除的引用：
 
 ```text
   review
@@ -270,7 +265,6 @@ Node(generate_itinerary) ▸
 
   同步更新
     • abilities/guide_planning/ability.yaml
-    • abilities/guide_planning/ability.md
 
   ● Cancel
   ○ Delete
@@ -404,8 +398,9 @@ created tool weather_query
 
 | 路径 | 作用 | 详细说明 |
 |---|---|---|
-| `tools/local/<name>/tool.py` | 可调用函数、参数类型与返回值 | [tool.py](../resources/tool-py.md) |
-| `tools/local/<name>/README.md` | 用途和使用说明 | [Tool README](../resources/tool-readme.md) |
+| `tools/local/<name>/tool.py` | Tool 入口、输入输出 schema、权限和运行限制 | [本地 Tool](../resources/tool-py.md) |
+
+Tool 可以包含多个 Python 文件，但入口固定为 `tool.py`。CLI 不创建 `tool.yaml` 或 README。
 
 ### 列出 Tool
 
@@ -414,13 +409,16 @@ created tool weather_query
 ```text
   weather_query
 
-    entry     tools/local/weather_query/tool.py
-    function  weather_query
+    entry         tools/local/weather_query/tool.py
+    function      run
+    timeout       30s
+    max_retries   0
+    capabilities  none
 
   Esc back to list
 ```
 
-`list` 只读取配置，不导入 Python，也不连接服务器。MCP 服务器在 `MCP ▸` 的 `list` 中查看。
+`list` 静态读取 `tool.py` 中的 `@tool` 装饰器，不执行 Tool，也不连接服务器。字段含义见[本地 Tool](../resources/tool-py.md)。MCP 服务器在 `MCP ▸` 的 `list` 中查看。
 
 ### 删除本地 Tool
 
@@ -454,7 +452,7 @@ project ▸
 
 ## MCP
 
-MCP 服务器为项目提供外部工具。每个服务器包含连接配置和发现到的工具清单。
+MCP 为项目提供外部工具。每个 MCP 都有连接配置和发现到的工具清单；配置字段、认证引用和工具权限见 [MCP 配置](../resources/mcp-config.md)。
 
 ### 进入 MCP
 
@@ -543,7 +541,7 @@ MCP 有两个常用操作：
 - **`connect <name>`**：完成认证与握手，确认服务器当前可用。
 - **`discover <name>`**：连接服务器并读取工具名、说明、输入结构和权限信息，同步工具清单。
 
-`discover <name>` 成功后更新 `config.yaml` 中的工具清单；新发现的工具默认关闭，明确启用后才会进入构建产物。
+`discover <name>` 成功后更新 `config.yaml` 中的工具清单；新发现的工具默认关闭。发现完成后，您需要按 [MCP 权限配置](../resources/mcp-config.md#权限配置)检查每个工具，并明确配置启用状态和调用权限。
 
 ```text
 MCP ▸ discover github
@@ -554,7 +552,7 @@ discovered github
   disabled  12
 ```
 
-`connect <name>` 需要 OAuth 时自动打开浏览器；超过 3 秒未打开时显示可点击链接。token 从本机环境变量读取，不写入项目。连接成功后输出服务器名称和连接状态：
+`connect <name>` 需要 OAuth 时自动打开浏览器；超过 3 秒未打开时显示可点击链接。使用 token 的 MCP 通过 `auth.token_env` 引用 `trismind/config.yaml` 中同名的 `env` 配置，详见 [MCP 认证配置](../resources/mcp-config.md#认证配置)。连接成功后输出 MCP 名称和连接状态：
 
 ```text
 MCP ▸ connect github
@@ -631,7 +629,7 @@ Knowledge ▸
 
 省略名称时先要求输入名称；省略源路径时要求输入项目内相对路径或项目外绝对路径。
 
-添加时会检查源路径是否存在，然后在 `knowledge/retrieval.yaml` 中登记名称、源路径和格式。
+添加时会检查源路径是否存在，然后创建 `knowledge/<name>/retrieval.yaml`，写入来源信息和默认检索参数。
 
 ```text
 project ▸ knowledge
@@ -639,7 +637,8 @@ Knowledge ▸ add travel_guides ./source/guides
 added Knowledge travel_guides
   source      source/guides
   files       18 files · 1.2 MB
-  config      knowledge/retrieval.yaml
+  format      markdown, yaml
+  config      knowledge/travel_guides/retrieval.yaml
 ```
 
 源路径位于项目外时写法相同，只是显示为绝对路径：
@@ -649,7 +648,8 @@ Knowledge ▸ add rust /Users/alice/shared/rust-learn
 added Knowledge rust
   source      /Users/alice/shared/rust-learn
   files       42 files · 3.6 MB
-  config      knowledge/retrieval.yaml
+  format      markdown
+  config      knowledge/rust/retrieval.yaml
 ```
 
 添加后可以直接验证检索：
@@ -665,7 +665,7 @@ Knowledge ▸ preview rust --query "ownership"
       Rust ownership means each value has exactly one owner.
 ```
 
-名称已存在时不覆盖。任何一步失败时，`retrieval.yaml` 保持执行前的状态。
+名称已存在时不覆盖。任何一步失败时，不创建 Knowledge 目录。
 
 ### 列出 Knowledge
 
@@ -675,9 +675,12 @@ Knowledge ▸ preview rust --query "ownership"
   travel_guides
 
     files      18 files · 1.2 MB
-    format     dir
+    format     markdown, yaml
+    mode       hybrid
+    top_k      10
     modified   2026-10-24 16:40
     path       source/guides
+    config     knowledge/travel_guides/retrieval.yaml
 
   Esc back to list
 ```
@@ -687,8 +690,11 @@ Knowledge ▸ preview rust --query "ownership"
 | 标题行 | 后续命令使用的知识库名称 |
 | `path` | 登记的源路径：项目内相对路径，或项目外绝对路径 |
 | `files` | 源中可检索文件的数量与总大小 |
-| `format` | `file` 表示源是单个文件，`dir` 表示源是目录 |
+| `format` | CLI 检测到的可检索格式，例如 `markdown`、`yaml` |
+| `mode` | 当前 Knowledge 的检索模式 |
+| `top_k` | 初步召回的候选片段数量 |
 | `modified` | 可检索文件最近一次变更时间 |
+| `config` | 当前 Knowledge 的独立检索配置 |
 
 列表不执行检索，也不修改文件。
 
@@ -710,9 +716,9 @@ Knowledge ▸ preview travel_guides --query "东京交通"
 
 ### 删除 Knowledge
 
-删除是 Knowledge 列表页动作。执行 `list` 打开列表页，选中条目后按 `Ctrl+D`。确认界面显示源路径、`retrieval.yaml` 中对应配置，以及需要同步清理引用的 Ability 和 Node。
+删除是 Knowledge 列表页动作。执行 `list` 打开列表页，选中条目后按 `Ctrl+D`。确认界面显示源路径、`knowledge/<name>/retrieval.yaml`，以及需要同步清理引用的 Ability 和 Node。
 
-确认后只移除检索配置和相关引用，**不会删除源目录或其中的文件**。所有修改成功后才写入；失败时文件保持原样。列表自动刷新，仍停在 `Knowledge ▸`。
+确认后删除该 Knowledge 目录并移除相关引用，**不会删除配置中 `sources[].path` 指向的源文件或目录**。所有修改成功后才写入；失败时文件保持原样。列表自动刷新，仍停在 `Knowledge ▸`。
 
 ### 退出 Knowledge
 
@@ -725,7 +731,7 @@ project ▸
 
 ## Prompt
 
-Prompt 管理项目最外层 Manager Agent 使用的提示文件。当前项目级 Prompt 是 `prompts/system.md`；Node 的 Prompt 由各自 Node 管理。
+Prompt 管理 Manager Agent 使用的项目级提示文件 `prompts/system.md`。Ability 和 Node 的提示分别在各自 YAML 中维护。
 
 ### 进入 Prompt
 
@@ -748,6 +754,7 @@ Prompt ▸ list
     system
       path  prompts/system.md
       size  2.1 KB
+
 ```
 
 | 字段 | 含义 |
@@ -800,17 +807,19 @@ Policy ▸
 Policy ▸ list
 
       key                                   value
-      permissions.filesystem.project_write  ask
-      permissions.filesystem.workspace      allow
-      permissions.network.enabled           false
-      permissions.tools.local               ask
-      permissions.tools.mcp                 ask
+      capabilities.knowledge.read            allow
+      capabilities.web.read                  user_confirm
+      capabilities.workspace.delete          deny
+      capabilities.workspace.read            allow
+      capabilities.workspace.write           user_confirm
+      default                                user_confirm
+      network.default                        deny
 ```
 
 | 字段 | 含义 |
 |---|---|
 | `key` | 权限项的点号路径 |
-| `value` | 当前的权限值，常见为 `allow`、`ask`、`deny` |
+| `value` | 当前的权限值；裁决字段使用 `allow`、`user_confirm`、`deny` 或 `auto` |
 
 列表按 key 排序，只读取文件，不修改任何配置。
 
@@ -819,25 +828,25 @@ Policy ▸ list
 `get <key>` 只显示一项：
 
 ```text
-Policy ▸ get permissions.tools.local
-▸  permissions.tools.local  ask
+Policy ▸ get capabilities.web.read
+▸  capabilities.web.read  user_confirm
 ```
 
-`key` 使用点号表示 YAML 层级，例如 `permissions.tools.local`、`permissions.network.enabled`。每一段只能包含小写字母、数字和下划线，必须以字母开头；不能包含空格、连字符、斜杠或连续两个点。`get` 支持 `Tab` 补全已有 key。
+`key` 使用点号表示 YAML 层级，例如 `capabilities.web.read`、`network.default`。`get` 支持 `Tab` 补全已有 key。Policy 的字段结构和 capability 名称见 [policy.yaml](../resources/policy-yaml.md)。
 
 ### 修改策略项
 
-`set <key> <value>` 修改已有项；key 不存在时按点号路径创建，缺失的中间层会自动补上。已存在的字段类型保持不变。
+`set <key> <value>` 修改已有的标量项，例如默认裁决或某项 capability。主机列表等数组字段使用 IDE 编辑。
 
-value 的允许范围由 [policy.yaml](../resources/policy-yaml.md) 中对应字段决定，常见权限值是 `allow`、`ask`、`deny`。`set` 支持 `Tab` 补全已有 key。
+value 的允许范围由 [policy.yaml](../resources/policy-yaml.md) 中对应字段决定。裁决值可以使用 `allow`、`user_confirm`、`deny` 或 `auto`。`set` 支持 `Tab` 补全已有 key。
 
 写入前先校验修改后的完整 Policy；失败时原文件保持不变。成功后显示修改前后的值，并输出校验结果：
 
 ```text
-Policy ▸ set permissions.tools.local ask
-updated permissions.tools.local
-  before      deny
-  after       ask
+Policy ▸ set capabilities.web.read allow
+updated capabilities.web.read
+  before      user_confirm
+  after       allow
   validation  successful
 ```
 
@@ -852,7 +861,7 @@ project ▸
 
 ## Config
 
-Config 是项目唯一的主配置，包含元信息、运行默认值和项目变量。它同时保存项目版本和上架信息，`build` 和 `submit` 都从这里读取版本。
+Config 是项目的主配置，包含项目身份、模型档位、Manager Agent 模型、运行默认值和安全凭据引用。具体字段见 [config.yaml](../resources/config-yaml.md)。
 
 ### 进入 Config
 
@@ -872,11 +881,12 @@ Config ▸
 ```text
 Config ▸ list
 
-      key                       value
-      metadata.name             travel-guide-agent
-      metadata.description      旅行规划助手
-      runtime.default_ability   general
-      variables.default_region  jp
+      key                            value
+      metadata.name                  travel-guide-agent
+      metadata.description           按目的地与偏好生成可执行的逐日行程。
+      run.default_ability            main
+      run.default_capability_tier    advanced
+      run.default_plan_control       none
 ```
 
 | 字段 | 含义 |
@@ -895,23 +905,11 @@ Config ▸ get metadata.name
 ▸  metadata.name  travel-guide-agent
 ```
 
-`key` 使用点号表示 YAML 层级，例如 `metadata.name`、`runtime.default_ability`。每一段只能包含小写字母、数字和下划线，必须以字母开头；不能包含空格、连字符、斜杠或连续两个点。`get` 支持 `Tab` 补全已有 key。
+`key` 使用点号表示 YAML 层级，例如 `metadata.name`、`run.default_ability`。`get` 支持 `Tab` 补全已有 key。字段结构和允许值见 [config.yaml](../resources/config-yaml.md)。
 
 ### 修改配置项
 
-`set <key> [value]` 修改已有字段，也可以创建新字段，缺失的中间层会自动补上。`set` 支持 `Tab` 补全已有 key。
-
-已有字段沿用原类型。新字段的值按以下规则解析：
-
-| 输入 | 保存类型 |
-|---|---|
-| `true`、`false` | 布尔值 |
-| `42`、`3.14` | 数字 |
-| `["a", "b"]` | 列表 |
-| `{"region":"jp"}` | 对象 |
-| 其它内容 | 字符串 |
-
-含空格的字符串用引号包裹。
+`set <key> <value>` 修改已有的标量字段，例如项目说明、默认 Ability 或运行限制。`set` 不创建规范外字段，也不用于整体替换列表或映射；这类修改使用 IDE 编辑完整文件。`set` 支持 `Tab` 补全已有 key。含空格的字符串使用引号包裹。
 
 写入前，TrisMind 按 [config.yaml](../resources/config-yaml.md) 校验修改后的完整配置。失败时输出与 [`validate`](4-4-project-commands.md#校验输出) 相同的错误块，原文件保持不变。成功后显示 key、修改后的值和校验状态：
 

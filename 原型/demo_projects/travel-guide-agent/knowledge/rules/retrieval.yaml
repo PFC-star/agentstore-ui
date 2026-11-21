@@ -1,0 +1,10 @@
+name: rules
+sources:
+  - path: knowledge/rules.md
+    type: file
+    format: markdown
+retrieval:
+  top_k: 8
+  score_threshold: 0.8
+  retrieval_mode: semantic
+  max_chunks: 4

@@ -1,10 +1,14 @@
-id: generate_itinerary
-name: 行程生成
-description: 把素材编排成逐日行程，含预算分项与备选方案。
-version: 0.1.0
-prompt: prompt.md
+name: generate_itinerary
+description: 把素材编排成逐日行程，包含预算分项与备选方案。
+prompt: |
+  你是行程生成 Node。根据已采集素材和用户偏好编排逐日行程。
+  保留来源引用和 information_gap，不得把未获取的信息改写成确定事实。
+requirements: |
+  需要 collect_info 生成的素材包、用户偏好、预算和日期限制。
+dod: |
+  逐日行程已完成；预算已分项；至少包含一个备选方案；来源引用完整保留。
 skills:
-- plan
+  - plan
 tools: []
 knowledge:
-- templates
+  - templates
