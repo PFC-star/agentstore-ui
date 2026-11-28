@@ -23,7 +23,7 @@ MARKER_REL = Path("trismind") / "config.yaml"
 # is missing.  Initialization must never run on top of these.
 PROJECT_HINTS = (
     "trismind", ".trismind", "abilities", "nodes", "skills", "tools",
-    "knowledge", "prompts", "test", "workflows", "metadata.yaml",
+    "knowledge", "instructions", "test", "workflows", "metadata.yaml",
 )
 
 
@@ -138,12 +138,12 @@ def minimal_project_files(name: str) -> dict[str, str]:
         "nodes": [
             {"name": node_id, "description": "Answer the user's request."}
         ],
-        "prompt": "Call respond to answer the user's request clearly and concisely.",
+        "instructions": "Call respond to answer the user's request clearly and concisely.",
     }
     node = {
         "name": node_id,
-        "description": "Answer the user's request using the project prompt.",
-        "prompt": "Answer the user's request clearly and concisely. Ask for clarification when required information is missing.",
+        "description": "Answer the user's request using the project instructions.",
+        "instructions": "Answer the user's request clearly and concisely. Ask for clarification when required information is missing.",
         "requirements": "",
         "dod": "Return a clear answer that addresses the user's request.",
         "skills": [],
@@ -155,9 +155,9 @@ def minimal_project_files(name: str) -> dict[str, str]:
         "trismind/policy.yaml": dump_yaml(policy),
         "abilities/general/ability.yaml": dump_yaml(ability),
         "abilities/general/nodes/respond/node.yaml": dump_yaml(node),
-        "prompts/system.md": (
+        "instructions/system.md": (
             "# Manager Agent\n\n"
-            "理解用户目标，选择最合适的 Ability，并整理最终响应。\n"
+            "Understand the user's goal, select the most suitable Ability, and prepare the final response.\n"
         ),
         "test/basic.test.yaml": dump_yaml({
             "id": "basic",
@@ -182,12 +182,12 @@ def demo_project_files(name: str = "Travel Guide") -> dict[str, str]:
             {"name": "generate_itinerary",
              "description": "Produce a day-by-day itinerary with sources and budget."},
         ],
-        "prompt": "Call collect_info first, then generate_itinerary after requirements are complete.",
+        "instructions": "Call collect_info first, then generate_itinerary after requirements are complete.",
     }
     collect = {
         "name": "collect_info",
         "description": "Ask the user for the information required to plan the trip.",
-        "prompt": "Ask concise questions for destination, travel dates, party size, budget and interests. Do not invent missing facts.",
+        "instructions": "Ask concise questions for destination, travel dates, party size, budget and interests. Do not invent missing facts.",
         "requirements": "Destination, travel dates, party size and budget are required.",
         "dod": "All required trip information is present or explicitly marked missing.",
         "skills": [],
@@ -197,7 +197,7 @@ def demo_project_files(name: str = "Travel Guide") -> dict[str, str]:
     generate = {
         "name": "generate_itinerary",
         "description": "Generate a day-by-day itinerary that satisfies the DoD.",
-        "prompt": "Produce a day-by-day itinerary using the travel guides and weather tool. Cite every factual claim.",
+        "instructions": "Produce a day-by-day itinerary using the travel guides and weather tool. Cite every factual claim.",
         "requirements": "A complete trip brief is required.",
         "dod": "Every day has activities, the total is within budget and destination facts cite sources.",
         "skills": ["plan_itinerary"],
@@ -287,7 +287,7 @@ def demo_project_files(name: str = "Travel Guide") -> dict[str, str]:
             "def run(query: str) -> dict[str, Any]:\n"
             '    return {"ok": True}\n'
         ),
-        "prompts/system.md": (
+        "instructions/system.md": (
             "# Manager Agent\n\n"
             "You manage the travel planning Ability. Pick the workflow that fits "
             "the request and never fabricate destination facts.\n"

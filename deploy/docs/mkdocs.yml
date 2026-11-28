@@ -85,5 +85,5 @@ nav:
           - SKILL.md: resources/skill-md.md
           - 本地 Tool: resources/tool-py.md
           - retrieval.yaml: resources/retrieval-yaml.md
-          - 项目级 Prompt: resources/prompts.md
+          - 项目级 Instructions: resources/instructions.md
           - 测试用例: resources/test-yaml.md

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -21,10 +22,10 @@ from ..core.result import CommandError, ErrorCode, OperationResult
 from ..core.spec import (
     CommandRegistry, CommandSpec, ParsedCommand, Token, parse, prompt_for,
     tokenize, SCOPE_ABILITY, SCOPE_CONFIG, SCOPE_IDE, SCOPE_KNOWLEDGE, SCOPE_MCP,
-    SCOPE_NODE, SCOPE_POLICY, SCOPE_PROJECT, SCOPE_PROMPT, SCOPE_RUN, SCOPE_SESSION,
+    SCOPE_NODE, SCOPE_POLICY, SCOPE_PROJECT, SCOPE_INSTRUCTIONS, SCOPE_RUN, SCOPE_SESSION,
     SCOPE_SKILL, SCOPE_TEST, SCOPE_TOOL, SCOPE_WORKSPACE, RESOURCE_SCOPES,
 )
-from ..core.text import format_table, is_dot_key
+from ..core.text import format_table, is_dot_key, is_resource_id
 from ..core.validation import ValidationReport, validate_project, validate_scope, validate_target
 from ..core.yamlio import dump_yaml, load_yaml
 from ..services import ability as ability_service
@@ -46,7 +47,7 @@ from ..style import Color, Style, visible_width
 
 
 VALIDATE_TARGETS = (
-    "config", "policy", "prompt", "knowledge", "skill", "tool", "ability", "test",
+    "config", "policy", "instructions", "knowledge", "skill", "tool", "ability", "test",
     "ability.<ability>.node.<node>",
 )
 
@@ -504,7 +505,7 @@ class CanonicalCommands:
             except CommandError:
                 record = {}
             for snap in record.get("snapshots", []):
-                values.append((snap.get("id", ""), snap.get("message", "")))
+                values.append((snap.get("id", ""), snap.get("note", snap.get("message", ""))))
         elif name in ("skill", "tool", "mcp", "knowledge", "ability", "node"):
             if name == "skill":
                 values = [(n, "Skill") for n in layout.skill_names()]
@@ -519,17 +520,8 @@ class CanonicalCommands:
             elif name == "node":
                 ability_id = self.scope.ability_id or (self.scope.object_id if self.scope.kind == SCOPE_ABILITY else "")
                 values = [(n, "Node") for n in layout.node_ids(ability_id)] if ability_id else []
-        elif name == "project_file":
-            root = layout.root
-            if prefix.startswith(("/", "\\", "~")):
-                return []
-            # Live fuzzy completion over project files, shown above the input
-            # just like command-name suggestions.
-            for path in ide_service.fuzzy_search_files(root, prefix, limit=20):
-                values.append((display_path(path, root), ""))
-            # Fuzzy results are already ranked; filtering them by ``startswith``
-            # would discard matches that contain the query mid-path.
-            return values[:20]
+        elif name == "ide_target":
+            values = ide_service.resource_targets(layout)
         elif name == "project_path":
             root = layout.root
             if prefix.startswith(("/", "\\", "~")):
@@ -578,7 +570,7 @@ class CanonicalCommands:
                 values = []
         elif name == "validate_target":
             values = [(t, "") for t in (
-                "config", "policy", "prompt", "knowledge", "skill", "tool", "ability", "test",
+                "config", "policy", "instructions", "knowledge", "skill", "tool", "ability", "test",
             )]
             for ability_id in layout.ability_ids():
                 for node_id in layout.node_ids(ability_id):
@@ -752,7 +744,7 @@ class CanonicalCommands:
         if page.mode == "detail":
             rows = [f"{Color.cyan()}{Style.BOLD}{page.selected.get('name', '') if page.selected else ''}{Style.RESET}", ""]
             rows.extend(page.detail_lines or ["(no details)"])
-            rows.extend(["", f"{Style.DIM}Esc back to list{Style.RESET}"])
+            rows.extend(["", f"{Style.DIM}Ctrl+R rename · Ctrl+D delete · Esc back{Style.RESET}"])
             return [f"  {line}" for line in rows]
         if page.mode == "rename":
             name = page.selected.get("name", "") if page.selected else ""
@@ -795,7 +787,7 @@ class CanonicalCommands:
                 rows.append(f"{color}{marker} {self._fit_width(item.get('name', ''), inner)}{reset}")
                 rows.append(f"{Style.DIM}  {self._fit_width(item.get('subtitle', ''), inner)}{Style.RESET}")
                 rows.append("")
-        rows.append(f"{Style.DIM}↑↓ select · Ctrl+V preview · Ctrl+R rename · Ctrl+D delete · Type to search · Esc close{Style.RESET}")
+        rows.append(f"{Style.DIM}↑↓ select · Enter details · Type to search · Esc close{Style.RESET}")
         return [f"  {line}" for line in rows]
 
     def _list_page_key(self, key: str) -> Optional[OperationResult]:
@@ -806,9 +798,13 @@ class CanonicalCommands:
             return None
 
         if page.mode == "detail":
-            if key in (le.KEY_ESC, self.LIST_CTRL_V):
+            if key == le.KEY_ESC:
                 page.mode = "list"
                 page.detail_lines = []
+            elif key == self.LIST_CTRL_R and page.selected is not None:
+                self._page_open_rename(page.selected)
+            elif key == self.LIST_CTRL_D and page.selected is not None:
+                self._page_open_delete(page.selected)
             return None
 
         if page.mode == "rename":
@@ -852,23 +848,13 @@ class CanonicalCommands:
         if key in (le.KEY_DOWN, "j"):
             page.index = min(max(0, len(page.filtered) - 1), page.index + 1)
             return None
-        if key in (le.KEY_ENTER, self.LIST_CTRL_V):
+        if key == le.KEY_ENTER:
             item = page.current
             if item is not None:
                 self._page_open_detail(item)
             return None
-        if key == self.LIST_CTRL_R:
-            item = page.current
-            if item is not None:
-                self._page_open_rename(item)
-            return None
-        if key == self.LIST_CTRL_D:
-            item = page.current
-            if item is not None:
-                self._page_open_delete(item)
-            return None
         if key in (le.KEY_BACKSPACE, "\x7f", "\b"):
-            # Backspace edits the search box; deletion is Ctrl+D.
+            # Backspace edits the search box. Mutations are available in details.
             page.query = page.query[:-1]
             page.index = 0
             return None
@@ -948,26 +934,26 @@ class CanonicalCommands:
             bound = [sid for sid, sess in self.state.sessions.items()
                      if sess.get("workspace") == key]
             lines = [f"{name} · {self._abs_display(record.get('path'))}", "",
-                     "将删除", "  • 工作区记录及其快照"]
+                     "Will delete", "  • Workspace record and snapshots"]
             for sid in bound:
                 sess = self.state.sessions.get(sid) or {}
                 lines.append(f"  • {sess.get('name') or sid}")
-            lines.extend(["", "不会删除", "  • 上面显示的目录路径中的文件"])
+            lines.extend(["", "Will keep", "  • Files in the workspace directory shown above"])
             return lines
         if kind == SCOPE_SESSION:
             record = self.state.sessions.get(value) or {}
             return [str(record.get("name") or value),
                     f"workspace · {self._workspace_label(record.get('workspace'))}",
-                    "", "只删除会话记录，不删除工作区和其中的文件。"]
+                    "", "Delete only the session record. Keep the workspace and its files."]
         if kind == SCOPE_ABILITY:
             return [value, f"path   abilities/{value}/",
                     f"nodes  {len(layout.node_ids(value))}",
-                    "", "同步更新", "  • trismind/config.yaml"]
+                    "", "Will update", "  • trismind/config.yaml"]
         if kind == SCOPE_NODE:
             ability_id = self.scope.ability_id
             return [value, f"ability  {ability_id}",
                     f"path     abilities/{ability_id}/nodes/{value}/",
-                    "", "同步更新",
+                    "", "Will update",
                     f"  • abilities/{ability_id}/ability.yaml"]
         if kind == SCOPE_KNOWLEDGE:
             row = next((item for item in knowledge_service.list_knowledge(layout)
@@ -977,9 +963,9 @@ class CanonicalCommands:
                      f"source      {row.get('path') or '-'}",
                      f"config      knowledge/{value}/retrieval.yaml"]
             if references:
-                lines.extend(["", "同步更新"])
+                lines.extend(["", "Will update"])
                 lines.extend(f"  • {reference}" for reference in references)
-            lines.extend(["", "不会删除",
+            lines.extend(["", "Will keep",
                           f"  • {row.get('path') or 'sources[].path'}"])
             return lines
         path = {
@@ -1457,11 +1443,24 @@ class CanonicalCommands:
 
     def _input(self, title: str, prompt: str, on_submit: Callable[[str], Optional[OperationResult]],
                *, masked: bool = False, required: bool = False,
-               data: Optional[dict[str, Any]] = None) -> OperationResult:
+               data: Optional[dict[str, Any]] = None, initial: str = "",
+               error: str = "") -> OperationResult:
         return self._open_panel(Panel(
             title=title, stage="input", kind="input", prompt=prompt,
             masked=masked, required=required, data=dict(data or {}), on_submit=on_submit,
+            buffer=initial, cursor=len(initial), error=error,
         ))
+
+    def _name_input(self, title: str, label: str, value: str,
+                    create: Callable[[str], Optional[OperationResult]]) -> Optional[OperationResult]:
+        if not value:
+            return self._input(title, label, create, required=True)
+        result = create(value)
+        if result is not None and not result.ok and result.code in (
+                ErrorCode.INVALID_INPUT, ErrorCode.INVALID_VALUE):
+            return self._input(title, label, create, required=True,
+                               initial=value, error=result.message)
+        return result
 
     def _choose(self, title: str, options: list[tuple[str, str, Any]],
                 on_submit: Callable[[Any], Optional[OperationResult]],
@@ -1490,6 +1489,20 @@ class CanonicalCommands:
     # ------------------------------------------------------------------
     # Output helpers
     # ------------------------------------------------------------------
+    def _emit_line(self, text: str) -> None:
+        self.app.handler.msg(text)
+        if sys.stdout.isatty():
+            self.app._render_frame()
+
+    def _emit_detail(self, detail: str, indent: str = "    ") -> None:
+        stripped = detail.lstrip()
+        if stripped.startswith("✓"):
+            self._emit_line(f"{indent}{Color.green()}{detail}{Style.RESET}")
+        elif stripped.startswith("×"):
+            self._emit_line(f"{indent}{Color.red()}{detail}{Style.RESET}")
+        else:
+            self._emit_line(f"{indent}{detail}")
+
     def emit(self, result: Optional[OperationResult]) -> None:
         if result is None:
             return
@@ -1503,20 +1516,20 @@ class CanonicalCommands:
                 suggested.append((item, ""))
             handler.error(result.message, "", suggested or None)
             for detail in result.details:
-                if detail.startswith("❌"):
-                    handler.msg(f"  {Color.red()}{detail}{Style.RESET}")
-                else:
-                    handler.msg(f"  {Style.DIM}{detail}{Style.RESET}")
+                self._emit_detail(detail, "  ")
             handler.msg("")
             return
         if result.severity == "success":
             if result.message:
-                handler.ok(result.message, result.details)
+                self._emit_line(result.message)
+                for detail in result.details:
+                    self._emit_detail(detail, "  ")
+                self._emit_line("")
             else:
                 for detail in result.details:
-                    handler.msg(f"    {detail}")
+                    self._emit_detail(detail)
                 if result.details:
-                    handler.msg("")
+                    self._emit_line("")
                 return
         elif result.severity == "warning":
             handler.warn(result.message)
@@ -1527,12 +1540,7 @@ class CanonicalCommands:
             if result.message:
                 handler.info(result.message)
             for detail in result.details:
-                if detail.startswith("✅"):
-                    handler.msg(f"    {Color.green()}{detail}{Style.RESET}")
-                elif detail.startswith("❌"):
-                    handler.msg(f"    {Color.red()}{detail}{Style.RESET}")
-                else:
-                    handler.msg(f"    {detail}")
+                self._emit_detail(detail)
             if result.message or result.details:
                 handler.msg("")
     @staticmethod
@@ -1598,9 +1606,9 @@ class CanonicalCommands:
             lines.append(group)
             for path, issues in files.items():
                 for issue in issues:
-                    lines.append(f"  ❌ {issue.message or issue.code}")
+                    lines.append(f"  × {issue.message or issue.code}")
                     lines.append(f"     error     {issue.code}")
-                    lines.append(f"     message   {issue.message or '-'}")
+                    lines.append(f"     note      {issue.message or '-'}")
                     if issue.code == "missing_file":
                         lines.append(f"     expected  {path}")
                     else:
@@ -1637,23 +1645,23 @@ class CanonicalCommands:
             return f"test · {parts[1].replace('.test.yaml', '')}" if len(parts) > 1 else "test"
         if parts and parts[0] == "trismind":
             return "project" if Path(path).name == "config.yaml" else "policy"
-        if parts and parts[0] == "prompts":
-            return "prompt"
+        if parts and parts[0] == "instructions":
+            return "instructions"
         return "project"
 
     @staticmethod
     def _collection_tree(layout: ProjectLayout, scope: str) -> list[str]:
-        """The ✅ tree for a whole resource type (``validate skill`` etc.)."""
+        """The success tree for a whole resource type."""
         if scope == "ability":
             out: list[str] = []
             for ability_id in layout.ability_ids():
                 if out:
                     out.append("")
                 out.append(f"ability · {ability_id}")
-                out.append(f"  ✅ abilities/{ability_id}/ability.yaml")
+                out.append(f"  ✓ abilities/{ability_id}/ability.yaml")
                 for node_id in layout.node_ids(ability_id):
                     out.append(f"  node · {node_id}")
-                    out.append("    ✅ node.yaml")
+                    out.append("    ✓ node.yaml")
             return out or ["(none)"]
         if scope == "skill":
             return CanonicalCommands._tree_entries(
@@ -1675,7 +1683,7 @@ class CanonicalCommands:
         if scope == "test":
             return CanonicalCommands._tree_entries(
                 "test", layout.test_case_ids(), lambda n: f"test/{n}.test.yaml") or ["(none)"]
-        return [f"✅ {scope}"]
+        return [f"✓ {scope}"]
 
     @staticmethod
     def _tree_entries(label: str, names: list[str], path_of) -> list[str]:
@@ -1684,14 +1692,14 @@ class CanonicalCommands:
             if out:
                 out.append("")
             out.append(f"{label} · {name}")
-            out.append(f"  ✅ {path_of(name)}")
+            out.append(f"  ✓ {path_of(name)}")
         return out
 
     @staticmethod
     def _success_tree(layout: ProjectLayout, scope: str) -> list[str]:
-        """A compact, grouped ✅ tree for a successful validation run."""
+        """A compact, grouped tree for a successful validation run."""
         def file_line(path: str) -> str:
-            return f"  ✅ {path}"
+            return f"  ✓ {path}"
 
         def ability_block(ability_id: str, *, include_nodes: bool = True,
                           only_node: str = "") -> list[str]:
@@ -1700,12 +1708,12 @@ class CanonicalCommands:
             names = [only_node] if only_node else layout.node_ids(ability_id)
             for node_id in names:
                 block.append(f"  node · {node_id}")
-                block.append("    ✅ node.yaml")
+                block.append("    ✓ node.yaml")
             return block
 
         if scope in ("project", ""):
             lines = ["project", file_line("trismind/config.yaml"),
-                     file_line("trismind/policy.yaml"), file_line("prompts/system.md")]
+                     file_line("trismind/policy.yaml"), file_line("instructions/system.md")]
             for ability_id in layout.ability_ids():
                 lines.extend(ability_block(ability_id))
             groups = [
@@ -1752,9 +1760,9 @@ class CanonicalCommands:
             return ["project", file_line("trismind/policy.yaml")]
         if scope == "config":
             return ["config", file_line("trismind/config.yaml")]
-        if scope == "prompt":
-            return ["prompt", file_line("prompts/system.md")]
-        return [f"✅ {scope}"]
+        if scope == "instructions":
+            return ["instructions", file_line("instructions/system.md")]
+        return [f"✓ {scope}"]
 
     # ==================================================================
     # Global commands
@@ -1863,8 +1871,8 @@ class CanonicalCommands:
         self._ensure_page_scope(SCOPE_KNOWLEDGE)
         return OperationResult.info("")
 
-    def enter_prompt(self, parsed: ParsedCommand) -> OperationResult:
-        self._ensure_page_scope(SCOPE_PROMPT)
+    def enter_instructions(self, parsed: ParsedCommand) -> OperationResult:
+        self._ensure_page_scope(SCOPE_INSTRUCTIONS)
         return OperationResult.info("")
 
     def enter_policy(self, parsed: ParsedCommand) -> OperationResult:
@@ -1997,11 +2005,10 @@ class CanonicalCommands:
             f"  skills     {counts.get('skills', 0)}",
             f"  tools      {tools} local · {mcp} MCP",
             f"  knowledge  {counts.get('knowledge', 0)}",
-            f"  prompts    {counts.get('prompts', 0)}",
+            f"  instructions  {counts.get('instructions', counts.get('prompts', 0))}",
             f"  tests      {counts.get('tests', 0)}",
             "",
             "output",
-            f"  manifest   {result['manifest']}",
             f"  package    {result['package']}",
             f"  size       {self._human_size(result.get('package_size') or 0)}",
             "",
@@ -2042,23 +2049,12 @@ class CanonicalCommands:
             layout = self._validate_layout()
             bump = str(parsed.flags.get("bump", ""))
             version = str(parsed.flags.get("version", ""))
-            note = str(parsed.flags.get("message", ""))
+            note = str(parsed.flags.get("note", ""))
             if bump and version:
                 return OperationResult.failure(
                     ErrorCode.INVALID_INPUT,
                     "--bump and --version are mutually exclusive",
                 )
-            stages: list[str] = []
-
-            validation = self._validate_for_build(layout)
-            stages.extend(validation.details)
-            if not validation.ok:
-                return OperationResult.failure(
-                    ErrorCode.VALIDATION_FAILED,
-                    "submit stopped · nothing was uploaded",
-                    details=stages + ["", "fix the errors above, then run `submit` again"],
-                )
-
             current = build_service.project_version(layout)
             new_version = version or submit_service.bump_version(
                 current, bump or "patch"
@@ -2068,22 +2064,47 @@ class CanonicalCommands:
             except CommandError as exc:
                 return exc.as_result()
 
+            stages: list[str] = ["preflight"]
+            login_ok = bool(self.state.logged_in) and bool(self.state.online)
+            stages.append(f"  {'✓' if login_ok else '×'} login and network")
+            if not login_ok:
+                stages.append("     note  not logged in or offline; run `login` and retry")
+                return OperationResult.failure(
+                    ErrorCode.PRECONDITION,
+                    "submit stopped · nothing was uploaded",
+                    details=stages,
+                )
+            version_ok = submit_service.version_tuple(new_version) > submit_service.version_tuple(current)
+            stages.append(f"  {'✓' if version_ok else '×'} version {new_version}")
+            if not version_ok:
+                stages.append(f"     note  version {new_version} is not greater than current version {current}")
+                return OperationResult.failure(
+                    ErrorCode.PRECONDITION,
+                    "submit stopped · nothing was uploaded",
+                    details=stages,
+                )
+
+            validation = self._validate_for_build(layout)
+            stages.extend([""] + validation.details)
+            if not validation.ok:
+                return OperationResult.failure(
+                    ErrorCode.VALIDATION_FAILED,
+                    "submit stopped · nothing was uploaded",
+                    details=stages + ["", "fix the errors above, then run `submit` again"],
+                )
+
             artifacts = build_service.prepare_build(layout)
             stages.extend([
                 "",
                 "build",
                 f"  version  {new_version}",
                 f"  package  {layout.builds_dir / (artifacts.slug + '-' + new_version + '.zip')}",
-                "",
-                "preflight",
             ])
             checks, blockers = self._preflight_rows(
                 layout, new_version, artifacts.package_bytes
             )
-            for label, ok in checks:
-                stages.append(f"  {'✅' if ok else '❌'} {label}")
             if blockers:
-                stages.append(f"     message  {blockers[0]}")
+                stages.extend(["", "preflight", f"  × package consistency", f"     note  {blockers[0]}"])
                 return OperationResult.failure(
                     ErrorCode.PRECONDITION,
                     "submit stopped · nothing was uploaded",
@@ -2100,7 +2121,7 @@ class CanonicalCommands:
             )
         except CommandError as exc:
             return exc.as_result()
-        stages.extend(["", "upload", "  ✅ package sent", ""])
+        stages.extend(["", "upload", "  ✓ package sent", ""])
         self.state.current_version = result["version"]
         self.state.review_status = result["status"]
         self.state.submissions.append({
@@ -2229,10 +2250,10 @@ class CanonicalCommands:
     # ==================================================================
     def ability_new(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         value = str(parsed.get("id") or "")
-        if value:
-            return self._create_ability(value)
-        return self._input("New Ability", "Ability name (lowercase letters, digits, underscores):", self._create_ability,
-                           required=True)
+        return self._name_input(
+            "New Ability", "Ability name (lowercase letters, digits, underscores):",
+            value, self._create_ability,
+        )
 
     def ability_list(self, parsed: ParsedCommand) -> OperationResult:
         self._validate_layout()
@@ -2344,9 +2365,10 @@ class CanonicalCommands:
     # ==================================================================
     def node_new(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         value = str(parsed.get("id") or "")
-        if value:
-            return self._create_node(value)
-        return self._input("New Node", "Node name (lowercase letters, digits, underscores):", self._create_node, required=True)
+        return self._name_input(
+            "New Node", "Node name (lowercase letters, digits, underscores):",
+            value, self._create_node,
+        )
 
     def node_list(self, parsed: ParsedCommand) -> OperationResult:
         self._validate_layout()
@@ -2414,9 +2436,7 @@ class CanonicalCommands:
     # ==================================================================
     def skill_new(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         name = str(parsed.get("name") or "")
-        if name:
-            return self._create_skill(name)
-        return self._input("New Skill", "Skill name:", self._create_skill)
+        return self._name_input("New Skill", "Skill name:", name, self._create_skill)
 
     def _create_skill(self, name: str) -> Optional[OperationResult]:
         try:
@@ -2482,9 +2502,7 @@ class CanonicalCommands:
     # ==================================================================
     def tool_new(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         name = str(parsed.get("name") or "")
-        if name:
-            return self._create_tool(name)
-        return self._input("New Tool", "Tool name:", self._create_tool)
+        return self._name_input("New Tool", "Tool name:", name, self._create_tool)
 
     def _create_tool(self, name: str) -> Optional[OperationResult]:
         try:
@@ -2543,6 +2561,12 @@ class CanonicalCommands:
         name = str(parsed.get("name") or "")
         if not name:
             return self._input("Add MCP server", "Server name:", self._mcp_ask_transport)
+        if not is_resource_id(name):
+            return self._input(
+                "Add MCP server", "Server name:", self._mcp_ask_transport,
+                required=True, initial=name,
+                error="name must start with a lowercase letter and use only lowercase letters, digits, and underscores",
+            )
         return self._mcp_ask_transport(name)
 
     def _mcp_ask_transport(self, name: str) -> Optional[OperationResult]:
@@ -2683,6 +2707,12 @@ class CanonicalCommands:
         path = str(parsed.get("path") or "")
         if not name:
             return self._input("Add Knowledge", "Knowledge name:", self._knowledge_ask_path)
+        if not is_resource_id(name):
+            return self._input(
+                "Add Knowledge", "Knowledge name:", self._knowledge_ask_path,
+                required=True, initial=name,
+                error="name must start with a lowercase letter and use only lowercase letters, digits, and underscores",
+            )
         if not path:
             return self._knowledge_ask_path(name)
         return self._create_knowledge(name, path)
@@ -2768,23 +2798,23 @@ class CanonicalCommands:
         return self._confirm(f"Delete Knowledge {name}?", lines, "Delete Knowledge", confirmed)
 
     # ==================================================================
-    # Prompt
+    # Instructions
     # ==================================================================
-    def prompt_list(self, parsed: ParsedCommand) -> OperationResult:
+    def instructions_list(self, parsed: ParsedCommand) -> OperationResult:
         layout = self._validate_layout()
-        path = layout.prompt_path
+        path = layout.instructions_path
         present = path.is_file()
         size = path.stat().st_size if present else 0
         return OperationResult.info("", details=[
             "system",
-            "  path  prompts/system.md",
+            "  path  instructions/system.md",
             f"  size  {self._human_size(size)}",
         ])
 
-    def prompt_validate(self, parsed: ParsedCommand) -> OperationResult:
+    def instructions_validate(self, parsed: ParsedCommand) -> OperationResult:
         try:
             layout = self._validate_layout()
-            return self._report_result(validate_target(layout, "prompt"), layout=layout, scope="prompt")
+            return self._report_result(validate_target(layout, "instructions"), layout=layout, scope="instructions")
         except CommandError as exc:
             return exc.as_result()
 
@@ -2934,9 +2964,7 @@ class CanonicalCommands:
 
     def test_new(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         name = str(parsed.get("name") or "")
-        if name:
-            return self._create_test(name)
-        return self._input("New test case", "Case name:", self._create_test)
+        return self._name_input("New test case", "Case name:", name, self._create_test)
 
     def _create_test(self, name: str) -> Optional[OperationResult]:
         try:
@@ -3114,11 +3142,11 @@ class CanonicalCommands:
     def _snapshot_rows(self, snapshots: list[dict[str, Any]]) -> list[str]:
         if not snapshots:
             return ["snapshots  (none)"]
-        lines = ["snapshots", "  id        created            message"]
+        lines = ["snapshots", "  id        created            note"]
         for snap in snapshots:
             lines.append(
                 f"  {snap.get('id', ''):<9} {(snap.get('created') or '-'):<18} "
-                f"{snap.get('message') or '-'}"
+                f"{snap.get('note', snap.get('message')) or '-'}"
             )
         return lines
 
@@ -3142,37 +3170,37 @@ class CanonicalCommands:
     def workspace_snapshot(self, parsed: ParsedCommand) -> Optional[OperationResult]:
         layout = self._validate_layout()
         workspace_id = str(parsed.get("workspace") or "")
-        message = str(parsed.get("message") or "")
+        note = str(parsed.get("note") or "")
         if not workspace_id:
             return self._choose_workspace("Snapshot which workspace?",
-                                          lambda ws: self._snapshot_ask(ws, message))
+                                          lambda ws: self._snapshot_ask(ws, note))
         if not self._workspace_exists(workspace_id):
             return OperationResult.failure(ErrorCode.NOT_FOUND, f"workspace not found: {workspace_id}")
-        if not message:
-            return self._input("Snapshot message", "Snapshot message:",
+        if not note:
+            return self._input("Snapshot note", "Snapshot note:",
                                lambda value: self._snapshot(workspace_id, value),
                                required=True)
-        return self._snapshot(workspace_id, message)
+        return self._snapshot(workspace_id, note)
 
-    def _snapshot_ask(self, workspace_id: str, message: str) -> Optional[OperationResult]:
-        if message:
-            return self._snapshot(workspace_id, message)
-        return self._input("Snapshot message", "Snapshot message:",
+    def _snapshot_ask(self, workspace_id: str, note: str) -> Optional[OperationResult]:
+        if note:
+            return self._snapshot(workspace_id, note)
+        return self._input("Snapshot note", "Snapshot note:",
                            lambda value: self._snapshot(workspace_id, value),
                            required=True)
 
-    def _snapshot(self, workspace_id: str, message: str) -> Optional[OperationResult]:
+    def _snapshot(self, workspace_id: str, note: str) -> Optional[OperationResult]:
         try:
             layout = self._validate_layout()
             result = workspace_service.snapshot(
-                layout, self.state.workspaces, self.state.save, workspace_id, message
+                layout, self.state.workspaces, self.state.save, workspace_id, note
             )
         except CommandError as exc:
             return exc.as_result()
         return OperationResult.success(
             f"successfully created {result['id']}",
             details=[f"workspace {result.get('workspace_name') or workspace_id}",
-                     f"message   {result.get('message','')}"],
+                     f"note      {result.get('note','')}"],
         )
 
     def workspace_diff(self, parsed: ParsedCommand) -> Optional[OperationResult]:
@@ -3196,20 +3224,20 @@ class CanonicalCommands:
         if not snapshots:
             return OperationResult.failure(
                 ErrorCode.PRECONDITION, "workspace has no snapshots",
-                remediation=[f"snapshot {workspace_id} \"<message>\""],
+                remediation=[f"snapshot {workspace_id} \"<note>\""],
             )
         if len(snapshots) < 2 and not (a and b):
             return OperationResult.failure(
                 ErrorCode.PRECONDITION,
                 "at least two snapshots are required for a two-version diff",
-                remediation=[f"snapshot {workspace_id} \"<message>\""],
+                remediation=[f"snapshot {workspace_id} \"<note>\""],
             )
         if a and b:
             return self._diff(workspace_id, a, b)
         if a:
             # one id -> compare against current content
             return self._diff(workspace_id, a, "")
-        options = [(s.get("id", ""), s.get("message", ""), s.get("id", "")) for s in snapshots]
+        options = [(s.get("id", ""), s.get("note", s.get("message", "")), s.get("id", "")) for s in snapshots]
 
         def first(value: Any) -> Optional[OperationResult]:
             return self._diff_select_second(workspace_id, str(value), b)
@@ -3220,7 +3248,7 @@ class CanonicalCommands:
         if b:
             return self._diff(workspace_id, a, b)
         record = self.state.workspaces.get(workspace_id, {})
-        options = [(s.get("id", ""), s.get("message", ""), s.get("id", ""))
+        options = [(s.get("id", ""), s.get("note", s.get("message", "")), s.get("id", ""))
                    for s in record.get("snapshots", []) if s.get("id") != a]
 
         def second(value: Any) -> Optional[OperationResult]:
@@ -3236,7 +3264,7 @@ class CanonicalCommands:
             return exc.as_result()
         files = result.get("files", [])
         record = self.state.workspaces.get(workspace_id) or {}
-        messages = {str(s.get("id")): str(s.get("message") or "")
+        messages = {str(s.get("id")): str(s.get("note", s.get("message")) or "")
                     for s in record.get("snapshots", [])}
         name = record.get("name") or workspace_id
         details = [f"workspace  {name} · {self._abs_display(record.get('path'))}"]
@@ -3282,7 +3310,7 @@ class CanonicalCommands:
         if not snapshots:
             return OperationResult.failure(ErrorCode.PRECONDITION, "workspace has no snapshots")
         if not snapshot_id:
-            options = [(s.get("id", ""), s.get("message", ""), s.get("id", "")) for s in snapshots]
+            options = [(s.get("id", ""), s.get("note", s.get("message", "")), s.get("id", "")) for s in snapshots]
 
             def selected(value: Any) -> Optional[OperationResult]:
                 return self._revert_confirm(workspace_id, str(value))
@@ -3299,13 +3327,13 @@ class CanonicalCommands:
         path = self._abs_display(impact.get("path"))
         later = impact.get("later_snapshots") or []
         record = self.state.workspaces.get(workspace_id) or {}
-        messages = {str(s.get("id")): str(s.get("message") or "")
+        messages = {str(s.get("id")): str(s.get("note", s.get("message")) or "")
                     for s in record.get("snapshots", [])}
         lines = [
             f"{record.get('name') or workspace_id} · {path}",
-            f"回滚到 {snapshot_id} · {impact.get('message', '') or '-'}",
+            f"Revert to {snapshot_id} · {impact.get('note', impact.get('message', '')) or '-'}",
             "",
-            "将删除",
+            "Will delete",
         ]
         if later:
             for snap_id in later:
@@ -3348,8 +3376,8 @@ class CanonicalCommands:
         lines = [
             f"{record.get('name') or workspace_id} · {self._abs_display(record.get('path'))}",
             "",
-            "将删除",
-            "  • 工作区记录及其快照",
+            "Will delete",
+            "  • Workspace record and snapshots",
         ]
         for sid in bound:
             sess = self.state.sessions.get(sid) or {}
@@ -3358,8 +3386,8 @@ class CanonicalCommands:
             lines.append(f"  • {sid} · {project} · {name}")
         lines.extend([
             "",
-            "不会删除",
-            "  • 上面显示的目录路径中的文件",
+            "Will keep",
+            "  • Files in the workspace directory shown above",
         ])
 
         def confirmed() -> Optional[OperationResult]:
@@ -3495,11 +3523,11 @@ class CanonicalCommands:
             return OperationResult.failure(ErrorCode.NOT_FOUND, f"session not found: {session_id}")
         running = self.state.current_session if self.app._in_run_scope() else ""
         lines = [
-            "将删除",
-            "  • 会话记录",
+            "Will delete",
+            "  • Session record",
             "",
-            "不会删除",
-            "  • 绑定的工作区和其中的文件",
+            "Will keep",
+            "  • Bound workspace and its files",
         ]
 
         def confirmed() -> Optional[OperationResult]:
@@ -3523,7 +3551,7 @@ class CanonicalCommands:
     # IDE
     # ==================================================================
     def ide(self, parsed: ParsedCommand) -> Optional[OperationResult]:
-        target = str(parsed.get("file") or "")
+        target = str(parsed.get("target") or "")
         if not target:
             self._ensure_page_scope(SCOPE_IDE)
             return OperationResult.info("")
@@ -3532,23 +3560,9 @@ class CanonicalCommands:
     def _ide_open(self, target: str) -> OperationResult:
         try:
             layout = self._validate_layout()
-            result = ide_service.resolve_file(layout, target)
+            result = ide_service.resolve_target(layout, target)
         except CommandError as exc:
             return exc.as_result()
-        if result.get("multiple"):
-            paths = result["multiple"]
-            layout = self._validate_layout()
-
-            def relative(path: str) -> str:
-                try:
-                    return Path(path).resolve().relative_to(layout.root).as_posix()
-                except ValueError:
-                    return path
-
-            def selected(value: Any) -> Optional[OperationResult]:
-                return self._launch_ide(str(value))
-
-            return self._choose("Select file", [(relative(p), "", p) for p in paths], selected)
         return self._launch_ide(result.get("absolute") or result["path"])
 
     def _launch_ide(self, path: str) -> Optional[OperationResult]:

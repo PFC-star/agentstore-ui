@@ -131,10 +131,9 @@ def submit(layout: ProjectLayout, *, bump: str = "patch", version: str = "",
                 "preflight failed; submission aborted",
                 details=blockers,
             )
-        # The manifest and package must agree on the new version before upload.
+        # Package metadata must agree with the new version before upload.
         artifacts.manifest.setdefault("project", {})["version"] = new_version
         artifacts.version = new_version
-        artifacts.final_manifest = layout.builds_dir / "manifest.yaml"
         artifacts.final_package = layout.builds_dir / f"{artifacts.slug}-{new_version}.zip"
         artifacts.package_bytes, artifacts.manifest_text = _rebuild_package(artifacts)
         client = store or StoreClient()
@@ -142,8 +141,8 @@ def submit(layout: ProjectLayout, *, bump: str = "patch", version: str = "",
         if not remote.get("accepted"):
             raise CommandError(ErrorCode.REMOTE_ERROR,
                                "store did not accept the submission")
-        # Commit manifest, package and the local submission record in one
-        # transaction after remote acceptance. Config never stores a version.
+        # Commit the package and local submission record in one transaction
+        # after remote acceptance. Config never stores a version.
         record = SubmissionRecord(
             id=remote["id"],
             project=artifacts.project,
@@ -155,10 +154,9 @@ def submit(layout: ProjectLayout, *, bump: str = "patch", version: str = "",
             created=time.strftime("%Y-%m-%d %H:%M:%S"),
         )
         record_path = layout.submissions_dir / f"{record.id}.json"
-        artifacts.final_manifest.parent.mkdir(parents=True, exist_ok=True)
+        artifacts.final_package.parent.mkdir(parents=True, exist_ok=True)
         tx = FileTransaction(layout.root)
         tx.write_bytes(artifacts.final_package, artifacts.package_bytes)
-        tx.write_text(artifacts.final_manifest, artifacts.manifest_text)
         tx.write_text(record_path, json.dumps(record.__dict__, indent=2, ensure_ascii=False))
         try:
             tx.commit()
@@ -176,7 +174,6 @@ def submit(layout: ProjectLayout, *, bump: str = "patch", version: str = "",
             "version": new_version,
             "submission": record.id,
             "status": record.status,
-            "manifest": str(artifacts.final_manifest),
             "package": record.package,
             "review_url": record.review_url,
             "note": note,

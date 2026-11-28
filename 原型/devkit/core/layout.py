@@ -43,8 +43,8 @@ class ProjectLayout:
         return self.root / "trismind" / "policy.yaml"
 
     @property
-    def prompt_path(self) -> Path:
-        return self.root / "prompts" / "system.md"
+    def instructions_path(self) -> Path:
+        return self.root / "instructions" / "system.md"
 
     @property
     def builds_dir(self) -> Path:

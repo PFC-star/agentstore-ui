@@ -106,13 +106,13 @@ def _resolve_startup(*, allow_init: bool = True) -> int:
         return 2
     if detection.kind == "project_like":
         print(
-            f"{cwd} 不是 TrisMind 项目：缺少 trismind/config.yaml。", file=sys.stderr)
-        print("未创建或修改任何文件。", file=sys.stderr)
-        print("请恢复 trismind/config.yaml，或进入正确的项目目录后重试。", file=sys.stderr)
+            f"{cwd} is not a valid TrisMind project: trismind/config.yaml is missing.", file=sys.stderr)
+        print("No files were created or modified.", file=sys.stderr)
+        print("Restore trismind/config.yaml or open the correct project directory.", file=sys.stderr)
         return 2
-    print(f"{cwd} 不是空目录，也不是 TrisMind 项目。", file=sys.stderr)
-    print("未创建或修改任何文件。", file=sys.stderr)
-    print("请换到空目录创建项目，或进入包含 trismind/config.yaml 的已有项目。",
+    print(f"{cwd} is neither empty nor a TrisMind project.", file=sys.stderr)
+    print("No files were created or modified.", file=sys.stderr)
+    print("Use an empty directory or open an existing directory containing trismind/config.yaml.",
           file=sys.stderr)
     return 2
 

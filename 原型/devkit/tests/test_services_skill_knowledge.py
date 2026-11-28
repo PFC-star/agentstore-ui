@@ -65,7 +65,7 @@ class SkillServiceTests(ServiceTestBase):
         meta = yaml.safe_load(text.split("---", 2)[1])
         self.assertEqual(meta["name"], "parse_intent")
         self.assertEqual(meta["description"], "Parse a user's travel intent.")
-        self.assertIn("请在这里编写执行步骤。", text)
+        self.assertIn("Write the execution steps here.", text)
         for resource in ("scripts", "templates", "references", "assets"):
             self.assertTrue((directory / resource).is_dir())
             self.assertEqual(list((directory / resource).iterdir()), [])
@@ -75,7 +75,7 @@ class SkillServiceTests(ServiceTestBase):
 
     def test_create_skill_defaults_description(self) -> None:
         record = skill.create_skill(self.layout, "empty_notes")
-        self.assertEqual(record["description"], "请说明这个 Skill 做什么，以及何时使用。")
+        self.assertEqual(record["description"], "Describe what this Skill does and when to use it.")
         self.assertTrue(skill.validate_skills(self.layout, "empty_notes").ok)
 
     def test_create_skill_rejects_duplicate_and_invalid_name(self) -> None:

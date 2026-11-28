@@ -143,8 +143,8 @@ PARAM_SPECS: Dict[str, List[Tuple[str, str]]] = {
         ("mcp schema <name> <tool>", "show MCP tool schema"),
         ("mcp delete <name>", "delete MCP server"),
     ],
-    "prompt": [
-        ("list", "show prompt stack with L5 editable"),
+    "instructions": [
+        ("list", "show project Instructions"),
         ("exit", "return to project"),
     ],
     "knowledge": [
@@ -169,7 +169,7 @@ PARAM_SPECS: Dict[str, List[Tuple[str, str]]] = {
         ("new --mode <mode>", "create workspace with mode"),
         ("new --path <path>", "create workspace at path"),
         ("delete <id>", "remove workspace record"),
-        ("snapshot <message>", "capture current workspace state"),
+        ("snapshot <note>", "capture current workspace state"),
         ("revert <snapshot>", "restore current workspace state"),
         ("diff <id>", "show workspace changes"),
     ],
@@ -184,7 +184,7 @@ PARAM_SPECS: Dict[str, List[Tuple[str, str]]] = {
         ("--all", "validate all project assets"),
         ("config", "validate trismind/config.yaml"),
         ("policy", "validate trismind/policy.yaml"),
-        ("prompt", "validate prompts/system.md"),
+        ("instructions", "validate instructions/system.md"),
         ("knowledge", "validate knowledge sources"),
         ("skill", "validate skills"),
         ("tool", "validate tools"),

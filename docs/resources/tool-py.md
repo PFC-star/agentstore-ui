@@ -16,13 +16,13 @@ from devkit.decorators import tool
 
 @tool(
     name="weather_query",
-    description="请说明这个 Tool 做什么。",
+    description="Describe what this Tool does.",
     input_schema={
         "type": "object",
         "properties": {
             "query": {
                 "type": "string",
-                "description": "请说明这个参数的含义。",
+                "description": "Describe this parameter.",
             },
         },
         "required": ["query"],
@@ -32,7 +32,7 @@ from devkit.decorators import tool
         "properties": {
             "ok": {
                 "type": "boolean",
-                "description": "是否成功完成调用。",
+                "description": "Whether the call completed successfully.",
             },
         },
         "required": ["ok"],

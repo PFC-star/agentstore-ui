@@ -93,8 +93,8 @@ class Handler:
         self.msg(f"{self._stamp()}{Color.yellow()}⚠{Style.RESET}  {text}")
 
     def error(self, text: str, root: str = "", suggested: List[Tuple[str, str]] = None):
-        """三段式错误（§21）：❌ 简述 / 根因 / Suggested。"""
-        self.msg(f"{self._stamp()}{Color.red()}❌{Style.RESET}  {Color.red()}{text}{Style.RESET}")
+        """Render a red error marker, the cause, and suggested actions."""
+        self.msg(f"{self._stamp()}{Color.red()}×{Style.RESET}  {Color.red()}{text}{Style.RESET}")
         if root:
             self.msg(f"  {Style.DIM}{root}{Style.RESET}")
         if suggested:
@@ -4043,7 +4043,7 @@ variables:
             ("new", "new --mode <mode>", "Create with a selected mode"),
             ("new", "new --path <path>", "Create with a selected path"),
             ("delete", "delete <id>", "Remove unused workspace registry record"),
-            ("snapshot", "snapshot [id] <message>", "Create a manual snapshot with message"),
+            ("snapshot", "snapshot [id] <note>", "Create a manual snapshot with a note"),
             ("revert", "revert <id>", "Choose a snapshot in the versioned workspace tree"),
             ("diff", "diff [id] [snapshot_id1] [snapshot_id2]", "Compare workspace snapshots"),
             ("exit", "exit", "Return to project"),
@@ -4135,10 +4135,10 @@ variables:
         self.msg("            title      Select snapshot to revert")
         if not snaps:
             self.msg("            empty      no snapshots")
-            self.msg("            next       snapshot <message>")
+            self.msg("            next       snapshot <note>")
         for i, snap in enumerate(snaps):
             marker = "●" if i == index else "○"
-            self.msg(f"            {marker} {snap.get('id', ''):<16} {snap.get('message', '(no message)')}")
+            self.msg(f"            {marker} {snap.get('id', ''):<16} {snap.get('note', snap.get('message', '(no note)'))}")
         self.msg("")
 
     def _workspace_project_candidates(self):
@@ -4203,7 +4203,7 @@ variables:
         if not snap:
             self.error("workspace.revert.failed",
                        "snapshot id not found",
-                       [("snapshot <message>", "create snapshot"),
+                       [("snapshot <note>", "create snapshot"),
                         ("list", "inspect the git snapshot chain")])
             return
         revision = snap.get("commit") or snap.get("id")
@@ -4220,7 +4220,7 @@ variables:
         self.ok("workspace.reverted", [
             f"workspace  {ws_id}",
             f"to         {short}",
-            f"message    {snap.get('message', '(no message)')}",
+            f"note       {snap.get('note', snap.get('message', '(no note)'))}",
             "effect     workspace files restored from git",
         ])
 
@@ -4407,7 +4407,7 @@ variables:
             self.ok("workspace.snapshot.created", [
                 f"workspace  {ws_id}",
                 f"snapshot   {snap_id}",
-                f"message    {message}",
+                f"note       {message}",
                 "stored     git commit",
             ])
             return
@@ -4455,7 +4455,7 @@ variables:
             if not snaps:
                 self.state.pending_workspace = None
                 self.state.save()
-                self.error("workspace.revert.failed", "snapshot id not found", [("snapshot <message>", "create snapshot")])
+                self.error("workspace.revert.failed", "snapshot id not found", [("snapshot <note>", "create snapshot")])
                 return
             index = int(pending.get("index", 0))
             value_l = value.lower()
@@ -4605,7 +4605,8 @@ variables:
                 self.msg(f"    {Style.DIM}(none){Style.RESET}")
             for snap in snapshots[-5:]:
                 marker = "*" if snap.get("id") == current_snapshot else " "
-                self.msg(f"  {marker} {snap.get('id', ''):<16} {snap.get('created_at', ''):<19} {Style.DIM}{snap.get('message', '(no message)')}{Style.RESET}")
+                note = snap.get("note", snap.get("message", "(no note)"))
+                self.msg(f"  {marker} {snap.get('id', ''):<16} {snap.get('created_at', ''):<19} {Style.DIM}{note}{Style.RESET}")
             self.msg("")
         elif sub == "new":
             mode = None
@@ -4744,7 +4745,7 @@ variables:
                     "stage": "snapshot_message",
                     "id": ws_id,
                     "default_message": "manual snapshot",
-                    "prompt": "Snapshot message (Enter = manual snapshot)",
+                    "prompt": "Snapshot note (Enter = manual snapshot)",
                 }
                 self.state.save()
                 return
@@ -4754,7 +4755,7 @@ variables:
             self.ok("workspace.snapshot.created", [
                 f"workspace  {ws_id}",
                 f"snapshot   {snap_id}",
-                f"message    {message}",
+                f"note       {message}",
                 "stored     git commit",
             ])
         elif sub == "revert":
@@ -4787,7 +4788,7 @@ variables:
             if not snapshots:
                 self.error("workspace.diff.failed",
                            "no snapshots in this workspace",
-                           [("snapshot <message>", "create a snapshot first")])
+                           [("snapshot <note>", "create a snapshot first")])
                 return
             ref_a_raw = rest[1] if len(rest) > 1 else snapshots[0].get("id", "HEAD")
             ref_b_raw = rest[2] if len(rest) > 2 else "HEAD"

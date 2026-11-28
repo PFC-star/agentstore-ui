@@ -1,4 +1,4 @@
-# ability.yaml【待对齐后完善】
+# ability.yaml
 
 Ability 是 Manager Agent 可以选择的一类完整能力，例如“生成旅游攻略”或“审核合同”。Manager Agent 根据用户请求和 Ability 的 `description` 选择合适的 Ability，但不会直接选择其中的 Node。
 
@@ -14,14 +14,14 @@ Ability 是 Manager Agent 可以选择的一类完整能力，例如“生成旅
 name: guide_review
 description: guide_review
 nodes: []
-prompt: ""
+instructions: ""
 ```
 
 创建后，您需要把 `description` 改成 Manager Agent 可以据此判断适用场景的说明。添加 Node 后，把它登记到 `nodes`；如果希望固定首个调用的 Node，再设置可选的 `entry`。具体命令见 [Ability 命令](../cli/4-5-resource-commands.md#ability)。
 
 ## 完整示例
 
-下面是旅游攻略 Agent 的主 Ability。Manager Agent 选择它之后，先从 `classify_intent` 开始；后续调用哪些 Node，由 Ability 根据用户请求、当前信息和 `prompt` 中的规则决定。
+下面是旅游攻略 Agent 的主 Ability。Manager Agent 选择它之后，先从 `classify_intent` 开始；后续调用哪些 Node，由 Ability 根据用户请求、当前信息和 `instructions` 中的规则决定。
 
 ```yaml
 name: main
@@ -40,7 +40,7 @@ nodes:
   - name: review
     description: 对行程内容做事实、来源与自洽校验，输出通过或驳回。
 
-prompt: |
+instructions: |
   # 旅游攻略规划
 
   这个 Ability 处理完整的旅游攻略需求。
@@ -65,7 +65,7 @@ prompt: |
 | [`description`](#用途说明) | string | 是 | 供 Manager Agent 判断何时选择这个 Ability |
 | [`entry`](#入口-node) | string | 否 | 可选的首个调用 Node 名称 |
 | [`nodes`](#node-清单) | list | 是 | 当前 Ability 拥有并可以调用的 Node |
-| [`prompt`](#执行规则) | string | 是 | Ability 选择、调用和组合 Node 时遵循的规则 |
+| [`instructions`](#执行规则) | string | 是 | Ability 选择、调用和组合 Node 时遵循的规则 |
 
 ## 名称
 
@@ -93,9 +93,9 @@ name: main
 entry: classify_intent
 ```
 
-填写的 `entry` 必须引用 `nodes` 中已经登记的名称，并且对应的 `nodes/<name>/node.yaml` 必须存在。未填写时，Ability 根据用户请求、当前上下文和 `prompt` 选择最合适的首个 Node。
+填写的 `entry` 必须引用 `nodes` 中已经登记的名称，并且对应的 `nodes/<name>/node.yaml` 必须存在。未填写时，Ability 根据用户请求、当前上下文和 `instructions` 选择最合适的首个 Node。
 
-入口只决定第一步，不会把 Ability 固定成一条线性流程。入口 Node 返回结果后，Ability 根据 `prompt`、用户请求和当前上下文决定是否调用其它 Node，以及调用顺序。
+入口只决定第一步，不会把 Ability 固定成一条线性流程。入口 Node 返回结果后，Ability 根据 `instructions`、用户请求和当前上下文决定是否调用其它 Node，以及调用顺序。
 
 ## Node 清单
 
@@ -118,7 +118,7 @@ Node 名称遵循与 Ability 相同的字符规则，但只需要在当前 Abili
 
 ## 执行规则
 
-`prompt` 说明这个 Ability 应怎样完成任务。它由 Ability 使用，不是 Manager Agent 的项目级 Prompt，也不是某个 Node 自身的执行说明。
+`instructions` 说明这个 Ability 应怎样完成任务。它由 Ability 使用，不是 Manager Agent 的项目级 Instructions，也不是某个 Node 自身的执行说明。
 
 建议写清以下内容：
 
@@ -128,7 +128,7 @@ Node 名称遵循与 Ability 相同的字符规则，但只需要在当前 Abili
 - 检查失败或工具不可用时怎样处理；
 - 这个 Ability 不应执行哪些操作。
 
-`prompt` 可以规定常用顺序，但应保留根据上下文跳过、重复或返回某个 Node 的空间。每个 Node 自己的输入、执行要求和完成条件写在对应的 [`node.yaml`](node-yaml.md) 中。
+`instructions` 可以规定常用顺序，但应保留根据上下文跳过、重复或返回某个 Node 的空间。每个 Node 自己的输入、执行要求和完成条件写在对应的 [`node.yaml`](node-yaml.md) 中。
 
 ## 编辑和校验
 

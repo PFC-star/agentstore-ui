@@ -18,7 +18,7 @@ def _ability_files(ability_id: str, name: str, description: str) -> dict[str, st
         "name": ability_id,
         "description": description,
         "nodes": [],
-        "prompt": "",
+        "instructions": "",
     }
     return {
         f"abilities/{ability_id}/ability.yaml": dump_yaml(ability),
@@ -86,7 +86,7 @@ def _node_files(node_id: str, name: str, description: str) -> dict[str, str]:
     node = {
         "name": node_id,
         "description": description,
-        "prompt": "",
+        "instructions": "",
         "requirements": "",
         "dod": "",
         "skills": [],

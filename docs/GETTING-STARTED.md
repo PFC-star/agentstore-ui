@@ -114,15 +114,12 @@ trismind --version
 trismind/config.yaml
 trismind/policy.yaml
 abilities/general/ability.yaml
-abilities/general/ability.md
 abilities/general/nodes/respond/node.yaml
-abilities/general/nodes/respond/prompt.md
-abilities/general/nodes/respond/description.md
 skills/
 tools/local/
 tools/mcp/
 knowledge/
-prompts/system.md
+instructions/system.md
 test/basic.test.yaml
 workspace/
 ```
@@ -136,11 +133,11 @@ help
 ability            # 选择或新建 Ability，之后 node 选择 Node
 validate
 build
-submit --message "first release"
+submit --note "First release"
 workspace          # 新建/快照/对比/回滚/列出工作区
 session            # 新建/列出会话
-skill / tool / knowledge / prompt / policy / config / test
-run "帮我规划一次京都旅行"
+skill / tool / knowledge / instructions / policy / config / test
+run "Plan a trip to Kyoto."
 ```
 
 进入某个页面后用 `help` 查看该页命令，`exit` 返回上一层。`?` 等同于 `help`。

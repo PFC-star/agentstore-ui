@@ -309,24 +309,24 @@ def validate_policy(layout: ProjectLayout, report: Optional[ValidationReport] = 
     return report
 
 
-def validate_prompt(layout: ProjectLayout, report: Optional[ValidationReport] = None) -> ValidationReport:
-    report = report or ValidationReport("prompt")
+def validate_instructions(layout: ProjectLayout, report: Optional[ValidationReport] = None) -> ValidationReport:
+    report = report or ValidationReport("instructions")
     report.checks += 1
-    path = layout.prompt_path
+    path = layout.instructions_path
     if not path.is_file():
-        report.add("missing_file", path, "prompts/system.md is required")
+        report.add("missing_file", path, "instructions/system.md is required")
         return report
     try:
         text = path.read_text(encoding="utf-8")
     except UnicodeDecodeError:
-        report.add("invalid_value", path, "prompt must be UTF-8 text")
+        report.add("invalid_value", path, "instructions must be UTF-8 text")
         return report
     except OSError as exc:
         report.add("load_error", path, str(exc))
         return report
     report.checks += 1
     if not text.strip():
-        report.add("invalid_value", path, "prompt is empty")
+        report.add("invalid_value", path, "instructions are empty")
     return report
 
 
@@ -345,13 +345,13 @@ def validate_ability(layout: ProjectLayout, ability_id: str,
     data = _read_mapping(layout.ability_yaml(ability_id), report)
     if data is None:
         return report
-    allowed_fields = {"name", "description", "entry", "nodes", "prompt"}
-    for key in ("name", "description", "nodes", "prompt"):
+    allowed_fields = {"name", "description", "entry", "nodes", "instructions"}
+    for key in ("name", "description", "nodes", "instructions"):
         report.checks += 1
         value = data.get(key)
         if key in ("nodes",) and value == []:
             continue
-        if key == "prompt" and isinstance(value, str):
+        if key == "instructions" and isinstance(value, str):
             continue
         if not value:
             report.add("missing_field", layout.ability_yaml(ability_id),
@@ -432,12 +432,12 @@ def validate_node(layout: ProjectLayout, ability_id: str, node_id: str,
     data = _read_mapping(directory / "node.yaml", report)
     if data is None:
         return report
-    allowed_fields = {"name", "description", "prompt", "requirements", "dod",
+    allowed_fields = {"name", "description", "instructions", "requirements", "dod",
                       "skills", "tools", "knowledge"}
-    for key in ("name", "description", "prompt", "skills", "tools", "knowledge"):
+    for key in ("name", "description", "instructions", "skills", "tools", "knowledge"):
         report.checks += 1
         value = data.get(key)
-        if key == "prompt" and isinstance(value, str):
+        if key == "instructions" and isinstance(value, str):
             continue
         if key in ("skills", "tools", "knowledge") and isinstance(value, list):
             continue
@@ -922,7 +922,7 @@ def validate_project(layout: ProjectLayout) -> ValidationReport:
         return report
     report.extend(validate_config(layout))
     report.extend(validate_policy(layout))
-    report.extend(validate_prompt(layout))
+    report.extend(validate_instructions(layout))
     ability_ids = layout.ability_ids()
     if not ability_ids:
         report.add("missing_file", layout.abilities_dir, "at least one Ability is required")
@@ -950,8 +950,8 @@ def validate_target(layout: ProjectLayout, target: str) -> ValidationReport:
         return validate_config(layout)
     if target == "policy":
         return validate_policy(layout)
-    if target == "prompt":
-        return validate_prompt(layout)
+    if target == "instructions":
+        return validate_instructions(layout)
     if target in ("knowledge", "skill", "tool", "test", "mcp"):
         report = ValidationReport(target)
         if target == "knowledge":
@@ -1062,8 +1062,8 @@ def validate_scope(layout: ProjectLayout, scope: str, object_id: str = "",
         for name in layout.knowledge_names():
             report.extend(validate_knowledge(layout, name))
         return report
-    if scope == "prompt":
-        return validate_prompt(layout)
+    if scope == "instructions":
+        return validate_instructions(layout)
     if scope == "policy":
         return validate_policy(layout)
     if scope == "config":

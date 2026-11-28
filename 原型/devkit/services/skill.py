@@ -93,7 +93,7 @@ def _skill_markdown(name: str, description: str) -> str:
     return (
         f"---\n{frontmatter}---\n\n"
         f"# {name}\n\n"
-        "请在这里编写执行步骤。\n"
+        "Write the execution steps here.\n"
     )
 
 
@@ -157,7 +157,7 @@ def create_skill(layout: ProjectLayout, name: str,
     directory = layout.skill_dir(name)
     ensure_absent(directory, message=f"Skill already exists: {name}")
 
-    desc = description.strip() or "请说明这个 Skill 做什么，以及何时使用。"
+    desc = description.strip() or "Describe what this Skill does and when to use it."
     files: dict[str, str] = {"SKILL.md": _skill_markdown(name, desc)}
 
     staging = _stage_files(layout.root, files, prefix=".devkit-skill-stage-")

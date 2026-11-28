@@ -23,7 +23,7 @@ description: 写任何资源之前，先把 Agent 的核心功能拆成 Ability 
 
 核心功能确定后，把它拆成两层：
 
-- **Ability**：Manager Agent 可以选择的业务能力，例如“旅游攻略规划”。Ability 持有自己的 Node，并通过 `ability.yaml` 的 `prompt` 决定如何组织它们。
+- **Ability**：Manager Agent 可以选择的业务能力，例如“旅游攻略规划”。Ability 持有自己的 Node，并通过 `ability.yaml` 的 `instructions` 决定如何组织它们。
 - **Node**：Ability 内负责一项具体任务的执行单元，例如“需求解析”或“审核”。Node 只属于一个 Ability，不作为项目级平行资源。
 
 ### 旅游攻略生成器的拆分
@@ -51,9 +51,9 @@ description: 写任何资源之前，先把 Agent 的核心功能拆成 Ability 
 
 ## 3.2.3 资源拆解
 
-拆完后，给每个 node 拆解所需：知识库、skill、tool、prompt等资源。
+拆完后，给每个 Node 拆解所需的 Knowledge、Skill、Tool 和 Instructions 等资源。
 
-- **主 Agent 有自己独有的prompt**（`prompts/` 下的 system 和 requirements）。
+- **Manager Agent 有自己的项目级 Instructions**（`instructions/system.md`）。
 - **知识库、skill、tool等都是统一定义，主Agent和node 均可使用**。
 - **每个 node 通过配置 node.yaml 的方式引用知识库、skill、tool 等项目级资源**。
 
@@ -62,7 +62,7 @@ Node 的角色、输入和完成标准统一写在一个 `node.yaml` 中：
 
 | 文件 | 作用 |
 |---|---|
-| `prompt` | 角色与职责：这个 Node 是谁、做什么、遵守什么 |
+| `instructions` | 角色与职责：这个 Node 是谁、做什么、遵守什么 |
 | `requirements` | 执行前必须获得或确认的输入 |
 | `dod` | 满足哪些条件才算完成 |
 
@@ -112,13 +112,13 @@ knowledge:
 
 各类资源的具体配置见 [资源页总目录](../resources/index.md)
 
-### 完善主 Agent 的 prompt
+### 完善 Manager Agent 的 Instructions
 
-资源确定后，编写 Manager Agent 的 `prompts/system.md`：说明角色、行为准则，以及哪类请求应选择哪个 Ability。Manager Agent 只选择 Ability，不直接编排 Ability 内部的 Node。
+资源确定后，编写 Manager Agent 的 `instructions/system.md`：说明角色、行为准则，以及哪类请求应选择哪个 Ability。Manager Agent 只选择 Ability，不直接编排 Ability 内部的 Node。
 
 配置修改示例：进入项目后使用 `config` 打开配置页，再执行 `set metadata.description "旅行规划助手"`；也可以直接执行 `config set metadata.description "旅行规划助手"`。
 
-> 主 Agent prompt 怎么写 → [prompts 资源页](../resources/prompts.md)
+> Manager Agent 的项目级指令怎么写 → [Instructions 资源页](../resources/instructions.md)
 
 ## 3.2.4 权限与红线设计
 

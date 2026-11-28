@@ -126,7 +126,7 @@ class ToolMcpServiceTest(unittest.TestCase):
         local = {entry["name"]: entry for entry in listing["local"]}
         self.assertIn("side_effect", local)
         self.assertEqual(local["side_effect"]["function"], "run")
-        self.assertEqual(local["side_effect"]["description"], "请说明这个 Tool 做什么。")
+        self.assertEqual(local["side_effect"]["description"], "Describe what this Tool does.")
         self.assertFalse(
             (tool_py.parent / "imported.flag").exists(),
             "list imported project Python and ran a module side effect",

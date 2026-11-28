@@ -385,14 +385,14 @@ class DevKitApp:
         req = self.state.pending_requirement
         qs = req.get("questions", [])
         qi = req.get("q_index", 0)
-        title = req.get("title", "补充信息")
+        title = req.get("title", "Additional information")
         box_w = max(40, min(72, width - 2))
         lines = [f"{Color.cyan()}{Style.BOLD}Requirement ▸ {title}{Style.RESET}"
-                 f"    {Style.DIM}Tab 切题 · {qi + 1}/{len(qs)}{Style.RESET}"]
+                 f"    {Style.DIM}Tab next question · {qi + 1}/{len(qs)}{Style.RESET}"]
         for idx, q in enumerate(qs):
             active_q = idx == qi
             qmark = f"{Color.yellow()}▸{Style.RESET}" if active_q else " "
-            qtype = "多选" if q.get("multi") else "单选"
+            qtype = "Multiple choice" if q.get("multi") else "Single choice"
             lines.append(f" {qmark} Q{idx + 1} {q.get('q', '')}   {Style.DIM}[{qtype}]{Style.RESET}")
             opts = q.get("options", [])
             sel = q.get("selected", set())
@@ -411,7 +411,7 @@ class DevKitApp:
             typed = q.get("anything", "")
             ta_show = typed if typed else f"{Style.DIM}type anything…{Style.RESET}"
             lines.append(f"     {ta_cur}＋ {ta_show}")
-        lines.append(f"  {Style.DIM}Tab 切题 · ↑↓ 选项 · Space 选中 · Enter 编辑 type anything · Submit 提交 · Esc 暂停{Style.RESET}")
+        lines.append(f"  {Style.DIM}Tab next question · ↑↓ select · Space toggle · Enter type · Submit confirm · Esc pause{Style.RESET}")
         return physical_lines("\n".join(lines))
 
     def _handle_requirement_key(self, key) -> bool:
@@ -519,18 +519,18 @@ class DevKitApp:
             typed = self.editor.buffer if self.editor else ""
             lines = [
                 f"{Color.cyan()}{Style.BOLD}New {label}{Style.RESET}",
-                f"  {Style.DIM}输入新 {label} id（snake_case）：{Style.RESET}{typed}",
-                f"  {Style.DIM}Enter 创建 · Esc 取消{Style.RESET}",
+                f"  {Style.DIM}New {label} name (snake_case): {Style.RESET}{typed}",
+                f"  {Style.DIM}Enter create · Esc cancel{Style.RESET}",
             ]
             return physical_lines("\n".join(lines))
         # Conflict stage (id already exists): Open existing / Rename / Cancel.
         if kind == "object_new_conflict":
             object_id = picker.get("object_id", "")
             idx = picker.get("index", 0)
-            opts = [("Open existing", f"打开已存在的 {object_id}"),
-                    ("Rename", f"改用 {picker.get('renamed_id','')}"),
-                    ("Cancel", "保留现状")]
-            lines = [f"{Color.cyan()}{Style.BOLD}{object_id} 已存在{Style.RESET}"]
+            opts = [("Open existing", f"Open existing {object_id}"),
+                    ("Rename", f"Use {picker.get('renamed_id','')}"),
+                    ("Cancel", "Keep the current state")]
+            lines = [f"{Color.cyan()}{Style.BOLD}{object_id} already exists{Style.RESET}"]
             for pos, (lab, desc) in enumerate(opts):
                 marker = "●" if pos == idx else "○"
                 color = Color.green() if pos == idx else Style.DIM
@@ -643,8 +643,8 @@ class DevKitApp:
         if stage == "name":
             lines = [
                 f"{Color.cyan()}{Style.BOLD}Project name{Style.RESET}",
-                f"  {Style.DIM}输入项目名（snake-case 或 kebab-case）：{Style.RESET}{typed}",
-                f"  {Style.DIM}Enter 继续 · Esc 取消 · 输入 exit 退出{Style.RESET}",
+                f"  {Style.DIM}Project name (snake-case or kebab-case): {Style.RESET}{typed}",
+                f"  {Style.DIM}Enter continue · Esc cancel · Type exit to quit{Style.RESET}",
             ]
             return physical_lines("\n".join(lines))
         if stage == "template":
@@ -652,7 +652,7 @@ class DevKitApp:
                 ("minimal", "config + trismind/ + test/ + workspace/"),
                 ("full", "+ skills/ tools/ prompts/ knowledge/"),
                 ("empty", "config + trismind/"),
-                ("cancel", "取消创建并退出"),
+                ("cancel", "Cancel creation and exit"),
             ]
             index = int(pending.get("index", 1))
             index = max(0, min(index, len(opts) - 1))
@@ -661,14 +661,14 @@ class DevKitApp:
                 marker = "●" if i == index else "○"
                 color = Color.green() if i == index else Style.DIM
                 lines.append(f"  {color}{marker} {name:<10}{Style.RESET} {Style.DIM}{desc}{Style.RESET}")
-            lines.append(f"  {Style.DIM}↑↓ select · Enter confirm · 或直接输入 minimal/full/empty{Style.RESET}")
+            lines.append(f"  {Style.DIM}↑↓ select · Enter confirm · Or type minimal/full/empty{Style.RESET}")
             return physical_lines("\n".join(lines))
         if stage == "path":
             default_path = f"$(pwd)/{pending.get('name','<name>')}"
             lines = [
                 f"{Color.cyan()}{Style.BOLD}Project path{Style.RESET}",
-                f"  {Style.DIM}项目落盘目录（留空 = {default_path}）：{Style.RESET}{typed}",
-                f"  {Style.DIM}Enter 继续 · Esc 取消 · 输入 exit 退出{Style.RESET}",
+                f"  {Style.DIM}Project directory (empty = {default_path}): {Style.RESET}{typed}",
+                f"  {Style.DIM}Enter continue · Esc cancel · Type exit to quit{Style.RESET}",
             ]
             return physical_lines("\n".join(lines))
         if stage == "overwrite":
@@ -676,7 +676,7 @@ class DevKitApp:
             index = max(0, min(int(pending.get("index", 0)), len(options) - 1))
             lines = [
                 f"{Color.cyan()}{Style.BOLD}Project path is not empty{Style.RESET}",
-                f"  {Style.DIM}目标目录非空：{pending.get('path','')}{Style.RESET}",
+                f"  {Style.DIM}Target directory is not empty: {pending.get('path','')}{Style.RESET}",
             ]
             for pos, option in enumerate(options):
                 marker = "●" if pos == index else "○"
@@ -685,11 +685,11 @@ class DevKitApp:
             lines.append(f"  {Style.DIM}↑↓ select · Enter confirm · Esc cancel{Style.RESET}")
             return physical_lines("\n".join(lines))
         if stage == "open":
-            options = [("Open now", "进入当前项目"), ("Stay here", "留在项目层")]
+            options = [("Open now", "Open the project"), ("Stay here", "Stay in the project context")]
             index = max(0, min(int(pending.get("index", 0)), len(options) - 1))
             lines = [
                 f"{Color.cyan()}{Style.BOLD}Project created{Style.RESET}",
-                f"  {Style.DIM}项目已创建：{pending.get('name','')}{Style.RESET}",
+                f"  {Style.DIM}Project created: {pending.get('name','')}{Style.RESET}",
             ]
             for pos, (option, desc) in enumerate(options):
                 marker = "●" if pos == index else "○"
@@ -758,11 +758,11 @@ class DevKitApp:
             self.canonical.emit(migration)
 
         if not config_path.exists():
-            s.add(f"{Color.yellow()}⚠{Style.RESET} 当前目录不是 TrisMind 项目", navigable=False)
+            s.add(f"{Color.yellow()}⚠{Style.RESET} The current directory is not a TrisMind project", navigable=False)
             s.add(f"  {Style.DIM}{cwd}{Style.RESET}", navigable=False)
             s.add("", navigable=False)
-            s.add("  请在一个空目录运行 `trismind` 自动创建项目，", navigable=False)
-            s.add("  或进入包含 trismind/config.yaml 的已有项目目录。", navigable=False)
+            s.add("  Run `trismind` in an empty directory to create a project,", navigable=False)
+            s.add("  or open an existing directory containing trismind/config.yaml.", navigable=False)
             s.add("", navigable=False)
         else:
             for line in self._welcome_lines(cwd):
@@ -843,7 +843,7 @@ class DevKitApp:
         raw = raw.rstrip("\n")
         # doc 14：问卷面板激活时，"Submit" 提交，其它文本忽略（用面板键作答）
         if self.state.pending_requirement:
-            if raw.strip().lower() in ("submit", "提交"):
+            if raw.strip().lower() == "submit":
                 self.handler.resolve_requirement()
                 nav = self.stream.navigable_ops()
                 self.cursor_msg_idx = nav[-1] if nav else -1
@@ -1080,7 +1080,7 @@ class DevKitApp:
             exists = "✓" if os.path.exists(full) else "✗ not found"
             self.handler.msg(f"            @{r}  {Style.DIM}{exists}{Style.RESET}")
         self.handler.msg("")
-        self.handler.msg(f"{Style.DIM}Tip: 在 /run 中使用 @file 引用文件，如 /run @brief.pdf 整理{Style.RESET}")
+        self.handler.msg(f"{Style.DIM}Tip: use @file in /run to reference a file, for example /run @brief.pdf summarize{Style.RESET}")
         self.handler.msg("")
 
     def _dispatch_bang(self, raw: str):
@@ -1239,13 +1239,13 @@ class DevKitApp:
             self.handler.append_run_prompt(raw)
         elif self.state.run_state == "executing":
             self.handler.error("Run in progress",
-                               "当前步骤仍在执行中；请等待本轮完成后再输入下一轮 prompt",
+                               "The current step is still running; wait for it to finish before sending another request.",
                                [("/diff", "inspect partial changes"),
                                 ("/exit", "exit current run")])
         else:
-            self.handler.error("此处纯文本无效",
-                               "run 层里纯文本作为下一轮 prompt；其它层请输入命令（Tab 查看可用命令）",
-                               [("help", "查看当前层命令")])
+            self.handler.error("Plain text is not valid here",
+                               "Plain text is a follow-up request only in Run; use a command elsewhere (Tab shows available commands).",
+                               [("help", "Show commands in the current context")])
 
     # ================================================================
     # 完成信号（§13.6 / §19.3）
@@ -1298,25 +1298,25 @@ class DevKitApp:
 
         choice = choice.strip().upper()
         if choice not in ("K", "R", "D", "C", "E"):
-            self.handler.msg(f"{Color.red()}无效选项，请输入 K/R/D/C/E{Style.RESET}")
+            self.handler.msg(f"{Color.red()}Invalid choice; enter K/R/D/C/E{Style.RESET}")
             self.handler.msg("")
             return
         if choice == "K":
             summary = self.handler._write_plan_context_summary("interrupt_keep")
             self.handler.ok("Keep changes", [
-                "run 已终止，保留产物",
+                "Run stopped; artifacts were kept",
                 "partial_writes       reports/ai-coding-assistants.md data/pricing.csv evidence/sources.jsonl",
                 f"plan_context_summary  {summary_ref(summary)}"])
             self.state.run_state = "idle"
         elif choice == "R":
             summary = self.handler._write_plan_context_summary("interrupt_revert")
             self.handler.info("Revert changes")
-            self.handler.msg("            回滚本次 run 的文件改动...")
+            self.handler.msg("            Reverting file changes from this run...")
             self.handler.msg("")
             # 这里应该真实回滚（git restore / 删除 workspace 产物）
             # 原型简化：仅标记
             self.handler.ok("Reverted", [
-                "本次 run 的改动已撤销",
+                "Changes from this run were reverted",
                 f"plan_context_summary  {summary_ref(summary)}"])
             self.state.run_state = "idle"
         elif choice == "D":
@@ -2089,7 +2089,7 @@ class DevKitApp:
             self.cursor_msg_idx = self.search_matches[0]
             if not quiet:
                 self.handler.msg(
-                    f"{Style.DIM}/{pattern}  ({len(self.search_matches)} matches)  n/N 跳转{Style.RESET}")
+                    f"{Style.DIM}/{pattern}  ({len(self.search_matches)} matches)  n/N navigate{Style.RESET}")
         elif not quiet:
             self.handler.msg(f"{Style.DIM}/{pattern}  No matches{Style.RESET}")
 
@@ -2189,43 +2189,43 @@ class DevKitApp:
         tw = 60
         sep = f"{Color.gray()}{'─' * tw}{Style.RESET}"
         items = [
-            (f"{Color.cyan()}{Style.BOLD}NORMAL 模式键位{Style.RESET}", None),
+            (f"{Color.cyan()}{Style.BOLD}NORMAL mode keys{Style.RESET}", None),
             ("", None),
-            ("移动", [
-                ("j / ↓", "下一项（更新的 OP / plan 下一步）"),
-                ("k / ↑", "上一项（更旧的 OP / plan 上一步）"),
-                ("gg / G", "顶部 / 底部"),
+            ("Navigation", [
+                ("j / ↓", "Next item"),
+                ("k / ↑", "Previous item"),
+                ("gg / G", "Top / bottom"),
             ]),
-            ("展开折叠", [
-                ("Enter / o", "展开当前 OP（有 sections 时）"),
-                ("c", "折叠当前 OP"),
-                ("Esc", "折叠 + 回 INSERT"),
+            ("Expand and collapse", [
+                ("Enter / o", "Expand the current OP"),
+                ("c", "Collapse the current OP"),
+                ("Esc", "Collapse and return to INSERT"),
             ]),
             ("Editable plan", [
-                ("j / k", "选择计划步骤"),
-                ("e", "打开 Editor 修改 plan.yaml"),
-                ("Start execution", "确认计划后显示 s/c"),
-                ("s / c", "确认后单步执行 / 从当前步骤继续"),
+                ("j / k", "Select a plan step"),
+                ("e", "Open plan.yaml in the editor"),
+                ("Start execution", "Show s/c after plan confirmation"),
+                ("s / c", "Step / continue from the current step"),
             ]),
-            ("跳转", [
-                ("E", "下一个 ✗ 错误 OP（自动展开）"),
-                ("W", "下一个 ⚠ 警告 OP"),
-                ("T", "打开当前 OP 的 trace 引用"),
+            ("Jump", [
+                ("E", "Next error OP"),
+                ("W", "Next warning OP"),
+                ("T", "Open the current OP trace reference"),
             ]),
-            ("搜索", [
-                ("/pattern", "增量搜索 stream"),
-                ("n / N", "下 / 上一个匹配"),
+            ("Search", [
+                ("/pattern", "Incrementally search the stream"),
+                ("n / N", "Next / previous match"),
             ]),
-            ("ex 命令（: 前缀）", [
-                (":w <path>", "导出 trace 为 JSON"),
-                (":diff", "显示文件 diff"),
-                (":q", "回到 INSERT 模式"),
-                (":next-error", "= E 键"),
-                (":open-trace", "= T 键"),
+            ("Ex commands (: prefix)", [
+                (":w <path>", "Export the trace as JSON"),
+                (":diff", "Show the file diff"),
+                (":q", "Return to INSERT mode"),
+                (":next-error", "Same as E"),
+                (":open-trace", "Same as T"),
             ]),
-            ("其他", [
-                ("?", "显示本帮助"),
-                ("i / a", "回到 INSERT 模式"),
+            ("Other", [
+                ("?", "Show this help"),
+                ("i / a", "Return to INSERT mode"),
             ]),
         ]
         self.stream.add(sep, navigable=False)

@@ -1,4 +1,4 @@
-# 测试用例【待对齐后完善】
+# 测试用例
 
 项目测试用例位于 `test/<name>.test.yaml`，用于给 Agent 输入一段请求，并检查最终输出是否包含预期内容。测试文件描述“输入什么、检查什么”；运行、历史记录和删除由 Test CLI 管理。
 
@@ -51,7 +51,7 @@ expect_contains:
 
 ## 资源和运行环境
 
-当前测试格式验证项目最终输出，不在文件中直接指定 Ability、Node 或 Tool，也不定义 fixture 或 mock。运行时使用项目当前的 Config、Prompt、Policy 和全部有效资源；缺失引用会先由 `validate` 报告。
+当前测试格式验证项目最终输出，不在文件中直接指定 Ability、Node 或 Tool，也不定义 fixture 或 mock。运行时使用项目当前的 Config、Instructions、Policy 和全部有效资源；缺失引用会先由 `validate` 报告。
 
 运行记录保存在 `.trismind/test-results/`，不写回测试 YAML，不作为项目资源进入构建包。删除用例时会同时删除该用例的本地运行记录。
 

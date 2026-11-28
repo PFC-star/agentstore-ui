@@ -22,12 +22,12 @@ skills/collect/
 ```markdown
 ---
 name: collect
-description: 请说明这个 Skill 做什么，以及何时使用。
+description: Describe what this Skill does and when to use it.
 ---
 
 # collect
 
-请在这里编写执行步骤。
+Write the execution steps here.
 ```
 
 四个附属目录可以保持为空；只有实际需要时才添加文件。创建、列出和删除方式见 [Skill 命令](../cli/4-5-resource-commands.md#skill)。

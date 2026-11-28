@@ -21,7 +21,7 @@
 | [Tool](#tool) | `Tool ▸` | `tools/local/<name>/` |
 | [MCP](#mcp) | `MCP ▸` | `tools/mcp/<name>/` |
 | [Knowledge](#knowledge) | `Knowledge ▸` | `knowledge/` |
-| [Prompt](#prompt) | `Prompt ▸` | `prompts/` |
+| [Instructions](#instructions) | `Instructions ▸` | `instructions/` |
 | [Policy](#policy) | `Policy ▸` | `trismind/policy.yaml` |
 | [Config](#config) | `Config ▸` | `trismind/config.yaml` |
 
@@ -44,18 +44,18 @@
     generate_itinerary
     normal · dod
 
-  ↑↓ select · Ctrl+V preview · Ctrl+R rename · Ctrl+D delete · Type to search · Esc close
+  ↑↓ select · Enter details · Type to search · Esc close
 ```
 
-`↑` `↓` 选择条目，`Ctrl+V` 打开选中条目的详情页，`Ctrl+R` 打开重命名界面，`Ctrl+D` 删除，`Esc` 返回或关闭列表。详情页和重命名界面占用同一整页，`Esc` 返回列表。删除资源时，TrisMind 会同时清理其它配置中对它的引用，并把删除与引用修复作为一次完整操作：全部成功才写入，任一步失败则所有文件保持原样。
+`↑` `↓` 选择条目，`Enter` 打开选中条目的详情页，`Esc` 返回或关闭列表。详情页提供 `Rename` 和 `Delete`；重命名输入和删除确认在详情页的后续界面中完成。删除资源时，TrisMind 会同时清理其它配置中对它的引用，并把删除与引用修复作为一次完整操作：全部成功才写入，任一步失败则所有文件保持原样。名称不符合规则或已存在时，错误统一显示在当前名称输入框下方。
 
-打开资源文件可使用 [`ide <path>`](4-3-common-commands.md#打开文件)。
+打开资源文件可使用 [`ide <target>`](4-3-common-commands.md#打开文件)。
 
-## Ability【待对齐后完善】
+## Ability
 
 Ability 是 Agent 可以直接选择和调用的能力单位。
 
-每个 Ability 自己持有一组 Node，并用 `ability.yaml` 中的 `prompt` 说明如何选择和组织这些 Node；Manager Agent 不直接调用 Node。
+每个 Ability 自己持有一组 Node，并用 `ability.yaml` 中的 `instructions` 说明如何选择和组织这些 Node；Manager Agent 不直接调用 Node。
 
 ### 进入 Ability
 
@@ -100,18 +100,18 @@ created ability guide_review
 
 ### 列出 Ability
 
-`list` 打开整页列表，按名称排序列出项目中的全部 Ability。按 `Ctrl+V` 查看详情，显示描述、Node 和路径：
+`list` 打开整页列表，按名称排序列出项目中的全部 Ability。按 `Enter` 查看详情，显示描述、Node 和路径，并提供 `Rename` 和 `Delete`：
 
 ```text
   guide_planning
 
-    description  行程规划：收集需求并生成日程
+    description  Collect requirements and generate an itinerary.
     nodes        2
       collect_info
       generate_itinerary
     path         abilities/guide_planning/
 
-  Esc back to list
+  Ctrl+R rename · Ctrl+D delete · Esc back
 ```
 
 | 字段 | 含义 |
@@ -150,14 +150,14 @@ Ability(guide_planning) ▸ switch
 
 ### 删除 Ability
 
-删除是列表页动作。执行 `list` 打开 Ability 列表页，选中条目后按 `Ctrl+D`。确认界面显示 Ability 目录、包含的 Node 数量，以及需要同步移除引用的配置文件：
+删除从详情页发起。执行 `list` 打开 Ability 列表页，选中条目后按 `Enter`，再选择 `Delete`。确认界面显示 Ability 目录、包含的 Node 数量，以及需要同步移除引用的配置文件：
 
 ```text
   guide_planning
   path   abilities/guide_planning/
   nodes  2
 
-  同步更新
+  Will also update
     • trismind/config.yaml
 
   ● Cancel
@@ -177,7 +177,7 @@ Ability(guide_planning) ▸ exit
 project ▸
 ```
 
-## Node【待对齐后完善】
+## Node
 
 Node 是 Ability 内部的执行单元。每个 Node 只属于一个 Ability；不同 Ability 可以使用同一个 Node 名称，配置互不影响。
 
@@ -220,7 +220,7 @@ created node review
 
 ### 列出 Node
 
-`list` 打开整页列表，按名称排序列出当前 Ability 的全部 Node。按 `Ctrl+V` 查看详情：
+`list` 打开整页列表，按名称排序列出当前 Ability 的全部 Node。按 `Enter` 查看详情，并使用详情页中的 `Rename` 或 `Delete`：
 
 ```text
   collect_info
@@ -230,13 +230,13 @@ created node review
     dod           absent
     path          abilities/guide_planning/nodes/collect_info/
 
-  Esc back to list
+  Ctrl+R rename · Ctrl+D delete · Esc back
 ```
 
 | 字段 | 含义 |
 |---|---|
 | 标题行 | Node 的 name，只在本 Ability 内唯一 |
-| `entry` | 是否为显式入口 Node；未设置入口时，Ability 根据 `prompt` 和上下文选择首个 Node |
+| `entry` | 是否为显式入口 Node；未设置入口时，Ability 根据 `instructions` 和上下文选择首个 Node |
 | `requirements` | `node.yaml` 是否声明 `requirements` |
 | `dod` | `node.yaml` 是否声明 `dod` |
 | `path` | Node 目录 |
@@ -256,7 +256,7 @@ Node(generate_itinerary) ▸
 
 ### 删除 Node
 
-删除是 Node 列表页动作。执行 `list` 打开当前 Ability 的 Node 列表页，选中条目后按 `Ctrl+D`。确认界面显示 Node 目录，以及 `ability.yaml` 中需要移除的引用：
+删除从 Node 详情页发起。执行 `list` 打开当前 Ability 的 Node 列表页，选中条目后按 `Enter`，再选择 `Delete`。确认界面显示 Node 目录，以及 `ability.yaml` 中需要移除的引用：
 
 ```text
   review
@@ -322,7 +322,7 @@ created skill parse_intent
 
 ### 列出 Skill
 
-`list` 打开整页列表，按名称排序列出全部 Skill。按 `Ctrl+V` 查看各资源目录的文件数量：
+`list` 打开整页列表，按名称排序列出全部 Skill。按 `Enter` 查看各资源目录的文件数量，并使用详情页中的 `Rename` 或 `Delete`：
 
 ```text
   parse_intent
@@ -333,7 +333,7 @@ created skill parse_intent
     assets       none
     path         skills/parse_intent/
 
-  Esc back to list
+  Ctrl+R rename · Ctrl+D delete · Esc back
 ```
 
 | 字段 | 含义 |
@@ -346,7 +346,7 @@ created skill parse_intent
 
 ### 删除 Skill
 
-删除是列表页动作。执行 `list` 打开 Skill 列表页，选中条目后按 `Ctrl+D`。确认界面显示整个 `skills/<name>/` 目录，以及需要同步清理引用的 Node。
+删除从 Skill 详情页发起。执行 `list` 打开 Skill 列表页，选中条目后按 `Enter`，再选择 `Delete`。确认界面显示整个 `skills/<name>/` 目录，以及需要同步清理引用的 Node。
 
 确认后删除 Skill 目录，并从相关配置中移除该 Skill。资源删除和引用修复全部成功后才写入；失败时所有文件保持原样。列表自动刷新，仍停在 `Skill ▸`：
 
@@ -404,7 +404,7 @@ Tool 可以包含多个 Python 文件，但入口固定为 `tool.py`。CLI 不�
 
 ### 列出 Tool
 
-`list` 打开整页列表，显示本地 Tool 的入口文件和函数名。MCP 服务器在 `MCP ▸` 中执行 `list` 查看。按 `Ctrl+V` 查看详情：
+`list` 打开整页列表，显示本地 Tool 的入口文件和函数名。MCP 服务器在 `MCP ▸` 中执行 `list` 查看。按 `Enter` 查看详情，并使用详情页中的 `Rename` 或 `Delete`：
 
 ```text
   weather_query
@@ -415,14 +415,14 @@ Tool 可以包含多个 Python 文件，但入口固定为 `tool.py`。CLI 不�
     max_retries   0
     capabilities  none
 
-  Esc back to list
+  Ctrl+R rename · Ctrl+D delete · Esc back
 ```
 
 `list` 静态读取 `tool.py` 中的 `@tool` 装饰器，不执行 Tool，也不连接服务器。字段含义见[本地 Tool](../resources/tool-py.md)。MCP 服务器在 `MCP ▸` 的 `list` 中查看。
 
 ### 删除本地 Tool
 
-删除是 Tool 列表页动作。执行 `list` 打开列表页，选中本地 Tool 后按 `Ctrl+D`。只删除 `tools/local/<name>/`，不会触碰 `tools/mcp/`。
+删除从 Tool 详情页发起。执行 `list` 打开列表页，选中本地 Tool 后按 `Enter`，再选择 `Delete`。只删除 `tools/local/<name>/`，不会触碰 `tools/mcp/`。
 
 确认界面列出 Tool 目录，以及需要同步清理引用的 Node。确认后删除 Tool，并从相关 Node 配置中移除它的引用。全部修改成功后输出：
 
@@ -564,7 +564,7 @@ connected github
 
 ### 列出和查看
 
-`list` 打开整页列表，显示服务器名称与类型。按 `Ctrl+V` 查看地址或启动命令、连接状态、认证状态、已发现工具数和已启用工具数：
+`list` 打开整页列表，显示服务器名称与类型。按 `Enter` 查看地址或启动命令、连接状态、认证状态、已发现工具数和已启用工具数，并使用详情页中的 `Rename` 或 `Delete`：
 
 ```text
   github
@@ -576,7 +576,7 @@ connected github
     tools     3 tools
     enabled   0 tools
 
-  Esc back to list
+  Ctrl+R rename · Ctrl+D delete · Esc back
 ```
 
 | 字段 | 含义 |
@@ -593,7 +593,7 @@ connected github
 
 ### 删除 MCP 服务器
 
-删除是 MCP 列表页动作。执行 `list` 打开列表页，选中服务器后按 `Ctrl+D`。确认界面显示服务器目录，以及需要同步清理引用的 Node。确认后删除 `tools/mcp/<name>/`，并从 Node 的 `tools` 列表中移除服务器名及其提供的工具引用。
+删除从 MCP 详情页发起。执行 `list` 打开列表页，选中服务器后按 `Enter`，再选择 `Delete`。确认界面显示服务器目录，以及需要同步清理引用的 Node。确认后删除 `tools/mcp/<name>/`，并从 Node 的 `tools` 列表中移除服务器名及其提供的工具引用。
 
 全部修改成功后才写入；失败时服务器目录和引用文件保持原样。列表自动刷新，仍停在 `MCP ▸`。
 
@@ -669,7 +669,7 @@ Knowledge ▸ preview rust --query "ownership"
 
 ### 列出 Knowledge
 
-`list` 打开整页列表，显示知识库名称、文件数量和格式。按 `Ctrl+V` 查看源路径和最后修改时间：
+`list` 打开整页列表，显示知识库名称、文件数量和格式。按 `Enter` 查看源路径和最后修改时间，并使用详情页中的 `Rename` 或 `Delete`：
 
 ```text
   travel_guides
@@ -682,7 +682,7 @@ Knowledge ▸ preview rust --query "ownership"
     path       source/guides
     config     knowledge/travel_guides/retrieval.yaml
 
-  Esc back to list
+  Ctrl+R rename · Ctrl+D delete · Esc back
 ```
 
 | 字段 | 含义 |
@@ -716,7 +716,7 @@ Knowledge ▸ preview travel_guides --query "东京交通"
 
 ### 删除 Knowledge
 
-删除是 Knowledge 列表页动作。执行 `list` 打开列表页，选中条目后按 `Ctrl+D`。确认界面显示源路径、`knowledge/<name>/retrieval.yaml`，以及需要同步清理引用的 Node。
+删除从 Knowledge 详情页发起。执行 `list` 打开列表页，选中条目后按 `Enter`，再选择 `Delete`。确认界面显示源路径、`knowledge/<name>/retrieval.yaml`，以及需要同步清理引用的 Node。
 
 确认后删除该 Knowledge 目录并移除相关引用，**不会删除配置中 `sources[].path` 指向的源文件或目录**。所有修改成功后才写入；失败时文件保持原样。列表自动刷新，仍停在 `Knowledge ▸`。
 
@@ -729,58 +729,60 @@ Knowledge ▸ exit
 project ▸
 ```
 
-## Prompt
+## Instructions
 
-Prompt 管理 Manager Agent 使用的项目级提示文件 `prompts/system.md`。Ability 和 Node 的提示分别在各自 YAML 中维护。
+Instructions 管理 Manager Agent 使用的项目级指令文件 `instructions/system.md`。Ability 和 Node 的指令分别在各自 YAML 的 `instructions` 字段中维护。
 
-### 进入 Prompt
+### 进入 Instructions
 
-在 `project ▸` 输入 `prompt`，进入 `Prompt ▸`：
+在 `project ▸` 输入 `instructions`，进入 `Instructions ▸`：
 
 ```text
-project ▸ prompt
-Prompt ▸
+project ▸ instructions
+Instructions ▸
 ```
 
 进入后可以使用 `list`、`validate` 和 `exit`。
 
-### 列出 Prompt
+### 列出 Instructions
 
-`list` 显示 Prompt 名称、路径和文件大小：
+`list` 显示 Instructions 名称、路径和文件大小：
 
 ```text
-Prompt ▸ list
+Instructions ▸ list
 
     system
-      path  prompts/system.md
+      path  instructions/system.md
       size  2.1 KB
 
 ```
 
 | 字段 | 含义 |
 |---|---|
-| 标题行 | Prompt 名称 |
+| 标题行 | Instructions 名称 |
 | `path` | 文件位置 |
 | `size` | 文件大小 |
 
 `list` 只读取文件信息。
 
-### 编辑 Prompt
+### 编辑 Instructions
 
-Prompt 页面不新建或删除文件，编辑时用 `ide` 给出明确路径：
+Instructions 页面不新建或删除文件。输入 `ide instructions` 打开项目级指令；目标支持 `Tab` 补全，并显示在命令提示区：
 
 ```text
-Prompt ▸ ide prompts/system.md
+Instructions ▸ ide instructions
+opening  instructions/system.md
+opened   instructions
 ```
 
-编辑器打开后，提示符仍是 `Prompt ▸`。
+`opening` 和 `opened` 按顺序逐行显示。编辑器打开后，提示符仍是 `Instructions ▸`。
 
-### 退出 Prompt
+### 退出 Instructions
 
 `exit` 回到 `project ▸`：
 
 ```text
-Prompt ▸ exit
+Instructions ▸ exit
 project ▸
 ```
 

@@ -24,7 +24,7 @@ SCOPE_SKILL = "skill"
 SCOPE_TOOL = "tool"
 SCOPE_MCP = "mcp"
 SCOPE_KNOWLEDGE = "knowledge"
-SCOPE_PROMPT = "prompt"
+SCOPE_INSTRUCTIONS = "instructions"
 SCOPE_POLICY = "policy"
 SCOPE_CONFIG = "config"
 SCOPE_TEST = "test"
@@ -35,7 +35,7 @@ SCOPE_RUN = "run"
 
 RESOURCE_SCOPES = (
     SCOPE_ABILITY, SCOPE_NODE, SCOPE_SKILL, SCOPE_TOOL, SCOPE_MCP,
-    SCOPE_KNOWLEDGE, SCOPE_PROMPT, SCOPE_POLICY, SCOPE_CONFIG, SCOPE_TEST,
+    SCOPE_KNOWLEDGE, SCOPE_INSTRUCTIONS, SCOPE_POLICY, SCOPE_CONFIG, SCOPE_TEST,
 )
 
 GLOBAL_COMMANDS = frozenset({"help", "login", "logout", "workspace", "session", "ide", "exit"})
@@ -53,7 +53,7 @@ PROMPT_LABELS = {
     SCOPE_TOOL: "Tool",
     SCOPE_MCP: "MCP",
     SCOPE_KNOWLEDGE: "Knowledge",
-    SCOPE_PROMPT: "Prompt",
+    SCOPE_INSTRUCTIONS: "Instructions",
     SCOPE_POLICY: "Policy",
     SCOPE_CONFIG: "Config",
     SCOPE_TEST: "Test",
@@ -322,15 +322,15 @@ def _a(name: str, *, kind: str = "positional", required: bool = False,
 # devkit.commands.canonical.CanonicalCommands.
 CATALOG: list[CommandSpec] = [
     # ---- global -------------------------------------------------------
-    CommandSpec("help", (), "", "Show commands available at the current prompt",
+    CommandSpec("help", (), "", "Show commands available in the current context",
                 aliases=("?",), handler="help"),
     CommandSpec("login", (), "", "Log in to the developer center through the browser", handler="login"),
     CommandSpec("logout", (), "", "Log out the current account", handler="logout"),
     CommandSpec("workspace", (), "", "Enter workspace management", handler="enter_workspace"),
     CommandSpec("session", (), "", "Enter session management", handler="enter_session"),
-    CommandSpec("ide", (), "[file]",
-                "Open a project file in the configured IDE; without an argument enter IDE management",
-                args=(_a("file", completer="project_file"),),
+    CommandSpec("ide", (), "[target]",
+                "Open a resource in the configured IDE; without an argument enter IDE management",
+                args=(_a("target", completer="ide_target"),),
                 handler="ide"),
     CommandSpec("exit", (), "", "Leave the current context", handler="exit"),
 
@@ -340,16 +340,16 @@ CATALOG: list[CommandSpec] = [
                 args=(_a("target", completer="validate_target"),),
                 handler="validate"),
     CommandSpec("test", (), "", "Enter test case management", handler="enter_test"),
-    CommandSpec("build", (), "", "Validate, then build a manifest and package", handler="build"),
-    CommandSpec("submit", (), "[--bump <patch|minor|major>] [--version <x.y.z>] [--message <text>]",
+    CommandSpec("build", (), "", "Validate, then build a package", handler="build"),
+    CommandSpec("submit", (), "[--bump <patch|minor|major>] [--version <x.y.z>] [--note <text>]",
                 "Create a new version and submit it to the store",
                 args=(
                     _a("bump", kind="flag", choices=("patch", "minor", "major"), description="version bump"),
                     _a("version", kind="flag", description="explicit version"),
-                    _a("message", kind="flag", description="submission message"),
+                    _a("note", kind="flag", description="submission note"),
                 ),
                 handler="submit"),
-    CommandSpec("run", (), "[--session <id>] [--workspace <id>] [--plan <mode>] [--approval <mode>] [--capability <tier>] [--new] [prompt]",
+    CommandSpec("run", (), "[--session <id>] [--workspace <id>] [--plan <mode>] [--approval <mode>] [--capability <tier>] [--new] [request]",
                 "Start a run (runtime commands are defined in chapter 4.6)",
                 args=(
                     _a("session", kind="flag", completer="session"),
@@ -358,7 +358,7 @@ CATALOG: list[CommandSpec] = [
                     _a("approval", kind="flag", choices=("auto", "confirm", "all")),
                     _a("capability", kind="flag", choices=("basic", "advanced", "auto")),
                     _a("new", kind="flag", takes_value=False),
-                    _a("prompt", kind="rest"),
+                    _a("request", kind="rest"),
                 ),
                 handler="run"),
 
@@ -367,7 +367,7 @@ CATALOG: list[CommandSpec] = [
     CommandSpec("skill", (), "", "Manage project Skills", handler="enter_skill"),
     CommandSpec("tool", (), "", "Manage local Tools and MCP servers", handler="enter_tool"),
     CommandSpec("knowledge", (), "", "Manage Knowledge sources", handler="enter_knowledge"),
-    CommandSpec("prompt", (), "", "Inspect and validate the project Prompt", handler="enter_prompt"),
+    CommandSpec("instructions", (), "", "Inspect and validate project Instructions", handler="enter_instructions"),
     CommandSpec("policy", (), "", "Inspect and modify project Policy", handler="enter_policy"),
     CommandSpec("config", (), "", "Inspect and modify project Config", handler="enter_config"),
 
@@ -432,9 +432,9 @@ CATALOG: list[CommandSpec] = [
                 args=(_a("name", required=True, completer="knowledge"),
                       _a("query", kind="flag", description="search text")), handler="knowledge_preview"),
 
-    # ---- Prompt -------------------------------------------------------
-    CommandSpec("list", (SCOPE_PROMPT,), "", "List the project Prompt", handler="prompt_list"),
-    CommandSpec("validate", (SCOPE_PROMPT,), "[target]", "Validate the Prompt or a target",
+    # ---- Instructions -------------------------------------------------
+    CommandSpec("list", (SCOPE_INSTRUCTIONS,), "", "List project Instructions", handler="instructions_list"),
+    CommandSpec("validate", (SCOPE_INSTRUCTIONS,), "[target]", "Validate Instructions or a target",
                 args=(_a("target", completer="validate_target"),), handler="validate"),
 
     # ---- Policy -------------------------------------------------------
@@ -470,10 +470,10 @@ CATALOG: list[CommandSpec] = [
     CommandSpec("list", (SCOPE_WORKSPACE,), "", "List workspaces", handler="workspace_list"),
     CommandSpec("new", (SCOPE_WORKSPACE,), "", "Create a workspace",
                 handler="workspace_new"),
-    CommandSpec("snapshot", (SCOPE_WORKSPACE,), "<workspace> [message]",
+    CommandSpec("snapshot", (SCOPE_WORKSPACE,), "<workspace> [note]",
                 "Create a snapshot of a workspace",
                 args=(_a("workspace", required=True, completer="workspace"),
-                      _a("message")), handler="workspace_snapshot"),
+                      _a("note")), handler="workspace_snapshot"),
     CommandSpec("diff", (SCOPE_WORKSPACE,), "<workspace> [snapshot_a] [snapshot_b]",
                 "Compare snapshots or current workspace content",
                 args=(_a("workspace", required=True, completer="workspace"),
@@ -499,7 +499,7 @@ CATALOG: list[CommandSpec] = [
 # Make help/login/... valid everywhere by injecting scopes.
 ALL_SCOPE_KINDS = (
     SCOPE_PROJECT, SCOPE_ABILITY, SCOPE_NODE, SCOPE_SKILL, SCOPE_TOOL, SCOPE_MCP,
-    SCOPE_KNOWLEDGE, SCOPE_PROMPT, SCOPE_POLICY, SCOPE_CONFIG, SCOPE_TEST,
+    SCOPE_KNOWLEDGE, SCOPE_INSTRUCTIONS, SCOPE_POLICY, SCOPE_CONFIG, SCOPE_TEST,
     SCOPE_WORKSPACE, SCOPE_SESSION, SCOPE_IDE, SCOPE_RUN,
 )
 

@@ -1,4 +1,4 @@
-"""Build service: validate -> manifest -> package, with last-good semantics."""
+"""Build service: validate -> package, with last-good semantics."""
 
 from __future__ import annotations
 
@@ -34,7 +34,6 @@ class BuildArtifacts:
     counts: dict[str, int]
     manifest_text: str
     package_bytes: bytes
-    final_manifest: Path
     final_package: Path
     root: Path
     staging_dir: Optional[Path] = None
@@ -68,7 +67,7 @@ def _resource_counts(layout: ProjectLayout) -> dict[str, int]:
         "tools": len(layout.tool_names()),
         "mcp": len(layout.mcp_names()),
         "knowledge": len(layout.knowledge_names()),
-        "prompts": 1 if layout.prompt_path.is_file() else 0,
+        "instructions": 1 if layout.instructions_path.is_file() else 0,
         "tests": len(layout.test_case_ids()),
     }
 
@@ -138,7 +137,6 @@ def prepare_build(layout: ProjectLayout) -> BuildArtifacts:
                 archive.writestr(relative, data)
         package_bytes = package_path.read_bytes()
         manifest_bytes = manifest_text.encode("utf-8")
-        final_manifest = layout.builds_dir / "manifest.yaml"
         final_package = layout.builds_dir / f"{safe_name}-{version}.zip"
         # Verify the package can be read back before touching the last good build.
         verify = staging / "verify"
@@ -155,7 +153,6 @@ def prepare_build(layout: ProjectLayout) -> BuildArtifacts:
             counts=counts,
             manifest_text=manifest_text,
             package_bytes=package_bytes,
-            final_manifest=final_manifest,
             final_package=final_package,
             root=layout.root,
             staging_dir=staging,
@@ -167,19 +164,14 @@ def prepare_build(layout: ProjectLayout) -> BuildArtifacts:
 
 def promote_build(artifacts: BuildArtifacts) -> dict[str, Any]:
     """Replace the same-version artifacts only after a full successful build."""
-    final_dir = artifacts.final_manifest.parent
+    final_dir = artifacts.final_package.parent
     final_dir.mkdir(parents=True, exist_ok=True)
     tx = FileTransaction(artifacts.root)
-    # Write the package first and the manifest last: a crash between the two
-    # leaves the previous manifest rather than a manifest pointing at a
-    # half-replaced package.
     tx.write_bytes(artifacts.final_package, artifacts.package_bytes)
-    tx.write_text(artifacts.final_manifest, artifacts.manifest_text)
     tx.commit()
     if artifacts.staging_dir is not None:
         shutil.rmtree(artifacts.staging_dir, ignore_errors=True)
     return {
-        "manifest": str(artifacts.final_manifest),
         "package": str(artifacts.final_package),
         "package_size": len(artifacts.package_bytes),
         "version": artifacts.version,

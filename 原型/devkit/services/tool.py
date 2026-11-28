@@ -33,14 +33,14 @@ def _tool_py_template(name: str) -> str:
         "from typing import Any\n\nfrom devkit.decorators import tool\n\n\n"
         "@tool(\n"
         f'    name="{name}",\n'
-        '    description="请说明这个 Tool 做什么。",\n'
+        '    description="Describe what this Tool does.",\n'
         "    input_schema={\n        \"type\": \"object\",\n        \"properties\": {\n"
         "            \"query\": {\n                \"type\": \"string\",\n"
-        "                \"description\": \"请说明这个参数的含义。\",\n            },\n"
+        "                \"description\": \"Describe this parameter.\",\n            },\n"
         "        },\n        \"required\": [\"query\"],\n    },\n"
         "    output_schema={\n        \"type\": \"object\",\n        \"properties\": {\n"
         "            \"ok\": {\n                \"type\": \"boolean\",\n"
-        "                \"description\": \"是否成功完成调用。\",\n            },\n"
+        "                \"description\": \"Whether the call completed successfully.\",\n            },\n"
         "        },\n        \"required\": [\"ok\"],\n    },\n"
         "    capabilities=[],\n    timeout=\"30s\",\n    max_retries=0,\n)\n"
         "def run(query: str) -> dict[str, Any]:\n"

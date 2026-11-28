@@ -213,6 +213,56 @@ def status(layout: ProjectLayout, preferences: dict[str, str],
 # File resolution
 # ---------------------------------------------------------------------------
 
+def resource_targets(layout: ProjectLayout) -> list[tuple[str, str]]:
+    targets: list[tuple[str, str]] = [
+        ("config", "Open trismind/config.yaml"),
+        ("policy", "Open trismind/policy.yaml"),
+        ("instructions", "Open instructions/system.md"),
+    ]
+    for ability in layout.ability_ids():
+        targets.append((f"ability.{ability}", "Open this Ability's ability.yaml"))
+        for node in layout.node_ids(ability):
+            targets.append((f"ability.{ability}.node.{node}", "Open this Node's node.yaml"))
+    targets.extend((f"skill.{name}", "Open this Skill's SKILL.md") for name in layout.skill_names())
+    targets.extend((f"tool.{name}", "Open this Tool's tool.py") for name in layout.tool_names())
+    targets.extend((f"mcp.{name}", "Open this MCP server's config.yaml") for name in layout.mcp_names())
+    targets.extend((f"knowledge.{name}", "Open this Knowledge's retrieval.yaml") for name in layout.knowledge_names())
+    targets.extend((f"test.{name}", "Open this test case") for name in layout.test_case_ids())
+    return targets
+
+
+def resolve_target(layout: ProjectLayout, target: str) -> dict[str, Any]:
+    value = str(target or "").strip()
+    fixed = {
+        "config": layout.config_path,
+        "policy": layout.policy_path,
+        "instructions": layout.instructions_path,
+    }
+    path = fixed.get(value)
+    if path is None and value.startswith("ability.") and ".node." in value:
+        ability, node = value[len("ability."):].split(".node.", 1)
+        path = layout.node_yaml(ability, node)
+    elif path is None and value.startswith("ability."):
+        path = layout.ability_yaml(value[len("ability."):])
+    elif path is None and value.startswith("skill."):
+        path = layout.skill_md(value[len("skill."):])
+    elif path is None and value.startswith("tool."):
+        path = layout.tool_py(value[len("tool."):])
+    elif path is None and value.startswith("mcp."):
+        path = layout.mcp_config(value[len("mcp."):])
+    elif path is None and value.startswith("knowledge."):
+        path = layout.knowledge_retrieval(value[len("knowledge."):])
+    elif path is None and value.startswith("test."):
+        path = layout.test_case_path(value[len("test."):])
+    if path is None or not path.is_file():
+        available = ", ".join(item[0] for item in resource_targets(layout))
+        raise CommandError(
+            ErrorCode.NOT_FOUND,
+            f"unknown IDE target: {value or '(empty)'}",
+            remediation=[f"available: {available}"],
+        )
+    return {"target": value, "path": display_path(path, layout.root), "absolute": str(path)}
+
 def _inside(path: Path, root: Path) -> bool:
     return is_relative_to(path, root)
 

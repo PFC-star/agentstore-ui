@@ -171,6 +171,27 @@ class DocumentContractTests(unittest.TestCase):
         self.assertEqual(self.app.canonical.prompt_label(), "project")
         self.assertEqual(self.app.state.current_page, "Project")
 
+    def test_list_and_detail_shortcuts_match_documentation(self):
+        self.run_cmd("workspace")
+        self.new_workspace("workspace/guide", "guide")
+        self.run_cmd("list")
+        page = self.app.canonical.list_page
+        list_text = strip_ansi("\n".join(self.app.canonical.list_page_lines(100)))
+        self.assertIn("↑↓ select · Enter details · Type to search · Esc close", list_text)
+        self.app.canonical._list_page_key(le.KEY_ENTER)
+        self.assertEqual(page.mode, "detail")
+        detail_text = strip_ansi("\n".join(self.app.canonical.list_page_lines(100)))
+        self.assertIn("Ctrl+R rename · Ctrl+D delete · Esc back", detail_text)
+
+    def test_status_symbols_include_ansi_colors(self):
+        from devkit.style import Color, Style
+
+        self.app.canonical._emit_detail("✓ valid")
+        self.app.canonical._emit_detail("× invalid")
+        raw = "\n".join(message.text or "" for message in self.app.stream.messages)
+        self.assertIn(f"{Color.green()}✓ valid{Style.RESET}", raw)
+        self.assertIn(f"{Color.red()}× invalid{Style.RESET}", raw)
+
     def test_session_delete_requires_confirmation_and_escape_keeps_record(self):
         self.run_cmd("workspace")
         self.new_workspace("workspace/ws_a", "ws_a")
@@ -178,6 +199,7 @@ class DocumentContractTests(unittest.TestCase):
         self.run_cmd("session")
         self.new_session("demo")
         self.run_cmd("list")
+        self.app._handle_pending_picker_key(le.KEY_ENTER)
         self.app._handle_pending_picker_key(self.app.canonical.LIST_CTRL_D)
         page = self.app.canonical.list_page
         self.assertEqual(page.mode, "confirm")

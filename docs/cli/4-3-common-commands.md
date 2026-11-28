@@ -101,21 +101,18 @@ Workspace ▸
     draft
     1 week ago · 0 files · 0 B
 
-  ↑↓ select · Ctrl+V preview · Ctrl+R rename · Ctrl+D delete · Type to search · Esc close
+  ↑↓ select · Enter details · Type to search · Esc close
 ```
 
-| 按键                | 作用                                                     |
-| ------------------- | -------------------------------------------------------- |
-| `↑` `↓`             | 选择条目                                                 |
-| `Ctrl+V` 或 `Enter` | 打开选中条目的详情页，只显示这一条的信息；`Esc` 返回列表 |
-| `Ctrl+R`            | 打开重命名界面；名称重复时在同一界面提示并要求重新输入   |
-| `Ctrl+D`            | 删除选中的条目，先显示确认界面                           |
-| `Esc`               | 关闭列表页，回到原来的日志                               |
+| 按键 | 作用 |
+|---|---|
+| `↑` `↓` | 选择条目 |
+| `Enter` | 打开选中条目的详情页 |
+| `Esc` | 关闭列表页，回到原来的日志 |
 
 没有工作区时，列表页显示 `(none)`。命令只读取磁盘状态，不会修复、清理或重建任何内容。
 
-按 `Ctrl+V` 打开详情页，显示目录、创建和修改时间、文件统计、快照，以及绑定到它的会话。
-【快照回滚等逻辑移动到run下，与用户使用需求挂钩-并行与串行记录树】
+按 `Enter` 打开详情页，显示目录、创建和修改时间、文件统计、快照，以及绑定到它的会话。详情页底部提供 `Rename` 和 `Delete`；名称无效或重复时，错误显示在重命名输入框下方。
 ```text
   guide
 
@@ -124,17 +121,16 @@ Workspace ▸
     modified   2026-10-24 16:40
     files      18 files · 2.4 MB
     snapshots
-      id        created            message【改成note】
+      id        created            note
       snap_001  2026-10-24 09:15   initial
       snap_002  2026-10-24 13:30   before-refactor
       snap_003  2026-10-24 16:40   final-draft
-      【调研大文件追踪，diff工作区】
     sessions
       project                  name
       travel-guide-agent       tokyo_trip
       food-blog-agent          kyoto_trip
 
-  Esc back to list
+  Ctrl+R rename · Ctrl+D delete · Esc back
 ```
 
 每个字段的含义：
@@ -157,14 +153,14 @@ Workspace ▸
 Workspace ▸ snapshot guide before-refactor
 successfully created snap_004
   workspace guide
-  message   before-refactor
+  note      before-refactor
 ```
 
 命令的第一个参数是工作区名称，第二个参数是快照说明信息。说明信息必须填写，省略时会打开输入界面要求补充：
 
 ```text
 Workspace ▸ snapshot guide
-  快照说明 ▏
+  Snapshot note: ▏
 ```
 
 说明信息用于在快照列表和补全候选中区分不同版本，应写清这次快照对应的状态，例如 `before-refactor`、`final-draft`。说明信息为空时不能提交。
@@ -215,20 +211,20 @@ Workspace ▸ revert guide snap_002
 
 ### 删除工作区
 
-执行 [`list`](#列出工作区) 打开列表页，选中工作区后按 `Ctrl+D`。
+执行 [`list`](#列出工作区) 打开列表页，选中工作区后按 `Enter`，再在详情页选择 `Delete`。
 
 确认界面显示工作区目录和将被一并移除的会话：
 
 ```text
   guide · /Users/alice/agents/travel-guide/workspace/guide
 
-  将删除
-    • 工作区记录及其快照
+  Will delete
+    • Workspace record and snapshots
     • tokyo_trip
     • kyoto_trip
 
-  不会删除
-    • 上面显示的目录路径中的文件
+  Will keep
+    • All files in the workspace directory shown above
 
   ● Cancel
   ○ Delete
@@ -289,7 +285,7 @@ created tokyo_trip
 ```text
 Session ▸ new
   session name already exists: tokyo_trip
-  会话名称 ▏
+  Session name ▏
 ```
 
 工作区必须选择，选择器默认停在最近创建的工作区，仍需确认。整个过程中按 `Esc` 取消，不会留下会话记录。
@@ -300,16 +296,16 @@ Session ▸ new
 
 ### 列出会话
 
-`list` 打开整页列表，显示当前项目的全部会话名称和摘要。按 `Ctrl+V` 打开详情页，显示绑定的工作区、最后修改时间和最后一次输入。
+`list` 打开整页列表，显示当前项目的全部会话名称和摘要。按 `Enter` 打开详情页，显示绑定的工作区、最后修改时间和最后一次输入，并提供 `Rename` 和 `Delete`。
 
 ```text
   tokyo_trip
 
     workspace   guide · /Users/alice/agents/travel-guide/workspace/guide
     modified    2026-10-24 10:15
-    last        帮我排一次东京三日游
+    last        Plan a three-day trip to Tokyo.
 
-  Esc back to list
+  Ctrl+R rename · Ctrl+D delete · Esc back
 ```
 
 | 字段 | 含义 |
@@ -319,17 +315,18 @@ Session ▸ new
 | `modified` | 最后一次运行或修改的时间 |
 | `last` | 最后一条用户输入，便于回忆这个会话在做什么 |
 
-没有会话时显示 `(none)`。列表只读取会话记录，不读取工作区文件。`list` 同样打开整页列表，`Ctrl+V` 查看详情、`Ctrl+R` 重命名、`Ctrl+D` 删除、`Esc` 关闭。
+没有会话时显示 `(none)`。列表只读取会话记录，不读取工作区文件。`Enter` 打开详情，`Esc` 关闭当前界面。
 
 ### 删除会话
 
-执行 `list` 打开列表页，选中会话后按 `Ctrl+D`。
+执行 `list` 打开列表页，选中会话后按 `Enter`，再在详情页选择 `Delete`。
 
 ```text
   tokyo_trip
   workspace · guide · /Users/alice/agents/travel-guide/workspace/guide
 
-  只删除会话记录，不删除工作区和其中的文件。
+  Delete the session record only.
+  Keep the workspace and all workspace files.
 
   ● Cancel
   ○ Delete
@@ -352,10 +349,10 @@ project ▸
 
 使用时有两种方式：
 
-- **直接打开文件**：输入 `ide <file>`，TrisMind 用当前配置的编辑器打开这个文件，不进入编辑器管理位置。
+- **直接打开资源文件**：输入 `ide <target>`，使用资源层级名称定位文件，不输入文件系统路径。
 - **管理编辑器设置**：输入 `ide` 进入 `IDE ▸`，查看当前使用哪个编辑器，或重新选择。
 
-文件路径必须位于当前项目内，越出项目目录的路径会被拒绝。
+`target` 只能定位当前项目中已登记的资源或固定项目文件，因此不接受绝对路径、相对路径或 `..`。
 
 ### 进入编辑器管理
 
@@ -368,29 +365,38 @@ IDE ▸
 
 进入后可以使用 `status`、`config` 和 `exit`。离开时执行 [`exit`](#退出编辑器管理)。
 
-### 打开文件 【不用给路径，而是给出层级关系即可例如 ability.node】
+### 打开文件
 
-不需要进入编辑器管理，直接给出文件即可打开：
-
-```text
-project ▸ ide abilities/guide_planning/ability.yaml
-```
-
-`ide <file>` 接受三种写法：
-
-- **模糊查询**，例如 `abilit`。输入时就在输入框上方实时显示项目文件的相对路径候选，按 `Enter` 打开选中的文件。匹配多个文件时也可以在选择器中确认。
-- **项目内相对路径**，例如 `trismind/config.yaml`，从项目根目录开始计算。
-- **绝对路径**，按原地址使用。路径仍需位于项目内。
-
-模糊查询命中一个文件时直接打开；命中多个文件时，TrisMind 打开选择器列出相对路径，选择后打开对应文件：
+不需要进入编辑器管理，直接给出资源 target 即可打开：
 
 ```text
-  Select file
-  ● abilities/guide_planning/ability.yaml
-  ↑↓ select · Enter confirm · Esc cancel
+project ▸ ide ability.guide_planning
+opening ability.guide_planning
+  resolving resource
+  ✓ abilities/guide_planning/ability.yaml
+  opening Visual Studio Code
+  ✓ opened
 ```
 
-系统里没有可用的编辑器时，`ide <file>` 不报错，而是显示文件的绝对路径，提示手动打开。
+`ide <target>` 使用点号表示资源层级：
+
+- `config`：`trismind/config.yaml`
+- `policy`：`trismind/policy.yaml`
+- `instructions`：`instructions/system.md`
+- `ability.<ability>`：指定 Ability 的 `ability.yaml`
+- `ability.<ability>.node.<node>`：指定 Node 的 `node.yaml`
+- `skill.<name>`、`tool.<name>`、`mcp.<name>`、`knowledge.<name>` 和 `test.<name>`：对应资源的主文件
+
+输入 `ide` 后按 `Tab`，命令提示区显示第一层 target；输入层级前缀后再按 `Tab`，只显示该位置下实际存在的名称。按 `Enter` 把选中候选写入输入框，再次按 `Enter` 执行。候选始终显示在命令提示区，不另外打开文件选择器。
+
+```text
+project ▸ ide ability.guide_planning.node.
+  classify_intent   Open this Node's node.yaml
+  collect_info      Open this Node's node.yaml
+  review            Open this Node's node.yaml
+```
+
+资源不存在时，错误显示在命令输入框下方，并保留 target 以便修改。系统里没有可用编辑器时，渐进式输出解析到的绝对路径，再提示手动打开。
 
 ### 查看状态
 
@@ -436,7 +442,7 @@ IDE ▸ config
 
 只列出系统中已安装的编辑器。
 
-确认后，之后执行 `ide <file>` 都使用这个编辑器。这个选择只作用于当前项目，不修改项目源码，也不随项目提交。取消则保持原来的选择。
+确认后，之后执行 `ide <target>` 都使用这个编辑器。这个选择只作用于当前项目，不修改项目源码，也不随项目提交。取消则保持原来的选择。
 
 ### 退出编辑器管理
 
@@ -457,15 +463,15 @@ project ▸
 project ▸ help
 
     project ▸
-      help                                                Show commands available at the current prompt
+      help                                                Show commands available in the current context
       login                                               Log in to the developer center through the b…
       logout                                              Log out the current account
       workspace                                           Enter workspace management
       session                                             Enter session management
-      ide [file]                                          Open a project file in the configured IDE; w…
+      ide [target]                                        Open a resource file in the configured IDE; …
       exit                                                Leave the current context
       ability                                             Select or create an Ability
-      build                                               Validate, then build a manifest and package
+      build                                               Validate and create a package
       config                                              Inspect and modify project Config
       ...
 ```

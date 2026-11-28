@@ -61,7 +61,7 @@ env:
 | [`run`](#运行默认值) | mapping | 是 | 模板自动写入，按项目修改 | 默认 Ability、运行模式和运行限制 |
 | [`env`](#安全凭据) | mapping | 否 | 需要外部凭据时由您添加 | 从本机安全存储注入的环境变量 |
 
-`config.yaml` 只识别本页列出的顶层字段。自行添加 `region: jp` 等字段，不会让 Agent、Prompt 或运行环境自动读取或使用这个值。项目的行为规则应写在 Prompt、Ability、Node 或 Skill 中；Tool 和 MCP 使用的凭据应登记在 `env` 中。不要为其它信息自行创建新的 Config 顶层字段。
+`config.yaml` 只识别本页列出的顶层字段。自行添加 `region: jp` 等字段，不会让 Agent、Instructions 或运行环境自动读取或使用这个值。项目的行为规则应写在 Instructions、Ability、Node 或 Skill 中；Tool 和 MCP 使用的凭据应登记在 `env` 中。不要为其它信息自行创建新的 Config 顶层字段。
 
 ## 项目信息
 

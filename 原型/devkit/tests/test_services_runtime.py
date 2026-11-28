@@ -183,7 +183,7 @@ class WorkspaceServiceTests(ServiceTestBase):
         )
         self.assertEqual(first["id"], "snap_001")
         self.assertEqual(first["workspace"], ws_id)
-        self.assertEqual(first["message"], "first")
+        self.assertEqual(first["note"], "first")
 
         (path / "a.txt").write_text("l1\nl2\nl3\n", encoding="utf-8")
         (path / "b.txt").write_text("new\n", encoding="utf-8")

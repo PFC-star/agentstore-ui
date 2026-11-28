@@ -67,7 +67,7 @@ init
 | 模板 | 会生成 | 适用场景 |
 |---|---|---|
 | minimal | `trismind/` + 一个基础 Ability + `test/` + `workspace/` | 只要一个可调用的 Agent，不要额外 Skill、Tool 和 Knowledge |
-| full | minimal 全部 + `skills/`、`tools/`、`prompts/`、`knowledge/` | 标准 Agent Package，默认选这个 |
+| full | minimal 全部 + `skills/`、`tools/`、`instructions/`、`knowledge/` | 标准 Agent Package，默认选这个 |
 | empty | 仅 `trismind/config.yaml` 和 `trismind/policy.yaml` | 空壳，手写资源骨架 |
 
 确认模板后，DevKit 在当前目录生成骨架。
@@ -81,7 +81,7 @@ travel-guide/
 ├── trismind/
 │   ├── config.yaml             # 主配置，含 metadata（产品名片）
 │   └── policy.yaml             # 权限治理
-├── prompts/
+├── instructions/
 │   └── system.md               # Manager Agent 角色和行为
 ├── abilities/
 │   └── <ability-name>/
@@ -106,4 +106,4 @@ travel-guide/
 
 
 
-下一章 [3.2 设计 Agent](3-2-design-agent.md)：真正写 Ability、Node、Skill、Tool 和 Prompt 之前，先想清楚职责拆解。
+下一章 [3.2 设计 Agent](3-2-design-agent.md)：真正写 Ability、Node、Skill、Tool 和 Instructions 之前，先想清楚职责拆解。

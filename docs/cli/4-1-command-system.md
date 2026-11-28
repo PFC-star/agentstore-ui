@@ -34,7 +34,7 @@ project ▸
 | 会话管理 | [`session`](4-3-common-commands.md#会话管理) | 管理运行记录及其绑定的工作区 |
 | 编辑器管理 | [`ide`](4-3-common-commands.md#编辑器管理) | 选择外部编辑器，或打开项目文件 |
 | 项目生命周期 | [`validate`](4-4-project-commands.md#validate)、[`test`](4-4-project-commands.md#test待对齐后完善)、[`build`](4-4-project-commands.md#build)、[`submit`](4-4-project-commands.md#submit)、[`run`](4-4-project-commands.md#run) | 校验、测试、构建、提交和运行项目 |
-| 资源管理 | [`ability`](4-5-resource-commands.md#ability)、[`skill`](4-5-resource-commands.md#skill)、[`tool`](4-5-resource-commands.md#tool)、[`knowledge`](4-5-resource-commands.md#knowledge)、[`prompt`](4-5-resource-commands.md#prompt)、[`policy`](4-5-resource-commands.md#policy)、[`config`](4-5-resource-commands.md#config) | 创建和维护 Agent 使用的资源 |
+| 资源管理 | [`ability`](4-5-resource-commands.md#ability)、[`skill`](4-5-resource-commands.md#skill)、[`tool`](4-5-resource-commands.md#tool)、[`knowledge`](4-5-resource-commands.md#knowledge)、[`instructions`](4-5-resource-commands.md#instructions)、[`policy`](4-5-resource-commands.md#policy)、[`config`](4-5-resource-commands.md#config) | 创建和维护 Agent 使用的资源 |
 
 在任意位置都可以输入 [`help`](4-3-common-commands.md#help) 查看当前位置可用的命令，输入 [`exit`](4-3-common-commands.md#exit) 返回上一级。
 
@@ -45,21 +45,21 @@ project ▸
 TrisMind 的管理层级构成一棵树，子管理层级界面通过对应的入口命令进入：
 
 ```text
-project ▸                    项目
-├── Ability(name) ▸          能力，内部包含若干 Node
-│   └── Node(name) ▸         **节点**
-├── Skill ▸                  技能
-├── Tool ▸                   本地 Tool
-│   └── MCP ▸                MCP 服务器
-├── Knowledge ▸              知识库
-├── Prompt ▸                 调度ability的prompt
-├── Policy ▸                 权限策略
-├── Config ▸                 项目配置
-├── Test ▸                   测试用例
-├── Workspace ▸              工作区
-├── Session ▸                会话
-├── IDE ▸                    编辑器
-└── run ▸                    运行Agent
+project ▸                    Project
+├── Ability(name) ▸          Ability and its Nodes
+│   └── Node(name) ▸         Node
+├── Skill ▸                  Skills
+├── Tool ▸                   Local tools
+│   └── MCP ▸                MCP servers
+├── Knowledge ▸              Knowledge resources
+├── Instructions ▸           Manager Agent instructions
+├── Policy ▸                 Permission policy
+├── Config ▸                 Project configuration
+├── Test ▸                   Test cases
+├── Workspace ▸              Workspaces
+├── Session ▸                Sessions
+├── IDE ▸                    Editor settings
+└── run ▸                    Run the Agent
 ```
 
 各层级对应的操作如下：
@@ -73,7 +73,7 @@ project ▸                    项目
 | `Tool ▸` | 本地 Tool | 新建、列出、校验、删除、进入 MCP | [Tool](4-5-resource-commands.md#tool) |
 | `MCP ▸` | MCP 服务器 | 添加、连接、发现工具、校验、删除 | [MCP](4-5-resource-commands.md#mcp) |
 | `Knowledge ▸` | 知识库 | 添加、列出、校验、预览、删除 | [Knowledge](4-5-resource-commands.md#knowledge) |
-| `Prompt ▸` | 调度Agent的Prompt | 列出、校验 | [Prompt](4-5-resource-commands.md#prompt) |
+| `Instructions ▸` | Manager Agent 的项目级指令 | 列出、编辑、校验 | [Instructions](4-5-resource-commands.md#instructions) |
 | `Policy ▸` | 权限策略 | 查看、修改、校验 | [Policy](4-5-resource-commands.md#policy) |
 | `Config ▸` | 项目主配置 | 查看、修改、校验 | [Config](4-5-resource-commands.md#config) |
 | `Test ▸` | 测试用例 | 新建、列出、运行、校验、删除 | [Test](4-4-project-commands.md#test待对齐后完善) |
@@ -127,7 +127,7 @@ Ability 的名称在整个项目中唯一；Node 的名称只需要在自己所�
 
 ```text
 ─────────────────────────────────────────────────────────
-  help        显示当前可用命令
+  help        Show commands available in the current context
 ─────────────────────────────────────────────────────────
  project ▸ ▏he
 ```
@@ -152,14 +152,14 @@ Ability 的名称在整个项目中唯一；Node 的名称只需要在自己所�
 
 ```text
 ─────────────────────────────────────────────────────────
-  ability      校验全部 Ability
-  skill        校验全部 Skill
-  tool         校验本地 Tool 与 MCP
-  knowledge    校验全部 Knowledge
-  prompt       校验Prompt
-  policy       校验权限策略
-  config       校验项目配置
-  test         校验全部测试用例
+  ability      Validate all abilities
+  skill        Validate all skills
+  tool         Validate local tools and MCP servers
+  knowledge    Validate all knowledge resources
+  instructions Validate project instructions
+  policy       Validate the policy
+  config       Validate the project config
+  test         Validate all test cases
 ─────────────────────────────────────────────────────────
  project ▸ validate
 ```
@@ -172,7 +172,7 @@ project ▸validate skill
 
 参数填写完成后，再按 `Enter` 提交整条命令。
 
-文件路径同样支持 `Tab`。例如输入 `ide` 后按 `Tab`，提示区列出项目内可打开的文件；选中后路径写入输入框，按 `Enter` 用编辑器打开。
+资源目标同样支持 `Tab`。例如输入 `ide` 后按 `Tab`，提示区列出 `config`、`instructions`、`ability.<name>`、`ability.<name>.node.<name>` 等可打开目标；选中后目标写入输入框，按 `Enter` 用编辑器打开对应文件。
 
 空格键只输入空格，不打开参数提示，也不触发补全。提交说明、快照说明等自由文本没有候选，需要直接输入。
 

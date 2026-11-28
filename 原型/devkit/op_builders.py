@@ -81,7 +81,7 @@ def build_prompt_rendered(ts="09:42:00.158") -> OP:
     layers.leaf("L2 region", "region compliance                  0.2k tokens")
     layers.leaf("L3 enterprise", "org policy                         0.3k tokens")
     layers.leaf("L4 project", "not developer-editable             dynamic")
-    layers.leaf("L5 agent_system", "prompts/system.md                 1.2k tokens")
+    layers.leaf("L5 agent_system", "instructions/system.md            1.2k tokens")
     layers.leaf("L6 skill_context", "SKILL.md summaries                 dynamic")
     layers.leaf("L7 tool_context", "generated tool contracts           dynamic")
     vars_ = op.add_section("variables")
@@ -96,18 +96,18 @@ def build_prompt_rendered(ts="09:42:00.158") -> OP:
     return op
 
 
-def build_knowledge_retrieval(ts="09:42:00.347", query="AI 编程助手 竞品 定位 定价") -> OP:
+def build_knowledge_retrieval(ts="09:42:00.347", query="AI coding assistants competitors positioning pricing") -> OP:
     op = OP(op_type="knowledge_retrieval", symbol="✓", label="knowledge_retrieval",
             summary="top_k=8 hits=6", duration="189ms", timestamp=ts, op_id="event_03")
     op.add_section("query", f'"{query}"')
     op.add_section("index", "industry-overview (42 docs)")
     hits = op.add_section("hits", " (6)")
-    hits.leaf("doc_001", 'score=0.89  "Cursor 是 IDE-native..."')
-    hits.leaf("doc_008", 'score=0.84  "GitHub Copilot 生态..."')
-    hits.leaf("doc_015", 'score=0.81  "Claude Code 终端 REPL..."')
-    hits.leaf("doc_023", 'score=0.76  "定价对比：Cursor $20/mo..."')
-    hits.leaf("doc_031", 'score=0.72  "亮点：Cursor multi-edit..."')
-    hits.leaf("doc_037", 'score=0.68  "链接：cursor.com..."')
+    hits.leaf("doc_001", 'score=0.89  "Cursor is an IDE-native..."')
+    hits.leaf("doc_008", 'score=0.84  "GitHub Copilot ecosystem..."')
+    hits.leaf("doc_015", 'score=0.81  "Claude Code terminal REPL..."')
+    hits.leaf("doc_023", 'score=0.76  "Pricing comparison: Cursor $20/mo..."')
+    hits.leaf("doc_031", 'score=0.72  "Highlight: Cursor multi-edit..."')
+    hits.leaf("doc_037", 'score=0.68  "Link: cursor.com..."')
     op.add_section("filtered", "2 docs (score < 0.65)")
     op.add_section("retrieval_time", "189ms")
     return op
@@ -120,7 +120,7 @@ def build_skill_call(ts="09:42:02.450", name="research_planner", duration="1.8s"
             summary=name, duration=duration, timestamp=ts, op_id=f"skill_{name}",
             trace_ref=".trismind/runs/run_001/trace.jsonl#L42-L89")
     inputs = op.add_section("inputs")
-    inputs.leaf("industry", '"AI 编程助手"')
+    inputs.leaf("industry", '"AI coding assistants"')
     inputs.leaf("keywords", '["Cursor", "Copilot", "Claude Code"]')
     inputs.leaf("knowledge_hits", "[doc_001, doc_008, doc_015, ...]")
     op.add_section("prompt_injected", "skills/research_planner/SKILL.md")
@@ -520,7 +520,7 @@ def build_approval_required(ts="09:42:01.099", waiting=True) -> OP:
     op.add_section("effect", "network: github.com (write), repo: alice/market-research-agent")
     payload = op.add_section("payload_summary")
     payload.leaf("repo", "alice/market-research-agent")
-    payload.leaf("title", '"AI 编程助手竞品对照表"')
+    payload.leaf("title", '"AI coding assistants comparison"')
     payload.leaf("body", "from ws_001/reports/ai-coding-assistants.md, 3.4 KB")
     opts = op.add_section("options")
     opts.leaf("Allow once", "approve this one tool call")
@@ -547,9 +547,9 @@ def build_result_turn_completed(ts="09:42:29.900", failed=False, turn=1) -> OP:
                       if not failed else "final answer: stopped before external publish"]
     op.add_section("status", "failed" if failed else "succeeded")
     op.add_section("message", (
-        "已生成 AI coding assistants market research report，并写入 workspace/output/reports/ai-coding-assistants.md"
+        "Generated the AI coding assistants market research report at workspace/output/reports/ai-coding-assistants.md"
         if not failed else
-        "GitHub issue 未创建，外部写入被拒绝；本地产物未继续发布。"
+        "The GitHub issue was not created because external writes were denied; local artifacts were not published."
     ))
     op.add_section("tokens", "output=612 total=4,820" if not failed else "output=96 total=1,340")
     budget = op.add_section("budget")
@@ -626,7 +626,7 @@ def build_turn_completed(ts="09:42:30.580", turn=1, failed=False) -> OP:
                 trace_ref=".trismind/runs/run_001/trace.jsonl#L130")
         state = op.add_section("session_state")
         state.leaf("ctx", "31%")
-        state.leaf("total_cost", "$0.10 (session累计)")
+        state.leaf("total_cost", "$0.10 (session total)")
         state.leaf("approvals", "1 (tool.mcp.github.create_issue)")
         budget = op.add_section("budget")
         budget.leaf("token", "4,820 / 50,000")
@@ -643,9 +643,9 @@ def build_turn_completed(ts="09:42:30.580", turn=1, failed=False) -> OP:
         arts.leaf("data/pricing.csv", "0.7 KB")
         arts.leaf("evidence/sources.jsonl", "1.1 KB")
         suggested = op.add_section("suggested")
-        suggested.leaf("/artifacts", "查看本轮产物")
-        suggested.leaf("/diff", "查看本轮改动")
-        suggested.leaf("plain text", "继续输入下一轮 prompt")
+        suggested.leaf("/artifacts", "view files generated by this run")
+        suggested.leaf("/diff", "inspect changes from this run")
+        suggested.leaf("plain text", "continue with another instruction")
         op.add_section("trace_ref", op.trace_ref)
         _add_audit(op, actor="system", action="turn.complete",
                    resource=f"sess_001/turn_{turn}", result="completed")
@@ -682,7 +682,7 @@ def build_j1_run_trace(prompt: str = "") -> list:
     return [
         build_session_start(),
         build_prompt_rendered(),
-        build_knowledge_retrieval(query=prompt or "AI 编程助手 竞品"),
+        build_knowledge_retrieval(query=prompt or "AI coding assistants competitors"),
         # research_planner skill 开始（调用 6 个 tool）
         build_skill_call(ts="09:42:02.450", name="research_planner", duration="1.8s"),
         # skill 内部调用的 tool（外层独立 OP）

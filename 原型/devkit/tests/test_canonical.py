@@ -107,8 +107,8 @@ class RegistryTests(unittest.TestCase):
     def test_parser_quotes_flags_and_choices(self):
         registry = CommandRegistry()
         spec_ = registry.find("submit", "project")
-        parsed = parse(spec_, tokenize('--message "two words" --bump minor'))
-        self.assertEqual(parsed.get("message"), "two words")
+        parsed = parse(spec_, tokenize('--note "two words" --bump minor'))
+        self.assertEqual(parsed.get("note"), "two words")
         self.assertEqual(parsed.get("bump"), "minor")
         with self.assertRaises(Exception):
             parse(spec_, tokenize("--bump enormous"))
@@ -151,7 +151,7 @@ class ProjectTemplateTests(unittest.TestCase):
                 "trismind/config.yaml", "trismind/policy.yaml",
                 "abilities/general/ability.yaml",
                 "abilities/general/nodes/respond/node.yaml",
-                "prompts/system.md", "test/basic.test.yaml",
+                "instructions/system.md", "test/basic.test.yaml",
                 "skills", "tools/local", "tools/mcp", "knowledge", "workspace",
             }
             for rel in expected:
@@ -284,11 +284,12 @@ class CommandFlowTests(CanonicalHarness):
         self.assertTrue((self.project / "abilities/general/nodes/review/node.yaml").is_file())
         result = self.run_cmd("validate")
         self.assertTrue(result.ok, result.details)
-        # Deleting is a list-page action now (Ctrl+D on the selected row).
+        # Deleting is available from the selected item's detail page.
         self.run_cmd("list")
         page = self.app.canonical.list_page
         names = [item["name"] for item in page.filtered]
         page.index = names.index("review")
+        self.key(le.KEY_ENTER)
         self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
         self.assertEqual(self.app.canonical.prompt_label(), "Ability(general)")
@@ -305,6 +306,7 @@ class CommandFlowTests(CanonicalHarness):
         self.assertTrue(self.run_cmd("validate").ok)
         self.run_cmd("list")
         skill_page = self.app.canonical.list_page
+        self.key(le.KEY_ENTER)
         self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
         self.assertFalse((self.project / "skills/alpha").exists())
@@ -313,7 +315,10 @@ class CommandFlowTests(CanonicalHarness):
         self.run_cmd("exit")
         self.run_cmd("tool")
         invalid = self.run_cmd("new bad-name")
-        self.assertFalse(invalid.ok)
+        self.assertTrue(invalid.ok)
+        self.assertEqual(self.app.canonical.panel.buffer, "bad-name")
+        self.assertTrue(self.app.canonical.panel.error)
+        self.key(le.KEY_ESC)
         keyword = self.run_cmd("new class")
         self.assertTrue(keyword.ok, keyword.details)
         self.assertTrue((self.project / "tools/local/class/tool.py").is_file())
@@ -322,6 +327,7 @@ class CommandFlowTests(CanonicalHarness):
         self.assertTrue(self.run_cmd("validate").ok)
         self.run_cmd("list")
         tool_page = self.app.canonical.list_page
+        self.key(le.KEY_ENTER)
         self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
         self.assertFalse((self.project / "tools/local/beta").exists())
@@ -346,6 +352,7 @@ class CommandFlowTests(CanonicalHarness):
         self.assertTrue(any("guide.md" in line for line in preview.details))
         self.run_cmd("list")
         page = self.app.canonical.list_page
+        self.key(le.KEY_ENTER)
         self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
         self.assertNotIn("guides", [item["name"] for item in page.filtered])
@@ -399,6 +406,7 @@ class CommandFlowTests(CanonicalHarness):
         page = self.app.canonical.list_page
         names = [item["name"] for item in page.filtered]
         page.index = names.index("fail")
+        self.key(le.KEY_ENTER)
         self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
         self.assertNotIn("fail", [item["name"] for item in page.filtered])
@@ -425,6 +433,7 @@ class CommandFlowTests(CanonicalHarness):
         record = self.app.state.workspaces["ws_001"]
         self.assertEqual([s["id"] for s in record["snapshots"]], ["snap_001"])
         self.run_cmd("list")
+        self.key(le.KEY_ENTER)
         self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
         self.app.canonical.list_page = None
@@ -447,6 +456,7 @@ class CommandFlowTests(CanonicalHarness):
         self.app.state.current_session = "sess_001"
         self.app.state.run_state = "executing"
         self.run_cmd("list")
+        self.key(le.KEY_ENTER)
         self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
         self.assertIn("sess_001", self.app.state.sessions)
@@ -461,10 +471,8 @@ class CommandFlowTests(CanonicalHarness):
         successful = self.run_cmd("build")
         self.assertTrue(successful.ok, successful.details)
         package = Path(successful.data["package"])
-        manifest = Path(successful.data["manifest"])
         before = (self.project / "trismind/config.yaml").read_bytes()
         before_package = package.read_bytes()
-        before_manifest = manifest.read_bytes()
         before_records = sorted((self.project / ".trismind/submissions").glob("*.json"))
         with mock.patch.dict(os.environ, {"TRISMIND_STORE_SIMULATE": "fail"}):
             result = self.run_cmd("submit --bump minor")
@@ -472,17 +480,15 @@ class CommandFlowTests(CanonicalHarness):
         after = (self.project / "trismind/config.yaml").read_bytes()
         self.assertEqual(before, after)
         self.assertEqual(package.read_bytes(), before_package)
-        self.assertEqual(manifest.read_bytes(), before_manifest)
         self.assertEqual(
             sorted((self.project / ".trismind/submissions").glob("*.json")),
             before_records,
         )
 
-    def test_build_creates_manifest_and_package(self):
+    def test_build_creates_package_with_embedded_metadata(self):
         result = self.run_cmd("build")
         self.assertTrue(result.ok, result.details)
-        manifest = Path(result.data.get("manifest", "")) if result.data else None
-        self.assertIsNotNone(manifest)
+        self.assertTrue(Path(result.data["package"]).is_file())
 
     def test_workspace_nonempty_keeps_files_after_confirmation(self):
         target = self.project / "existing"
@@ -528,6 +534,7 @@ class CommandFlowTests(CanonicalHarness):
         self.run_cmd("list")
         page = self.app.canonical.list_page
         page.index = [item["name"] for item in page.filtered].index("srv")
+        self.key(le.KEY_ENTER)
         self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
         self.assertNotIn("srv", [item["name"] for item in page.filtered])
@@ -617,12 +624,10 @@ class DispatchTests(CanonicalHarness):
         self.app.state.online = True
         config_path = self.project / "trismind/config.yaml"
         before_config = config_path.read_bytes()
-        result = self.run_cmd("submit --version 1.2.3 --message release")
+        result = self.run_cmd("submit --version 1.2.3 --note release")
         self.assertTrue(result.ok, result.details)
         self.assertEqual(config_path.read_bytes(), before_config)
         self.assertNotIn("version", load_yaml(config_path)["metadata"])
-        manifest = load_yaml(Path(result.data["manifest"]))
-        self.assertEqual(manifest["project"]["version"], "1.2.3")
         with zipfile.ZipFile(result.data["package"]) as archive:
             import yaml
             packaged = yaml.safe_load(archive.read("manifest.yaml").decode("utf-8"))
@@ -643,9 +648,7 @@ class DispatchTests(CanonicalHarness):
     def test_build_failure_preserves_last_good_artifacts(self):
         first = self.run_cmd("build")
         package = Path(first.data["package"])
-        manifest = Path(first.data["manifest"])
         before_package = package.read_bytes()
-        before_manifest = manifest.read_bytes()
         ability = self.project / "abilities/general/ability.yaml"
         data = load_yaml(ability)
         data.pop("description", None)
@@ -654,7 +657,6 @@ class DispatchTests(CanonicalHarness):
         result = self.run_cmd("build")
         self.assertFalse(result.ok)
         self.assertEqual(package.read_bytes(), before_package)
-        self.assertEqual(manifest.read_bytes(), before_manifest)
 
     def test_submit_rejects_mutually_exclusive_version_flags(self):
         self.app.state.logged_in = True
@@ -723,11 +725,11 @@ class DispatchTests(CanonicalHarness):
         self.assertFalse(result.ok)
         self.assertEqual(result.code, "invalid_input")
 
-    def test_build_writes_documented_manifest_location(self):
+    def test_build_writes_only_the_documented_package(self):
         result = self.run_cmd("build")
         self.assertTrue(result.ok, result.details)
-        self.assertEqual(Path(result.data["manifest"]).name, "manifest.yaml")
-        self.assertEqual(Path(result.data["manifest"]).parent.name, "builds")
+        self.assertEqual(Path(result.data["package"]).parent.name, "builds")
+        self.assertFalse((Path(result.data["package"]).parent / "manifest.yaml").exists())
 
     def test_malformed_yaml_reports_invalid_syntax(self):
         node = self.project / "abilities/general/nodes/respond/node.yaml"
@@ -958,6 +960,7 @@ class DispatchTests(CanonicalHarness):
             self.assertTrue(self.run_cmd("validate").ok)
             preview = self.run_cmd("preview rust --query ownership")
             self.assertTrue(any("guide.md" in line for line in preview.details))
+            self.key(le.KEY_ENTER)
             self.key(self.app.canonical.LIST_CTRL_D)
             self.confirm()
             self.app.canonical.list_page = None
@@ -1001,7 +1004,7 @@ class DispatchTests(CanonicalHarness):
         self.run_cmd("list")
         page = self.app.canonical.list_page
         self.assertEqual([item["name"] for item in page.filtered], ["ws_a"])
-        self.key(self.app.canonical.LIST_CTRL_V)
+        self.key(le.KEY_ENTER)
         self.assertEqual(page.mode, "detail")
         text = "\n".join(page.detail_lines)
         for token in ("path", "created", "modified", "files", "snapshots", "sessions"):
@@ -1016,7 +1019,7 @@ class DispatchTests(CanonicalHarness):
         self.run_cmd("list")
         page = self.app.canonical.list_page
         self.assertEqual([item["name"] for item in page.filtered], ["demo"])
-        self.key(self.app.canonical.LIST_CTRL_V)
+        self.key(le.KEY_ENTER)
         self.assertIn("workspace", "\n".join(page.detail_lines))
         self.key(le.KEY_ESC)
         self.app.canonical.list_page = None
@@ -1177,10 +1180,10 @@ class NewContractTests(CanonicalHarness):
         self.assertIn("required", panel.error.lower())
         self.key(le.KEY_ESC)
 
-    def test_ide_completion_is_live_and_fuzzy(self):
+    def test_ide_completion_uses_resource_targets(self):
         expected = {
-            "ide general": "abilities/general/ability.yaml",
-            "ide abilit": "abilities/general/ability.yaml",
+            "ide ability.general": "ability.general",
+            "ide ability.": "ability.general",
         }
         for query, path in expected.items():
             values = [item.text for item in self.app.canonical.complete(query)]
@@ -1250,11 +1253,11 @@ class NewContractTests(CanonicalHarness):
         self.assertTrue(result.ok, result.details)
         self.assertTrue(any(line.strip().startswith("tests") for line in result.details))
 
-    def test_submit_uses_message_and_preflight_checks(self):
+    def test_submit_uses_note_and_preflight_checks(self):
         self.app.state.logged_in = True
         self.app.state.account = "dev@example.com"
         self.app.state.online = True
-        result = self.run_cmd('submit --version 1.2.3 --message "增加行程审核"')
+        result = self.run_cmd('submit --version 1.2.3 --note "Add itinerary review"')
         self.assertTrue(result.ok, result.details)
         text = "\n".join(result.details)
         for label in ("login and network", "version"):
@@ -1265,18 +1268,11 @@ class NewContractTests(CanonicalHarness):
         import json as _json
         record = _json.loads(next((self.project / ".trismind/submissions").glob("*.json")).read_text(
             encoding="utf-8"))
-        self.assertEqual(record["note"], "增加行程审核")
+        self.assertEqual(record["note"], "Add itinerary review")
 
-    def test_ide_fuzzy_search_opens_file_selector(self):
-        live = [item.text for item in self.app.canonical.complete("ide abilit")]
-        self.assertIn("abilities/general/ability.yaml", live)
-        result = self.run_cmd("ide abilit")
-        self.assertTrue(result.ok, result.details)
-        panel = self.app.canonical.panel
-        self.assertIsNotNone(panel)
-        self.assertEqual(panel.title, "Select file")
-        labels = [option[0] for option in panel.options]
-        self.assertIn("abilities/general/ability.yaml", labels)
+    def test_ide_resource_target_completion(self):
+        live = [item.text for item in self.app.canonical.complete("ide ability.")]
+        self.assertIn("ability.general", live)
 
     def test_list_page_search_preview_rename_delete(self):
         self.run_cmd("workspace")
@@ -1288,12 +1284,10 @@ class NewContractTests(CanonicalHarness):
             page.index = 0
             self.key(char)
         self.assertEqual([item["name"] for item in page.filtered], ["guide"])
-        self.key(self.app.canonical.LIST_CTRL_V)
+        self.key(le.KEY_ENTER)
         self.assertEqual(page.mode, "detail")
         self.assertEqual(page.selected["name"], "guide")
         self.assertIn("path", "\n".join(page.detail_lines))
-        self.key(le.KEY_ESC)
-        self.assertEqual(page.mode, "list")
         self.key(self.app.canonical.LIST_CTRL_R)
         self.assertEqual(page.mode, "rename")
         self.assertIsNone(self.app.canonical.panel)
@@ -1308,6 +1302,7 @@ class NewContractTests(CanonicalHarness):
         self.key("x")
         self.key(le.KEY_BACKSPACE)
         self.assertEqual(page.query, "")
+        self.key(le.KEY_ENTER)
         self.key(self.app.canonical.LIST_CTRL_D)
         self.assertEqual(page.mode, "confirm")
         self.confirm()

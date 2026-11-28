@@ -2,7 +2,7 @@
 
 本文只保留尚未完成对齐的事项。已在资源文档、CLI、canonical 原型和旅游 Demo 中完成对齐的条目已删除。
 
-`Ability`、`Node` 和 `Test` 文档按要求继续保留“待对齐后完善”标题，但已完成的字段和文件结构不再列为冲突。
+Ability、Node 和 Test 文档已经按当前目标结构书写，不再保留编辑阶段标题。原型尚未实现的新交互统一记录在 [`docs/TODO.md`](../TODO.md)。
 
 ## 1. 遗留命令实现仍与文档冲突
 
@@ -11,10 +11,10 @@
 canonical 命令层、资源文档和 Demo 已使用新协议，但 `原型/devkit/commands/handlers.py`、部分旧 runtime 测试和 `core/migrate.py` 仍包含：
 
 - Workflow 资源与 `trismind/generated/workflows/`；
-- `ability.md`、`prompt.md`、`requirements.md` 和 `dod.md`；
+- `ability.md`、旧版项目级指令文件、`requirements.md` 和 `dod.md`；
 - `tool.yaml`、`retryable` 和旧 Tool 模板；
 - `capability_permissions`、`auto_permissions`、`host_controls` 和 `per_capability`；
-- Prompt 变量渲染、项目级 `requirements.md` 和旧 Knowledge 复制流程。
+- 旧版指令变量渲染、项目级 `requirements.md` 和旧 Knowledge 复制流程。
 - `core/layout.py` 仍保留 `ability.md`、Tool README 和平铺 `tools/mcp/<name>.yaml` 的旧路径访问器；
 - MCP 服务仍接受旧的工具 mapping 写法，与当前只文档化 list 写法不一致。
 
@@ -47,7 +47,7 @@ canonical 已能创建和校验 `default`、`capabilities`、`network`，但运�
 
 ## 5. Test 没有真实执行 Agent
 
-**对齐基准：以 [Test CLI](../cli/4-4-project-commands.md#test待对齐后完善) 的最终行为为准。**
+**对齐基准：以 [Test CLI](../cli/4-4-project-commands.md#test) 的最终行为为准。**
 
 Test schema、列表、记录和 `expect_contains` 已对齐，但 `PrototypeRuntime` 只生成固定响应，不会真实执行 Manager Agent、Ability、Node、Tool 或 Knowledge。Demo Test 通过不能证明这些资源已被正确消费。
 

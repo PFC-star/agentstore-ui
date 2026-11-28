@@ -304,7 +304,7 @@ def list_workspaces(layout: ProjectLayout, workspaces: Store,
             {
                 "id": str(snap.get("id", "")),
                 "created": str(snap.get("time") or snap.get("created_at") or ""),
-                "message": str(snap.get("message") or ""),
+                "note": str(snap.get("note", snap.get("message")) or ""),
             }
             for snap in _snapshots(record)
         ]
@@ -510,7 +510,7 @@ def rename_workspace(layout: ProjectLayout, workspaces: Store, save: Save,
 # ---------------------------------------------------------------------------
 
 def snapshot(layout: ProjectLayout, workspaces: Store, save: Save,
-             ws_id: str, message: str) -> dict[str, Any]:
+             ws_id: str, note: str) -> dict[str, Any]:
     """Commit the workspace's current contents and record a stable snapshot id."""
     ws_id = resolve_key(workspaces, ws_id)
     record = workspaces[ws_id]
@@ -523,11 +523,11 @@ def snapshot(layout: ProjectLayout, workspaces: Store, save: Save,
         )
 
     snap_id = _next_snapshot_id(record)
-    commit = _git_commit(path, message or snap_id)
+    commit = _git_commit(path, note or snap_id)
     snap = {
         "id": snap_id,
         "time": time.strftime(_TIME_FORMAT),
-        "message": message or "",
+        "note": note or "",
         "commit": commit,
     }
 
@@ -543,7 +543,7 @@ def snapshot(layout: ProjectLayout, workspaces: Store, save: Save,
         "id": snap_id,
         "workspace": ws_id,
         "workspace_name": str(record.get("name") or ws_id),
-        "message": message or "",
+        "note": note or "",
     }
 
 
@@ -700,9 +700,9 @@ def impact_revert(layout: ProjectLayout, workspaces: Store,
         "snapshot": {
             "id": str(snap.get("id", "")),
             "time": str(snap.get("time") or ""),
-            "message": str(snap.get("message") or ""),
+            "note": str(snap.get("note", snap.get("message")) or ""),
         },
-        "message": str(snap.get("message") or ""),
+        "note": str(snap.get("note", snap.get("message")) or ""),
         "dirty_files": _dirty_file_count(path),
         # ``removed_snapshots`` is a list of ids so confirmation text can join
         # it directly; the richer objects live alongside it.
@@ -713,7 +713,7 @@ def impact_revert(layout: ProjectLayout, workspaces: Store,
             {
                 "id": str(item.get("id", "")),
                 "time": str(item.get("time") or ""),
-                "message": str(item.get("message") or ""),
+                "note": str(item.get("note", item.get("message")) or ""),
             }
             for item in later
         ],
