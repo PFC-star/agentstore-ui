@@ -19,32 +19,36 @@ from devkit.services import policy as policy_service
 
 def _config_document() -> dict:
     return {
-        "version": 1,
         "metadata": {
-            "name": "demo-agent",
+            "name": "demo_agent",
             "display_name": "Demo Agent",
             "description": "A test agent",
-            "version": "1.0.0",
         },
-        "variables": {
-            "enabled": True,
-            "count": 2,
-            "ratio": 1.5,
-            "tags": ["a", "b"],
-            "limits": {"max": 5},
-            "label": "hello",
+        "model_tiers": {
+            "fast": {"provider": "anthropic", "model": "fast", "max_output_tokens": 1000},
+            "normal": {"provider": "anthropic", "model": "normal", "max_output_tokens": 2000},
+            "advanced": {"provider": "anthropic", "model": "advanced", "max_output_tokens": 4000},
         },
-        "run": {"default_plan_control": "none"},
+        "main_agent": {"model": {"provider": "anthropic", "model": "advanced"}},
+        "run": {
+            "default_ability": "main",
+            "default_plan_control": "none",
+            "default_workspace_mode": "versioned",
+            "default_capability_tier": "normal",
+            "limits": {"max_duration": "30m", "max_tool_calls": 50},
+        },
+        "env": {"GITHUB_TOKEN": "${local_secure_store:GITHUB_TOKEN}"},
     }
 
 
 def _policy_document() -> dict:
     return {
-        "version": 1,
-        "permissions": {
-            "web": {"read": "ask", "write": "deny"},
-            "tools": {"default_control": "ask"},
+        "default": "user_confirm",
+        "capabilities": {
+            "web.read": "user_confirm",
+            "workspace.write": "deny",
         },
+        "network": {"default": "deny", "allow_hosts": [], "deny_hosts": ["localhost"]},
     }
 
 
@@ -54,6 +58,8 @@ class _ServiceCase(unittest.TestCase):
         self.root = Path(self._tmp.name)
         self.layout = ProjectLayout(self.root)
         self.layout.config_path.parent.mkdir(parents=True, exist_ok=True)
+        self.layout.ability_yaml("main").parent.mkdir(parents=True, exist_ok=True)
+        self.layout.ability_yaml("main").write_text("name: main\n", encoding="utf-8")
         self.write_config(_config_document())
         self.write_policy(_policy_document())
 
@@ -94,17 +100,16 @@ class ConfigReadTests(_ServiceCase):
     def test_list_flattens_dotted_keys_and_values(self) -> None:
         rows = config_service.list_config(self.layout)
         by_key = {row["key"]: row["value"] for row in rows}
-        self.assertIs(by_key["variables.enabled"], True)
-        self.assertEqual(by_key["variables.count"], 2)
-        self.assertEqual(by_key["variables.ratio"], 1.5)
-        self.assertEqual(by_key["variables.tags"], ["a", "b"])
-        self.assertEqual(by_key["variables.limits.max"], 5)
-        self.assertEqual(by_key["metadata.name"], "demo-agent")
+        self.assertEqual(by_key["metadata.name"], "demo_agent")
+        self.assertEqual(by_key["run.default_capability_tier"], "normal")
+        self.assertEqual(by_key["run.limits.max_tool_calls"], 50)
+        self.assertEqual(by_key["env.GITHUB_TOKEN"],
+                         "${local_secure_store:GITHUB_TOKEN}")
         self.assertTrue(all(set(row) == {"key", "value"} for row in rows))
 
     def test_get_returns_value(self) -> None:
         result = config_service.get_config(self.layout, "metadata.name")
-        self.assertEqual(result, {"key": "metadata.name", "value": "demo-agent"})
+        self.assertEqual(result, {"key": "metadata.name", "value": "demo_agent"})
 
     def test_get_missing_key_is_not_found(self) -> None:
         self.assert_command_error(
@@ -119,42 +124,28 @@ class ConfigReadTests(_ServiceCase):
                 lambda key=key: config_service.get_config(self.layout, key),
             )
 
-    def test_values_are_not_masked(self) -> None:
-        document = _config_document()
-        document["variables"]["client_secret"] = "super-secret-value"
-        self.write_config(document)
-
+    def test_env_lists_secure_reference_not_a_secret(self) -> None:
         rows = {row["key"]: row["value"] for row in config_service.list_config(self.layout)}
-        self.assertEqual(rows["variables.client_secret"], "super-secret-value")
-        result = config_service.get_config(self.layout, "variables.client_secret")
-        self.assertEqual(result["value"], "super-secret-value")
+        self.assertEqual(rows["env.GITHUB_TOKEN"],
+                         "${local_secure_store:GITHUB_TOKEN}")
 
     def test_validate_config_uses_canonical_report(self) -> None:
         self.assertTrue(config_service.validate_config(self.layout).ok)
         document = _config_document()
-        document["metadata"]["version"] = "not-a-version"
+        document["metadata"]["name"] = "demo-agent"
         self.write_config(document)
         report = config_service.validate_config(self.layout)
         self.assertFalse(report.ok)
-        self.assertTrue(any(issue.field == "metadata.version" for issue in report.issues))
+        self.assertTrue(any(issue.field == "metadata.name" for issue in report.issues))
 
 
 class ConfigWriteTests(_ServiceCase):
-    def test_set_preserves_existing_types_and_parses_new_values(self) -> None:
+    def test_set_preserves_existing_scalar_types(self) -> None:
         cases = [
-            ("variables.enabled", "false", False),
-            ("variables.count", "7", 7),
-            ("variables.ratio", "2.5", 2.5),
-            ("variables.tags", '["x", "y"]', ["x", "y"]),
-            ("variables.limits", '{"max": 9}', {"max": 9}),
-            # Existing string keeps its type even when the input looks numeric.
-            ("variables.label", "42", "42"),
-            ("variables.new_bool", "true", True),
-            ("variables.new_int", "42", 42),
-            ("variables.new_float", "3.14", 3.14),
-            ("variables.new_list", '["a", "b"]', ["a", "b"]),
-            ("variables.new_object", '{"region": "jp"}', {"region": "jp"}),
-            ("variables.new_string", "hello", "hello"),
+            ("metadata.description", "Updated", "Updated"),
+            ("model_tiers.fast.max_output_tokens", "1200", 1200),
+            ("run.limits.max_duration", "45m", "45m"),
+            ("run.limits.max_tool_calls", "25", 25),
         ]
         for key, raw, expected in cases:
             result = config_service.set_config(self.layout, key, raw)
@@ -163,40 +154,27 @@ class ConfigWriteTests(_ServiceCase):
             self.assertEqual(result["validation"], "successful")
             self.assertEqual(self._leaf(self.read_config(), key), expected, key)
 
-    def test_set_creates_missing_nested_mappings(self) -> None:
-        result = config_service.set_config(self.layout, "metadata.owner.name", "Alice")
-        self.assertEqual(result["value"], "Alice")
-        document = self.read_config()
-        self.assertEqual(document["metadata"]["owner"]["name"], "Alice")
-        # The rest of metadata is untouched and still valid.
-        self.assertEqual(document["metadata"]["name"], "demo-agent")
-        self.assertTrue(config_service.validate_config(self.layout).ok)
+    def test_set_rejects_missing_key(self) -> None:
+        self.assert_command_error(
+            ErrorCode.NOT_FOUND,
+            lambda: config_service.set_config(self.layout, "metadata.owner", "Alice"),
+        )
 
-    def test_set_replaces_scalar_with_mapping(self) -> None:
-        result = config_service.set_config(self.layout, "variables.label.nested", "x")
-        self.assertEqual(result["value"], "x")
-        document = self.read_config()
-        self.assertEqual(document["variables"]["label"], {"nested": "x"})
+    def test_set_rejects_mapping(self) -> None:
+        self.assert_command_error(
+            ErrorCode.INVALID_VALUE,
+            lambda: config_service.set_config(self.layout, "run.limits", '{"max_tool_calls": 1}'),
+        )
 
-    def test_set_replaces_list_with_mapping(self) -> None:
-        document = _config_document()
-        document["variables"]["tags"] = ["only"]
-        self.write_config(document)
-        result = config_service.set_config(self.layout, "variables.tags.first", "x")
-        self.assertEqual(result["value"], "x")
-        document = self.read_config()
-        self.assertEqual(document["variables"]["tags"], {"first": "x"})
-
-    def test_sensitive_key_accepts_inline_value(self) -> None:
-        result = config_service.set_config(
-            self.layout, "integrations.github.token", "super-secret-value")
-        self.assertEqual(result["value"], "super-secret-value")
-        document = self.read_config()
-        self.assertEqual(document["integrations"]["github"]["token"], "super-secret-value")
+    def test_env_rejects_plaintext(self) -> None:
+        self.assert_command_error(
+            ErrorCode.VALIDATION_FAILED,
+            lambda: config_service.set_config(self.layout, "env.GITHUB_TOKEN", "plain"),
+        )
 
     def test_missing_value_requests_input_and_does_not_write(self) -> None:
         before = self.config_bytes()
-        result = config_service.set_config(self.layout, "integrations.github.token")
+        result = config_service.set_config(self.layout, "env.GITHUB_TOKEN")
         self.assertEqual(result, {"needs_input": True})
         self.assertEqual(self.config_bytes(), before)
 
@@ -204,28 +182,14 @@ class ConfigWriteTests(_ServiceCase):
         self.assertEqual(plain, {"needs_input": True})
         self.assertEqual(self.config_bytes(), before)
 
-    def test_plain_value_is_written_and_echoed(self) -> None:
-        secret = "super-secret-value"
-        result = config_service.set_config(
-            self.layout, "integrations.github.token", secret)
-        self.assertEqual(result["key"], "integrations.github.token")
-        self.assertEqual(result["validation"], "successful")
-        self.assertEqual(result["value"], secret)
-        self.assertEqual(self.read_config()["integrations"]["github"]["token"], secret)
-
-        before = self.config_bytes()
-        again = config_service.set_config(self.layout, "integrations.github.token")
-        self.assertEqual(again, {"needs_input": True})
-        self.assertEqual(self.config_bytes(), before)
-
     def test_invalid_result_leaves_file_byte_identical(self) -> None:
         before = self.config_bytes()
         self.assert_command_error(
             ErrorCode.VALIDATION_FAILED,
-            lambda: config_service.set_config(self.layout, "metadata.version", "not-a-version"),
+            lambda: config_service.set_config(self.layout, "metadata.name", "not-valid"),
         )
         self.assertEqual(self.config_bytes(), before)
-        self.assertEqual(self.read_config()["metadata"]["version"], "1.0.0")
+        self.assertEqual(self.read_config()["metadata"]["name"], "demo_agent")
 
     def test_delete_is_ide_only(self) -> None:
         error = config_service.delete_not_supported()
@@ -252,98 +216,86 @@ class PolicyReadTests(_ServiceCase):
         rows = policy_service.list_policy(self.layout)
         keys = [row["key"] for row in rows]
         self.assertEqual(keys, sorted(keys))
-        self.assertIn("permissions.web.read", keys)
+        self.assertIn("capabilities.web.read", keys)
         by_key = {row["key"]: row for row in rows}
-        self.assertEqual(by_key["permissions.web.read"]["value"], "ask")
-        self.assertEqual(by_key["permissions.web.read"]["source"], "trismind/policy.yaml")
-        self.assertEqual(by_key["permissions.web.read"]["category"], "permissions")
+        self.assertEqual(by_key["capabilities.web.read"]["value"], "user_confirm")
+        self.assertEqual(by_key["capabilities.web.read"]["source"], "trismind/policy.yaml")
+        self.assertEqual(by_key["capabilities.web.read"]["category"], "capabilities")
 
     def test_get_returns_item(self) -> None:
         self.assertEqual(
-            policy_service.get_policy(self.layout, "permissions.web.read"),
-            {"key": "permissions.web.read", "value": "ask"},
+            policy_service.get_policy(self.layout, "capabilities.web.read"),
+            {"key": "capabilities.web.read", "value": "user_confirm"},
         )
 
     def test_get_rejects_bad_key_and_missing_path(self) -> None:
         self.assert_command_error(
             ErrorCode.INVALID_VALUE,
-            lambda: policy_service.get_policy(self.layout, "permissions..web"),
+            lambda: policy_service.get_policy(self.layout, "capabilities..web"),
         )
         self.assert_command_error(
             ErrorCode.NOT_FOUND,
-            lambda: policy_service.get_policy(self.layout, "permissions.web.missing"),
+            lambda: policy_service.get_policy(self.layout, "capabilities.web.missing"),
         )
 
     def test_validate_policy_reports_bad_decision(self) -> None:
         self.assertTrue(policy_service.validate_policy(self.layout).ok)
         document = _policy_document()
-        document["permissions"]["web"]["read"] = "maybe"
+        document["capabilities"]["web.read"] = "maybe"
         self.write_policy(document)
         report = policy_service.validate_policy(self.layout)
         self.assertFalse(report.ok)
-        self.assertTrue(any(issue.field == "permissions.web.read" for issue in report.issues))
+        self.assertTrue(any(issue.field == "capabilities.web.read" for issue in report.issues))
 
 
 class PolicyWriteTests(_ServiceCase):
-    def test_set_accepts_allow_ask_deny(self) -> None:
-        previous = "ask"
-        for decision in ("allow", "ask", "deny"):
-            result = policy_service.set_policy(self.layout, "permissions.web.read", decision)
-            self.assertEqual(result["key"], "permissions.web.read")
+    def test_set_accepts_documented_decisions(self) -> None:
+        previous = "user_confirm"
+        for decision in ("allow", "user_confirm", "deny", "auto"):
+            result = policy_service.set_policy(self.layout, "capabilities.web.read", decision)
+            self.assertEqual(result["key"], "capabilities.web.read")
             self.assertEqual(result["previous"], previous)
             self.assertEqual(result["value"], decision)
             self.assertEqual(result["validation"], "successful")
-            self.assertEqual(self.read_policy()["permissions"]["web"]["read"], decision)
+            self.assertEqual(self.read_policy()["capabilities"]["web.read"], decision)
             previous = decision
 
-    def test_set_parses_boolean_number_and_string(self) -> None:
-        cases = [
-            ("audit.enabled", "true", True),
-            ("audit.retries", "3", 3),
-            ("audit.label", "hello", "hello"),
-        ]
-        for key, raw, expected in cases:
-            result = policy_service.set_policy(self.layout, key, raw)
-            self.assertEqual(result["value"], expected)
-            self.assertEqual(self._leaf(self.read_policy(), key), expected)
-
-    def test_set_creates_missing_levels(self) -> None:
-        self.write_policy({"version": 1})
-        result = policy_service.set_policy(self.layout, "permissions.web.read", "ask")
-        self.assertEqual(result["validation"], "successful")
-        self.assertEqual(
-            self.read_policy(),
-            {"version": 1, "permissions": {"web": {"read": "ask"}}},
+    def test_set_rejects_missing_fields(self) -> None:
+        before = self.policy_bytes()
+        self.assert_command_error(
+            ErrorCode.NOT_FOUND,
+            lambda: policy_service.set_policy(self.layout, "capabilities.ticket.create", "allow"),
         )
+        self.assertEqual(self.policy_bytes(), before)
 
     def test_set_rejects_invalid_decision_and_preserves_bytes(self) -> None:
         before = self.policy_bytes()
         self.assert_command_error(
             ErrorCode.VALIDATION_FAILED,
-            lambda: policy_service.set_policy(self.layout, "permissions.web.read", "maybe"),
+            lambda: policy_service.set_policy(self.layout, "capabilities.web.read", "maybe"),
         )
         self.assertEqual(self.policy_bytes(), before)
-        self.assertEqual(self.read_policy()["permissions"]["web"]["read"], "ask")
+        self.assertEqual(self.read_policy()["capabilities"]["web.read"], "user_confirm")
 
     def test_set_rejects_scalar_traversal(self) -> None:
         before = self.policy_bytes()
-        # permissions.web.read is the scalar "ask".
+        # capabilities.web.read is a scalar.
         self.assert_command_error(
-            ErrorCode.INVALID_VALUE,
+            ErrorCode.NOT_FOUND,
             lambda: policy_service.set_policy(
-                self.layout, "permissions.web.read.value", "deny"
+                self.layout, "capabilities.web.read.value", "deny"
             ),
         )
         self.assertEqual(self.policy_bytes(), before)
 
     def test_set_rejects_list_traversal(self) -> None:
         document = _policy_document()
-        document["permissions"]["web"] = ["ask"]
+        document["capabilities"] = ["user_confirm"]
         self.write_policy(document)
         before = self.policy_bytes()
         self.assert_command_error(
-            ErrorCode.INVALID_VALUE,
-            lambda: policy_service.set_policy(self.layout, "permissions.web.read", "deny"),
+            ErrorCode.NOT_FOUND,
+            lambda: policy_service.set_policy(self.layout, "capabilities.web.read", "deny"),
         )
         self.assertEqual(self.policy_bytes(), before)
 
@@ -356,18 +308,18 @@ class PolicyWriteTests(_ServiceCase):
 
 
 class PolicyTestTests(_ServiceCase):
-    def test_decisions_come_from_permissions_with_ask_fallback(self) -> None:
+    def test_decisions_come_from_capabilities_with_default_fallback(self) -> None:
         self.assertEqual(
-            policy_service.test_policy(self.layout, "web.read")["decision"], "ask"
+            policy_service.test_policy(self.layout, "web.read")["decision"], "user_confirm"
         )
         self.assertEqual(
-            policy_service.test_policy(self.layout, "web.write")["decision"], "deny"
+            policy_service.test_policy(self.layout, "workspace.write")["decision"], "deny"
         )
         unknown = policy_service.test_policy(self.layout, "web.unknown")
-        self.assertEqual(unknown["decision"], "ask")
+        self.assertEqual(unknown["decision"], "user_confirm")
         self.assertTrue(unknown["fallback"])
 
-        policy_service.set_policy(self.layout, "permissions.web.read", "allow")
+        policy_service.set_policy(self.layout, "capabilities.web.read", "allow")
         allowed = policy_service.test_policy(self.layout, "web.read")
         self.assertEqual(allowed["decision"], "allow")
         self.assertTrue(allowed["allowed"])
@@ -382,10 +334,12 @@ class PolicyTestTests(_ServiceCase):
         self.assertTrue(result["sandbox"])
         self.assertTrue(result["prototype"])
 
-    def test_capability_permissions_are_normalised(self) -> None:
-        self.write_policy({"capability_permissions": {"web.read": "user_confirm"}})
+    def test_auto_remains_unresolved(self) -> None:
+        document = _policy_document()
+        document["capabilities"]["web.read"] = "auto"
+        self.write_policy(document)
         result = policy_service.test_policy(self.layout, "web.read")
-        self.assertEqual(result["decision"], "ask")
+        self.assertEqual(result["decision"], "auto")
         self.assertFalse(result["fallback"])
 
     def test_empty_capability_is_rejected(self) -> None:

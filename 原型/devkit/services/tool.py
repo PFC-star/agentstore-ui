@@ -1,6 +1,6 @@
 """Local Tool lifecycle services.
 
-A local Tool is ``tools/local/<name>/`` with a ``tool.py`` and ``README.md``.
+A local Tool is ``tools/local/<name>/`` with a fixed ``tool.py`` entry.
 ``list`` and ``validate`` only read the source with :mod:`ast`; project Python
 is never imported.  Every mutation is a single :class:`FileTransaction` so a
 failed create or delete leaves both the Tool directory and Node references
@@ -8,8 +8,6 @@ untouched.
 """
 
 from __future__ import annotations
-
-import keyword
 
 import ast
 from pathlib import Path
@@ -32,27 +30,21 @@ _DECORATED_NAMES = ("tool", "mcp_tool")
 
 def _tool_py_template(name: str) -> str:
     return (
-        f'"""Local TrisMind Tool: {name}.\n\n'
-        "Deterministic prototype implementation. Replace the sample body with\n"
-        "the real behaviour before shipping the Tool.\n"
-        '"""\n\n\n'
-        f"def {name}(arg: str) -> dict:\n"
-        '    """Return a deterministic prototype result for ``arg``."""\n'
-        '    return {"arg": arg, "source": "prototype"}\n\n\n'
-        'if __name__ == "__main__":\n'
-        "    import json\n\n"
-        f'    print(json.dumps({name}("example"), ensure_ascii=False))\n'
-    )
-
-
-def _readme_template(name: str) -> str:
-    return (
-        f"# {name}\n\n"
-        "Local TrisMind Tool.\n\n"
-        "## Function\n\n"
-        f"`{name}(arg: str) -> dict`\n\n"
-        "Returns a deterministic prototype result. Replace the sample body with\n"
-        "the real implementation before using this Tool in a build.\n"
+        "from typing import Any\n\nfrom devkit.decorators import tool\n\n\n"
+        "@tool(\n"
+        f'    name="{name}",\n'
+        '    description="请说明这个 Tool 做什么。",\n'
+        "    input_schema={\n        \"type\": \"object\",\n        \"properties\": {\n"
+        "            \"query\": {\n                \"type\": \"string\",\n"
+        "                \"description\": \"请说明这个参数的含义。\",\n            },\n"
+        "        },\n        \"required\": [\"query\"],\n    },\n"
+        "    output_schema={\n        \"type\": \"object\",\n        \"properties\": {\n"
+        "            \"ok\": {\n                \"type\": \"boolean\",\n"
+        "                \"description\": \"是否成功完成调用。\",\n            },\n"
+        "        },\n        \"required\": [\"ok\"],\n    },\n"
+        "    capabilities=[],\n    timeout=\"30s\",\n    max_retries=0,\n)\n"
+        "def run(query: str) -> dict[str, Any]:\n"
+        f'    raise NotImplementedError("Implement {name}")\n'
     )
 
 
@@ -74,13 +66,12 @@ def _clean(text: str) -> str:
     return " ".join(text.split())
 
 
-def _describe_tool(tool_py: Path) -> tuple[str, str]:
-    """Return ``(function_name, description)`` using AST only."""
+def _describe_tool(tool_py: Path) -> tuple[str, dict[str, Any]]:
     try:
         source = tool_py.read_text(encoding="utf-8")
         tree = ast.parse(source, filename=str(tool_py))
     except (OSError, UnicodeDecodeError, SyntaxError):
-        return "", ""
+        return "", {}
     functions = [
         node for node in tree.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -89,13 +80,20 @@ def _describe_tool(tool_py: Path) -> tuple[str, str]:
         node for node in functions
         if any(_decorator_name(item) in _DECORATED_NAMES for item in node.decorator_list)
     ]
-    chosen = decorated or functions
-    module_doc = ast.get_docstring(tree) or ""
-    if not chosen:
-        return "", _clean(module_doc)
-    function = chosen[0]
-    description = ast.get_docstring(function) or module_doc
-    return function.name, _clean(description)
+    if not decorated:
+        return "", {}
+    function = decorated[0]
+    metadata: dict[str, Any] = {}
+    for decorator in function.decorator_list:
+        if not isinstance(decorator, ast.Call) or _decorator_name(decorator) != "tool":
+            continue
+        for keyword_arg in decorator.keywords:
+            if keyword_arg.arg:
+                try:
+                    metadata[keyword_arg.arg] = ast.literal_eval(keyword_arg.value)
+                except (ValueError, TypeError):
+                    metadata[keyword_arg.arg] = None
+    return function.name, metadata
 
 
 def _relative(layout: ProjectLayout, path: Path) -> str:
@@ -126,13 +124,16 @@ def list_tools(layout: ProjectLayout) -> dict[str, list[dict[str, Any]]]:
     local: list[dict[str, Any]] = []
     for name in layout.tool_names():
         entry_path = layout.tool_py(name)
-        function, description = _describe_tool(entry_path)
+        function, metadata = _describe_tool(entry_path)
         local.append({
             "name": name,
             "entry": _relative(layout, entry_path),
             "function": function,
             "refs": service.refs_to("tools", name),
-            "description": description,
+            "description": str(metadata.get("description") or ""),
+            "timeout": metadata.get("timeout"),
+            "max_retries": metadata.get("max_retries"),
+            "capabilities": metadata.get("capabilities") or [],
         })
     mcp = [
         {
@@ -152,25 +153,21 @@ def list_tools(layout: ProjectLayout) -> dict[str, list[dict[str, Any]]]:
 def create_tool(layout: ProjectLayout, name: str) -> dict[str, Any]:
     """Atomically create a local Tool scaffold and return its record."""
     require_id(name, kind="Tool")
-    if keyword.iskeyword(name):
-        raise CommandError(
-            ErrorCode.INVALID_VALUE,
-            f"Tool name is a Python keyword: {name}",
-            remediation=["choose another name"],
-        )
     directory = layout.tool_dir(name)
     ensure_absent(directory, message=f"Tool already exists: {name}")
     tx = FileTransaction(layout.root)
     tx.write_text(layout.tool_py(name), _tool_py_template(name))
-    tx.write_text(layout.tool_readme(name), _readme_template(name))
     tx.commit()
-    function, description = _describe_tool(layout.tool_py(name))
+    function, metadata = _describe_tool(layout.tool_py(name))
     return {
         "name": name,
         "entry": _relative(layout, layout.tool_py(name)),
-        "function": function or name,
+        "function": function or "run",
         "refs": [],
-        "description": description,
+        "description": str(metadata.get("description") or ""),
+        "timeout": metadata.get("timeout"),
+        "max_retries": metadata.get("max_retries"),
+        "capabilities": metadata.get("capabilities") or [],
     }
 
 

@@ -71,11 +71,11 @@ validate [target]
 
 target 支持 `Tab` 补全。目标不存在时不开始校验，而是提示该目标不存在。
 
-### 校验输出
+### 校验输出【动态输出，时间等待窗口】
 
 校验按“范围 → 文件 → 检查项”逐层展开，每一项只有两种状态：
 
-- `✅ successful`：通过。
+- `✅ successful`：通过。**【绿色对号】**
 - `❌ error`：不通过，以红色显示，并在下面给出定位信息。
 
 为了减少重复检查，项目自上次校验以来完全没有修改时，`validate` 会复用上一次的完整结果；只要有文件发生变化，就重新执行完整项目校验。输出中的 `changed` 和 `reused` 用于说明文件的变化情况。
@@ -261,8 +261,8 @@ build
 
 1. 执行完整项目校验。自上次成功校验后没有改动时，跳过检查，直接标记校验通过。
 2. 任何检查项为 `error` 时停止，不生成或覆盖产物。
-3. 收集 Config、Policy、Ability、Ability 下的 Node、Skill、Tool、MCP、Knowledge、Prompt。
-4. 产出 manifest 和 package。
+3. 收集 Config、Policy、Ability、Ability 下的 Node、Skill、Tool、MCP、Knowledge、Prompt 和 Test。
+4. 产出 manifest 和 package。【manifest 放到package里】
 
 成功输出：
 
@@ -281,10 +281,11 @@ project ▸ build
       tools      2 local · 1 MCP
       knowledge  1
       prompts    1
+      tests      2
 
     output
       manifest   /Users/alice/agents/travel-guide/.trismind/builds/manifest.yaml
-      package    /Users/alice/agents/travel-guide/.trismind/builds/travel-guide-agent-0.1.0.zip
+      package    /Users/alice/agents/travel-guide/.trismind/builds/travel_guide_agent-0.1.0.zip
       size       2.1 MB
 
     status      successful
@@ -314,23 +315,23 @@ project ▸ build
   fix the errors above, then run `build` again
 ```
 
-`manifest.yaml` 记录项目元信息、当前项目版本、资源清单、文件摘要和构建时间。zip 是同一份 manifest 所描述的完整包。
+`manifest.yaml` 记录项目元信息、本地发布版本、资源清单、文件摘要和构建时间。zip 是同一份 manifest 所描述的完整包。
 
 构建产物写入 `.trismind/builds/`，默认不提交版本控制。再次构建同一版本时，只有新构建完全成功后才替换旧产物；失败时保留上一次成功构建。
 
-`build` 不修改源文件，也不修改项目版本。需要改变版本时，先在 Config 中修改项目版本，再重新构建。
+`build` 不修改源文件或发布版本。项目还没有成功提交记录时，构建版本为 `0.1.0`；有成功提交记录后，构建使用本地记录中最高的版本。只有 `submit` 会生成新版本。
 
 ## submit
 
 `submit` 生成一个新版本并提交到智能体商店。用法如下：
 
 ```text
-submit [--bump <patch|minor|major>] [--version <x.y.z>] [--message "<text>"]
+submit [--bump <patch|minor|major>] [--version <x.y.z>] [--message "<text>"]【message 改成node】
 ```
 | 参数 | 说明 |
 |---|---|
 | `--bump` | 按级别计算新版本，默认 `patch` |
-| `--version` | 直接指定新版本，例如 `0.2.0` |
+| `--version` | 直接指定新版本，例如 `0.2.0` |【给出版本参数选择的指导】
 | `--message` | 本次提交说明，省略时使用 `Update` |
 
 需要已登录并且网络可用。`--bump` 和 `--version` 不能同时使用；同时出现时命令直接拒绝。省略两者时等同 `--bump patch`。
@@ -339,14 +340,14 @@ submit [--bump <patch|minor|major>] [--version <x.y.z>] [--message "<text>"]
 
 `submit` 自带校验和打包，和 `build` 一样不需要提前手动执行。提交按下面的步骤执行：
 
-1. 根据 Config 中的当前项目版本计算新版本。
+1. 读取本地成功提交记录中的最高版本；没有记录时以 `0.1.0` 为起点。
 2. 执行完整项目校验。自上次成功校验后没有改动时复用结果。
 3. 用新版本生成 manifest 和 package。
-4. 执行提交前检查。
+4. 执行提交前检查。【放到第一个步骤】
 5. 上传 package。
-6. 远端接受后，更新 Config 中的项目版本，并保存本次成功产物。
+6. 远端接受后，保存本次的 manifest、package 和本地提交记录。
 
-以上步骤作为一次完整提交执行。校验、打包、提交前检查或上传任何一步失败，都不修改 Config，也不覆盖上一次成功构建。
+以上步骤作为一次完整提交执行。校验、打包、提交前检查或上传任何一步失败，都不写入提交记录，也不覆盖上一次成功构建。
 
 提交前检查：
 
@@ -372,7 +373,7 @@ submit successful
 
   build
     version  0.2.0
-    package  /Users/alice/agents/travel-guide/.trismind/builds/travel-guide-agent-0.2.0.zip
+    package  /Users/alice/agents/travel-guide/.trismind/builds/travel_guide_agent-0.2.0.zip
 
   preflight
     ✅ login and network
@@ -382,7 +383,7 @@ submit successful
     ✅ package sent
 
   submit successful
-    project     travel-guide-agent
+    project     travel_guide_agent
     version     0.2.0
     submission  sub_001
     review      https://agent-store.example/submissions/sub_001
@@ -404,7 +405,7 @@ submit successful
 
   build
     version  0.1.1
-    package  /Users/alice/agents/travel-guide/.trismind/builds/travel-guide-agent-0.1.1.zip
+    package  /Users/alice/agents/travel-guide/.trismind/builds/travel_guide_agent-0.1.1.zip
 
   preflight
     ✅ login and network
@@ -421,7 +422,7 @@ submit successful
 
 详情页显示提交说明、资源清单、权限声明、检查结果和审核进度。
 
-提交成功后，Config、manifest、package 和远端记录使用同一个版本。需要撤回待审核版本时，打开 `review` 地址操作；删除本地 package 不会撤回远端提交。
+提交成功后，manifest、package、本地提交记录和远端记录使用同一个版本。需要撤回待审核版本时，打开 `review` 地址操作；删除本地 package 不会撤回远端提交。
 
 ## run
 

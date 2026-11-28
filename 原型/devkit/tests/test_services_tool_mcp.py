@@ -62,22 +62,12 @@ class ToolMcpServiceTest(unittest.TestCase):
         record = create_tool(self.layout, "weather_query")
         self.assertEqual(record["name"], "weather_query")
         self.assertEqual(record["entry"], "tools/local/weather_query/tool.py")
-        self.assertEqual(record["function"], "weather_query")
+        self.assertEqual(record["function"], "run")
         self.assertTrue(self.layout.tool_py("weather_query").is_file())
-        self.assertTrue(self.layout.tool_readme("weather_query").is_file())
+        self.assertFalse(self.layout.tool_readme("weather_query").exists())
 
         report = validate_tools(self.layout, "weather_query")
         self.assertTrue(report.ok, [issue.as_line() for issue in report.issues])
-
-        # The generated Tool is runnable on its own.
-        completed = subprocess.run(
-            [sys.executable, str(self.layout.tool_py("weather_query"))],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertIn("prototype", completed.stdout)
 
         with self.assertRaises(CommandError) as ctx:
             create_tool(self.layout, "weather_query")
@@ -89,12 +79,11 @@ class ToolMcpServiceTest(unittest.TestCase):
 
     def test_validation_failure_on_bad_annotation(self) -> None:
         create_tool(self.layout, "needs_types")
-        self.layout.tool_py("needs_types").write_text(
-            '"""Bad annotations."""\n\n'
-            "def needs_types(arg):\n"
-            '    return {"arg": arg}\n',
-            encoding="utf-8",
-        )
+        path = self.layout.tool_py("needs_types")
+        source = path.read_text(encoding="utf-8")
+        source = source.replace("def run(query: str) -> dict[str, Any]:",
+                                "def run(query):")
+        path.write_text(source, encoding="utf-8")
         report = validate_tools(self.layout, "needs_types")
         self.assertFalse(report.ok)
         fields = {issue.field for issue in report.issues}
@@ -128,19 +117,16 @@ class ToolMcpServiceTest(unittest.TestCase):
     def test_list_tools_never_imports_project_python(self) -> None:
         create_tool(self.layout, "side_effect")
         tool_py = self.layout.tool_py("side_effect")
+        source = tool_py.read_text(encoding="utf-8")
         tool_py.write_text(
-            "from pathlib import Path\n\n"
-            'Path(__file__).with_name("imported.flag").write_text("x")\n\n\n'
-            "def side_effect(arg: str) -> dict:\n"
-            '    """Side effect tool."""\n'
-            "    return {}\n",
-            encoding="utf-8",
-        )
+            "from pathlib import Path\n"
+            'Path(__file__).with_name("imported.flag").write_text("x")\n' + source,
+            encoding="utf-8")
         listing = list_tools(self.layout)
         local = {entry["name"]: entry for entry in listing["local"]}
         self.assertIn("side_effect", local)
-        self.assertEqual(local["side_effect"]["function"], "side_effect")
-        self.assertEqual(local["side_effect"]["description"], "Side effect tool.")
+        self.assertEqual(local["side_effect"]["function"], "run")
+        self.assertEqual(local["side_effect"]["description"], "请说明这个 Tool 做什么。")
         self.assertFalse(
             (tool_py.parent / "imported.flag").exists(),
             "list imported project Python and ran a module side effect",

@@ -53,7 +53,7 @@ DEFAULT_CATALOG: tuple[dict[str, Any], ...] = (
             "properties": {"city": {"type": "string"}},
             "required": ["city"],
         },
-        "permissions": ["network.read"],
+        "permissions": ["web.read"],
     },
     {
         "name": "search",
@@ -63,7 +63,7 @@ DEFAULT_CATALOG: tuple[dict[str, Any], ...] = (
             "properties": {"query": {"type": "string"}},
             "required": ["query"],
         },
-        "permissions": ["network.read"],
+        "permissions": ["web.read"],
     },
     {
         "name": "fetch",
@@ -73,7 +73,7 @@ DEFAULT_CATALOG: tuple[dict[str, Any], ...] = (
             "properties": {"url": {"type": "string"}},
             "required": ["url"],
         },
-        "permissions": ["network.read"],
+        "permissions": ["web.read"],
     },
 )
 

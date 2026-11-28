@@ -17,7 +17,7 @@ from devkit.core.project import (
 )
 from devkit.core.spec import CommandRegistry, parse, tokenize
 from devkit.core.validation import validate_project
-from devkit.core.yamlio import load_yaml
+from devkit.core.yamlio import dump_yaml, load_yaml
 from devkit.input import line_editor as le
 from devkit.state import STATE_FILE
 
@@ -149,10 +149,8 @@ class ProjectTemplateTests(unittest.TestCase):
             create_minimal_project(root)
             expected = {
                 "trismind/config.yaml", "trismind/policy.yaml",
-                "abilities/general/ability.yaml", "abilities/general/ability.md",
+                "abilities/general/ability.yaml",
                 "abilities/general/nodes/respond/node.yaml",
-                "abilities/general/nodes/respond/prompt.md",
-                "abilities/general/nodes/respond/description.md",
                 "prompts/system.md", "test/basic.test.yaml",
                 "skills", "tools/local", "tools/mcp", "knowledge", "workspace",
             }
@@ -246,6 +244,20 @@ class StartupTests(CanonicalHarness):
 
 
 class CommandFlowTests(CanonicalHarness):
+    def test_ability_selector_shows_description(self):
+        self.run_cmd("ability")
+        panel = self.app.canonical.panel
+        self.assertEqual(panel.title, "Select ability")
+        self.assertIn("Default Ability. It contains a minimal respond Node.",
+                      panel.options[0][1])
+
+    def test_node_selector_shows_description(self):
+        self.enter_ability("general")
+        self.run_cmd("node")
+        panel = self.app.canonical.panel
+        self.assertEqual(panel.title, "Select node")
+        self.assertIn("Answer the user's request", panel.options[0][1])
+
     def test_extra_prefixes_do_not_execute_outside_run(self):
         marker = self.project / "sentinel"
         self.app.dispatch(f"! touch {marker}")
@@ -281,6 +293,7 @@ class CommandFlowTests(CanonicalHarness):
         self.confirm()
         self.assertEqual(self.app.canonical.prompt_label(), "Ability(general)")
         self.assertFalse((self.project / "abilities/general/nodes/review").exists())
+        self.assertNotIn("review", [item["name"] for item in page.filtered])
         self.app.canonical.list_page = None
         result = self.run_cmd("exit")
         self.assertEqual(self.app.canonical.prompt_label(), "project")
@@ -291,21 +304,28 @@ class CommandFlowTests(CanonicalHarness):
         self.assertTrue((self.project / "skills/alpha/SKILL.md").is_file())
         self.assertTrue(self.run_cmd("validate").ok)
         self.run_cmd("list")
+        skill_page = self.app.canonical.list_page
         self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
         self.assertFalse((self.project / "skills/alpha").exists())
+        self.assertNotIn("alpha", [item["name"] for item in skill_page.filtered])
         self.app.canonical.list_page = None
         self.run_cmd("exit")
         self.run_cmd("tool")
+        invalid = self.run_cmd("new bad-name")
+        self.assertFalse(invalid.ok)
         keyword = self.run_cmd("new class")
-        self.assertFalse(keyword.ok)
+        self.assertTrue(keyword.ok, keyword.details)
+        self.assertTrue((self.project / "tools/local/class/tool.py").is_file())
         self.run_cmd("new beta")
         self.assertTrue((self.project / "tools/local/beta/tool.py").is_file())
         self.assertTrue(self.run_cmd("validate").ok)
         self.run_cmd("list")
+        tool_page = self.app.canonical.list_page
         self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
         self.assertFalse((self.project / "tools/local/beta").exists())
+        self.assertNotIn("beta", [item["name"] for item in tool_page.filtered])
         self.app.canonical.list_page = None
         self.run_cmd("exit")
 
@@ -316,21 +336,22 @@ class CommandFlowTests(CanonicalHarness):
         self.run_cmd("knowledge")
         result = self.run_cmd("add guides docs/nested")
         self.assertTrue(result.ok, result.details)
-        # Registered in place: nothing is copied into knowledge/.
-        self.assertFalse((self.project / "knowledge/guides").exists())
+        # Registered in place: only retrieval config is written under knowledge/.
+        self.assertTrue((self.project / "knowledge/guides/retrieval.yaml").is_file())
         self.assertTrue((source / "guide.md").is_file())
-        retrieval = load_yaml(self.project / "knowledge/retrieval.yaml")
-        self.assertEqual(retrieval["guides"]["path"], "docs/nested")
+        retrieval = load_yaml(self.project / "knowledge/guides/retrieval.yaml")
+        self.assertEqual(retrieval["sources"][0]["path"], "docs/nested")
         preview = self.run_cmd("preview guides --query Kyoto")
         self.assertTrue(preview.ok)
         self.assertTrue(any("guide.md" in line for line in preview.details))
         self.run_cmd("list")
+        page = self.app.canonical.list_page
         self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
+        self.assertNotIn("guides", [item["name"] for item in page.filtered])
         self.app.canonical.list_page = None
         self.assertTrue((source / "guide.md").is_file())
-        retrieval = load_yaml(self.project / "knowledge/retrieval.yaml", default={})
-        self.assertNotIn("guides", retrieval)
+        self.assertFalse((self.project / "knowledge/guides").exists())
 
     def test_knowledge_add_prompt_accepts_an_external_absolute_path(self):
         source = self.temp / "shared-knowledge"
@@ -344,14 +365,14 @@ class CommandFlowTests(CanonicalHarness):
         )
         result = self.answer_input(str(source))
         self.assertTrue(result.ok, result.details)
-        retrieval = load_yaml(self.project / "knowledge/retrieval.yaml")
-        self.assertEqual(Path(retrieval["shared"]["path"]).resolve(), source.resolve())
+        retrieval = load_yaml(self.project / "knowledge/shared/retrieval.yaml")
+        self.assertEqual(Path(retrieval["sources"][0]["path"]).resolve(), source.resolve())
 
     def test_policy_and_config_set_validate(self):
         self.run_cmd("policy")
-        result = self.run_cmd("set permissions.tools.local deny")
+        result = self.run_cmd("set capabilities.web.read deny")
         self.assertTrue(result.ok, result.details)
-        self.assertEqual(load_yaml(self.project / "trismind/policy.yaml")["permissions"]["tools"]["local"], "deny")
+        self.assertEqual(load_yaml(self.project / "trismind/policy.yaml")["capabilities"]["web.read"], "deny")
         self.assertTrue(self.run_cmd("validate").ok)
         self.run_cmd("exit")
         self.run_cmd("config")
@@ -361,14 +382,11 @@ class CommandFlowTests(CanonicalHarness):
         self.assertTrue(self.run_cmd("validate").ok)
         self.run_cmd("exit")
 
-    def test_config_values_are_not_masked(self):
+    def test_config_rejects_unknown_keys(self):
         self.run_cmd("config")
         result = self.run_cmd("set integrations.github.token plain")
-        self.assertTrue(result.ok, result.details)
-        fetched = self.run_cmd("get integrations.github.token")
-        self.assertIn("plain", fetched.message)
-        listed = "\n".join(self.run_cmd("list").details)
-        self.assertIn("plain", listed)
+        self.assertFalse(result.ok)
+        self.assertFalse(self.run_cmd("get integrations.github.token").ok)
 
     def test_test_runner_reports_failure(self):
         failing = self.project / "test" / "fail.test.yaml"
@@ -383,6 +401,7 @@ class CommandFlowTests(CanonicalHarness):
         page.index = names.index("fail")
         self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
+        self.assertNotIn("fail", [item["name"] for item in page.filtered])
         self.app.canonical.list_page = None
 
     def test_workspace_snapshot_diff_revert_delete(self):
@@ -435,16 +454,29 @@ class CommandFlowTests(CanonicalHarness):
         self.app.state.run_state = "idle"
         self.app.state.current_session = None
 
-    def test_submit_failure_leaves_version_unchanged(self):
+    def test_submit_failure_leaves_config_unchanged(self):
         self.app.state.logged_in = True
         self.app.state.account = "dev@example.com"
         self.app.state.online = True
-        before = load_yaml(self.project / "trismind/config.yaml")["metadata"]["version"]
+        successful = self.run_cmd("build")
+        self.assertTrue(successful.ok, successful.details)
+        package = Path(successful.data["package"])
+        manifest = Path(successful.data["manifest"])
+        before = (self.project / "trismind/config.yaml").read_bytes()
+        before_package = package.read_bytes()
+        before_manifest = manifest.read_bytes()
+        before_records = sorted((self.project / ".trismind/submissions").glob("*.json"))
         with mock.patch.dict(os.environ, {"TRISMIND_STORE_SIMULATE": "fail"}):
             result = self.run_cmd("submit --bump minor")
         self.assertFalse(result.ok)
-        after = load_yaml(self.project / "trismind/config.yaml")["metadata"]["version"]
+        after = (self.project / "trismind/config.yaml").read_bytes()
         self.assertEqual(before, after)
+        self.assertEqual(package.read_bytes(), before_package)
+        self.assertEqual(manifest.read_bytes(), before_manifest)
+        self.assertEqual(
+            sorted((self.project / ".trismind/submissions").glob("*.json")),
+            before_records,
+        )
 
     def test_build_creates_manifest_and_package(self):
         result = self.run_cmd("build")
@@ -494,21 +526,24 @@ class CommandFlowTests(CanonicalHarness):
         self.assertTrue(schema.ok, schema.details)
         self.assertTrue(self.run_cmd("validate").ok)
         self.run_cmd("list")
+        page = self.app.canonical.list_page
+        page.index = [item["name"] for item in page.filtered].index("srv")
         self.key(self.app.canonical.LIST_CTRL_D)
         self.confirm()
+        self.assertNotIn("srv", [item["name"] for item in page.filtered])
         self.app.canonical.list_page = None
         self.assertFalse((self.project / "tools/mcp/srv").exists())
         self.assertNotIn("srv", [s["name"] for s in self.run_cmd("list").details or []])
 
-    def test_config_value_keeps_project_valid(self):
+    def test_config_existing_scalar_keeps_project_valid(self):
         self.run_cmd("config")
-        self.run_cmd("set integrations.github.token")
+        self.run_cmd("set metadata.description")
         self.assertIsNotNone(self.app.canonical.panel)
-        self.answer_input("plain-secret")
+        self.answer_input("Updated description")
         result = self.run_cmd("validate")
         self.assertTrue(result.ok, result.details)
         data = load_yaml(self.project / "trismind/config.yaml")
-        self.assertEqual(data["integrations"]["github"]["token"], "plain-secret")
+        self.assertEqual(data["metadata"]["description"], "Updated description")
 
     def test_question_mark_is_help_and_validate_accepts_targets_everywhere(self):
         result = self.run_cmd("?")
@@ -573,17 +608,19 @@ class DispatchTests(CanonicalHarness):
         self.assertFalse(result.ok)
         self.assertTrue(any("build" in line for line in result.details))
 
-    def test_submit_keeps_config_manifest_and_package_on_one_version(self):
+    def test_submit_keeps_config_unchanged_and_versions_submission_artifacts(self):
         import json as _json
         import zipfile
 
         self.app.state.logged_in = True
         self.app.state.account = "dev@example.com"
         self.app.state.online = True
+        config_path = self.project / "trismind/config.yaml"
+        before_config = config_path.read_bytes()
         result = self.run_cmd("submit --version 1.2.3 --message release")
         self.assertTrue(result.ok, result.details)
-        config = load_yaml(self.project / "trismind/config.yaml")
-        self.assertEqual(config["metadata"]["version"], "1.2.3")
+        self.assertEqual(config_path.read_bytes(), before_config)
+        self.assertNotIn("version", load_yaml(config_path)["metadata"])
         manifest = load_yaml(Path(result.data["manifest"]))
         self.assertEqual(manifest["project"]["version"], "1.2.3")
         with zipfile.ZipFile(result.data["package"]) as archive:
@@ -594,6 +631,14 @@ class DispatchTests(CanonicalHarness):
         record = _json.loads(submissions[0].read_text(encoding="utf-8"))
         self.assertEqual(record["version"], "1.2.3")
         self.assertEqual(record["note"], "release")
+
+        build = self.run_cmd("build")
+        self.assertTrue(build.ok, build.details)
+        self.assertTrue(str(build.data["package"]).endswith("-1.2.3.zip"))
+
+        second = self.run_cmd("submit")
+        self.assertTrue(second.ok, second.details)
+        self.assertEqual(second.data["version"], "1.2.4")
 
     def test_build_failure_preserves_last_good_artifacts(self):
         first = self.run_cmd("build")
@@ -691,7 +736,7 @@ class DispatchTests(CanonicalHarness):
         self.assertFalse(result.ok)
         self.assertTrue(any("invalid_syntax" in line for line in result.details), result.details)
 
-    def test_skill_frontmatter_wrong_type_is_a_validation_error(self):
+    def test_skill_unknown_frontmatter_field_is_a_validation_error(self):
         self.run_cmd("skill")
         self.run_cmd("new alpha")
         skill = self.project / "skills/alpha/SKILL.md"
@@ -701,14 +746,14 @@ class DispatchTests(CanonicalHarness):
         )
         result = self.run_cmd("validate")
         self.assertFalse(result.ok)
-        self.assertTrue(any("invalid_type" in line for line in result.details), result.details)
+        self.assertTrue(any("unknown_field" in line for line in result.details), result.details)
 
-    def test_policy_rejects_boolean_permission_leaf(self):
+    def test_policy_rejects_boolean_capability_leaf(self):
         self.run_cmd("policy")
-        result = self.run_cmd("set permissions.tools.local true")
+        result = self.run_cmd("set capabilities.web.read true")
         self.assertFalse(result.ok)
-        value = load_yaml(self.project / "trismind/policy.yaml")["permissions"]["tools"]["local"]
-        self.assertEqual(value, "ask")
+        value = load_yaml(self.project / "trismind/policy.yaml")["capabilities"]["web.read"]
+        self.assertEqual(value, "user_confirm")
 
     def test_validate_target_node_does_not_crash(self):
         from devkit.core.validation import validate_target
@@ -761,15 +806,16 @@ class DispatchTests(CanonicalHarness):
             self.assertFalse((root / "nodes/respond/node.yaml").exists())
             self.assertTrue((root / "workflows/flow.yaml").is_file())
             report = validate_project(layout)
-            self.assertTrue(report.ok, [issue.as_line() for issue in report.issues])
+            self.assertFalse(report.ok)
+            self.assertTrue(any(issue.field == "runtime" for issue in report.issues))
         finally:
             shutil.rmtree(root, ignore_errors=True)
 
-    def test_test_runner_honours_assert_mapping_and_rejects_empty_assertions(self):
+    def test_test_runner_honours_expect_contains_and_rejects_empty_assertions(self):
         good = self.project / "test/asserts.test.yaml"
         good.write_text(
             "id: asserts\nname: Asserts\ninput: hello\n"
-            "assert:\n  contains: Prototype\n  not_contains: impossible\n",
+            "expect_contains: Prototype\n",
             encoding="utf-8",
         )
         bad = self.project / "test/empty.test.yaml"
@@ -781,22 +827,18 @@ class DispatchTests(CanonicalHarness):
         self.assertFalse(result.ok)
         self.assertTrue(any("no supported assertion" in line for line in result.details))
 
-    def test_node_delete_does_not_destroy_unrelated_ability_markdown(self):
+    def test_node_delete_updates_only_structured_ability_fields(self):
         from devkit.services import ability as ability_service
 
         layout = self.app.canonical.layout()
         ability_service.create_node(layout, "general", "plan")
-        md = layout.ability_md("general")
-        md.write_text(
-            "# General\n\nPlanning prose must survive.\n"
-            "- plan: remove this line\n- respond: keep this line\n",
-            encoding="utf-8",
-        )
+        ability = load_yaml(layout.ability_yaml("general"))
+        ability["prompt"] = "Planning prose must survive."
+        layout.ability_yaml("general").write_text(dump_yaml(ability), encoding="utf-8")
         ability_service.delete_node(layout, "general", "plan")
-        text = md.read_text(encoding="utf-8")
-        self.assertIn("Planning prose must survive.", text)
-        self.assertIn("respond: keep this line", text)
-        self.assertNotIn("plan: remove this line", text)
+        updated = load_yaml(layout.ability_yaml("general"))
+        self.assertEqual(updated["prompt"], "Planning prose must survive.")
+        self.assertNotIn("plan", [item["name"] for item in updated["nodes"]])
 
     def test_mcp_rejects_credentials_in_command_and_url_userinfo(self):
         self.run_cmd("tool")
@@ -906,10 +948,10 @@ class DispatchTests(CanonicalHarness):
             self.run_cmd("knowledge")
             result = self.run_cmd(f"add rust {external}")
             self.assertTrue(result.ok, result.details)
-            self.assertFalse((self.project / "knowledge").joinpath("rust").exists())
-            entry = load_yaml(self.project / "knowledge/retrieval.yaml")["rust"]
-            self.assertEqual(entry["path"], str(external.resolve()))
-            self.assertNotIn("external", entry)
+            self.assertTrue((self.project / "knowledge/rust/retrieval.yaml").is_file())
+            entry = load_yaml(self.project / "knowledge/rust/retrieval.yaml")
+            self.assertEqual(entry["sources"][0]["path"], str(external.resolve()))
+            self.assertNotIn("external", entry["sources"][0])
             self.run_cmd("list")
             names = [item["name"] for item in self.app.canonical.list_page.filtered]
             self.assertIn("rust", names)
@@ -1138,7 +1180,6 @@ class NewContractTests(CanonicalHarness):
     def test_ide_completion_is_live_and_fuzzy(self):
         expected = {
             "ide general": "abilities/general/ability.yaml",
-            "ide ability.md": "abilities/general/ability.md",
             "ide abilit": "abilities/general/ability.yaml",
         }
         for query, path in expected.items():
@@ -1154,6 +1195,14 @@ class NewContractTests(CanonicalHarness):
         self.assertIn("    respond", text)
         self.assertNotIn("nodes        1 node · respond", text)
         self.app.canonical.list_page = None
+
+    def test_ability_with_nodes_may_omit_entry(self):
+        path = self.project / "abilities/general/ability.yaml"
+        data = load_yaml(path)
+        data.pop("entry", None)
+        path.write_text(dump_yaml(data), encoding="utf-8")
+        report = validate_project(self.app.canonical._validate_layout())
+        self.assertTrue(report.ok, [issue.as_line() for issue in report.issues])
 
     def test_missing_file_issue_reports_expected_path(self):
         from devkit.core.validation import ValidationIssue, ValidationReport
@@ -1196,10 +1245,10 @@ class NewContractTests(CanonicalHarness):
         result = self.run_cmd("validate ability.general.node.missing")
         self.assertFalse(result.ok)
 
-    def test_build_output_has_no_tests_counter(self):
+    def test_build_output_reports_tests_counter(self):
         result = self.run_cmd("build")
         self.assertTrue(result.ok, result.details)
-        self.assertFalse(any(line.strip().startswith("tests") for line in result.details))
+        self.assertTrue(any(line.strip().startswith("tests") for line in result.details))
 
     def test_submit_uses_message_and_preflight_checks(self):
         self.app.state.logged_in = True

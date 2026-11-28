@@ -125,9 +125,9 @@ MCP Tool 如何填写 capability 和自身调用控制，见 [MCP 权限配置](
 
 | 字段 | 类型 | 是否必填 | 说明 |
 |---|---|---:|---|
-| `network.default` | string | 是 | 目标主机既不在允许列表也不在拒绝列表时使用的裁决值 |
-| `network.allow_hosts` | list[string] | 是 | 项目可以访问的主机名列表 |
-| `network.deny_hosts` | list[string] | 是 | 项目始终禁止访问的主机名列表；优先于允许列表 |
+| [`network.default`](#网络边界) | string | 是 | 目标主机既不在允许列表也不在拒绝列表时使用的裁决值 |
+| [`network.allow_hosts`](#网络边界) | list[string] | 是 | 项目可以访问的主机名列表 |
+| [`network.deny_hosts`](#网络边界) | list[string] | 是 | 项目始终禁止访问的主机名列表；优先于允许列表 |
 
 `allow_hosts` 和 `deny_hosts` 只填写主机名，不填写协议、端口、路径或查询参数。例如：
 

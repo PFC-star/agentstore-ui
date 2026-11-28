@@ -31,7 +31,18 @@ def load_yaml(path: Path, *, default: Any = None) -> Any:
 
 
 def dump_yaml(data: Any) -> str:
-    return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False)
+    class IndentedSafeDumper(yaml.SafeDumper):
+        def increase_indent(self, flow: bool = False, indentless: bool = False) -> int:
+            return super().increase_indent(flow, False)
+
+    return yaml.dump(
+        data,
+        Dumper=IndentedSafeDumper,
+        sort_keys=False,
+        allow_unicode=True,
+        default_flow_style=False,
+        indent=2,
+    )
 
 
 def flatten(data: Any, prefix: str = "") -> list[tuple[str, Any]]:

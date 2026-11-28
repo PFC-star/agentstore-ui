@@ -102,10 +102,10 @@ class ProjectService:
         path = self.layout.ability_yaml(ability_id)
         data = self.read_yaml(path)
         existing = {
-            (entry.get("id") if isinstance(entry, dict) else entry): entry
+            (entry.get("name") if isinstance(entry, dict) else entry): entry
             for entry in (data.get("nodes") or [])
         }
-        data["nodes"] = [existing.get(nid, {"id": nid}) for nid in node_ids]
+        data["nodes"] = [existing.get(nid, {"name": nid, "description": nid}) for nid in node_ids]
         if data.get("entry") not in node_ids:
             data["entry"] = node_ids[0] if node_ids else ""
         tx = FileTransaction(self.root)
@@ -186,6 +186,11 @@ def rename_project_resource(layout: ProjectLayout, kind: str, old: str, new: str
     details.append(str(target.relative_to(layout.root)))
 
     if kind == "ability":
+        ability_yaml = target / "ability.yaml"
+        ability_data = load_yaml(source / "ability.yaml", default={}) or {}
+        if isinstance(ability_data, dict):
+            ability_data["name"] = new
+            tx.write_text(ability_yaml, dump_yaml(ability_data))
         config_path = layout.config_path
         if config_path.is_file():
             data = load_yaml(config_path, default={}) or {}
@@ -194,13 +199,18 @@ def rename_project_resource(layout: ProjectLayout, kind: str, old: str, new: str
                 tx.write_text(config_path, dump_yaml(data))
                 details.append(str(config_path.relative_to(layout.root)))
     elif kind == "node":
+        node_yaml = target / "node.yaml"
+        node_data = load_yaml(source / "node.yaml", default={}) or {}
+        if isinstance(node_data, dict):
+            node_data["name"] = new
+            tx.write_text(node_yaml, dump_yaml(node_data))
         ability_yaml = layout.ability_yaml(ability_id)
         data = load_yaml(ability_yaml, default={}) or {}
         entries = []
         for entry in data.get("nodes") or []:
-            name = entry.get("id") if isinstance(entry, dict) else entry
+            name = entry.get("name") if isinstance(entry, dict) else entry
             if name == old:
-                entries.append({**entry, "id": new} if isinstance(entry, dict) else new)
+                entries.append({**entry, "name": new} if isinstance(entry, dict) else new)
             else:
                 entries.append(entry)
         data["nodes"] = entries
@@ -208,13 +218,6 @@ def rename_project_resource(layout: ProjectLayout, kind: str, old: str, new: str
             data["entry"] = new
         tx.write_text(ability_yaml, dump_yaml(data))
         details.append(str(ability_yaml.relative_to(layout.root)))
-        ability_md = layout.ability_md(ability_id)
-        if ability_md.is_file():
-            text = ability_md.read_text(encoding="utf-8")
-            replaced = text.replace(old, new)
-            if replaced != text:
-                tx.write_text(ability_md, replaced)
-                details.append(str(ability_md.relative_to(layout.root)))
     elif kind in ("skill", "tool", "mcp"):
         section = "skills" if kind == "skill" else "tools"
         details.extend(_rename_node_refs(layout, section, old, new, tx))
@@ -253,11 +256,11 @@ def require_id(value: str, *, kind: str, allow_hyphen: bool = False) -> str:
 
 
 def require_skill_name(value: str) -> str:
-    if not is_skill_name(value):
+    if not is_resource_id(value):
         raise CommandError(
             ErrorCode.INVALID_VALUE,
             f"invalid Skill name: {value!r}",
-            remediation=["use lowercase letters, digits, hyphens or underscores"],
+            remediation=["use lowercase letters, digits and underscores; start with a letter"],
         )
     return value
 

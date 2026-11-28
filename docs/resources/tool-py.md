@@ -118,13 +118,13 @@ tools/local/report_export/
 
 | 字段 | 类型 | 是否必填 | 说明 |
 |---|---|---:|---|
-| `name` | string | 是 | Tool 名称，与目录名和 Node 引用一致 |
-| `description` | string | 是 | Tool 做什么以及何时调用 |
-| `input_schema` | JSON Schema object | 是 | 输入参数、类型、说明和必填项 |
-| `output_schema` | JSON Schema object | 是 | 返回字段、类型、说明和必填项 |
-| `capabilities` | list[string] | 是 | Tool 可能执行的受控能力 |
-| `timeout` | duration string | 是 | 单次调用最长运行时间 |
-| `max_retries` | integer | 是 | 首次失败后最多重试的次数 |
+| [`name`](#名称和说明) | string | 是 | Tool 名称，与目录名和 Node 引用一致 |
+| [`description`](#名称和说明) | string | 是 | Tool 做什么以及何时调用 |
+| [`input_schema`](#输入和输出) | JSON Schema object | 是 | 输入参数、类型、说明和必填项 |
+| [`output_schema`](#输入和输出) | JSON Schema object | 是 | 返回字段、类型、说明和必填项 |
+| [`capabilities`](#权限和凭据) | list[string] | 是 | Tool 可能执行的受控能力 |
+| [`timeout`](#超时和重试) | duration string | 是 | 单次调用最长运行时间 |
+| [`max_retries`](#超时和重试) | integer | 是 | 首次失败后最多重试的次数 |
 
 ## 名称和说明
 

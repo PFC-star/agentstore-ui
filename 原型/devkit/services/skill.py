@@ -89,14 +89,11 @@ def _skill_record(layout: ProjectLayout, name: str) -> dict[str, Any]:
 
 
 def _skill_markdown(name: str, description: str) -> str:
-    pretty = name.replace("_", " ").replace("-", " ").title()
     frontmatter = dump_yaml({"name": name, "description": description})
     return (
         f"---\n{frontmatter}---\n\n"
-        f"# {pretty}\n\n"
-        f"{description}\n\n"
-        "## Instructions\n\n"
-        "Describe the reusable process this Skill provides, step by step.\n"
+        f"# {name}\n\n"
+        "请在这里编写执行步骤。\n"
     )
 
 
@@ -153,21 +150,19 @@ def create_skill(layout: ProjectLayout, name: str,
                  description: str = "") -> dict[str, Any]:
     """Create ``skills/<name>/`` atomically and return its list record.
 
-    ``name`` must match ``[a-z0-9][a-z0-9_-]*``.  An existing Skill is never
-    overwritten.  Empty ``scripts/``, ``templates/``, ``references/`` and
-    ``assets/`` directories are created with ``.gitkeep`` placeholders.
+    ``name`` uses the common resource-name rule. An existing Skill is never
+    overwritten. The four resource directories are created genuinely empty.
     """
     require_skill_name(name)
     directory = layout.skill_dir(name)
     ensure_absent(directory, message=f"Skill already exists: {name}")
 
-    pretty = name.replace("_", " ").replace("-", " ").title()
-    desc = description.strip() or f"{pretty} skill."
+    desc = description.strip() or "请说明这个 Skill 做什么，以及何时使用。"
     files: dict[str, str] = {"SKILL.md": _skill_markdown(name, desc)}
-    for resource in RESOURCE_DIRS:
-        files[f"{resource}/.gitkeep"] = ""
 
     staging = _stage_files(layout.root, files, prefix=".devkit-skill-stage-")
+    for resource in RESOURCE_DIRS:
+        (staging / resource).mkdir()
     try:
         tx = FileTransaction(layout.root)
         tx.copy_tree(staging, directory)

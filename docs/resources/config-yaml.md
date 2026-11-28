@@ -10,7 +10,7 @@
 
 ```yaml
 metadata:
-  name: travel-guide-agent
+  name: travel_guide_agent
   display_name: 旅游攻略生成器
   description: 按目的地与偏好生成可执行的逐日行程。
 
@@ -69,19 +69,20 @@ env:
 
 | 字段 | 类型 | 是否必填 | 说明 |
 |---|---|---:|---|
-| `metadata.name` | string | 是 | 项目 ID，供 TrisMind 在校验、构建和运行时稳定识别项目 |
-| `metadata.display_name` | string | 是 | 面向用户显示的项目名称，可以使用中文和空格 |
-| `metadata.description` | string | 是 | 用一到三句话说明项目用途、主要输入和主要输出 |
+| [`metadata.name`](#项目信息) | string | 是 | 项目 ID，供 TrisMind 在校验、构建和运行时稳定识别项目 |
+| [`metadata.display_name`](#项目信息) | string | 是 | 面向用户显示的项目名称，可以使用中文和空格 |
+| [`metadata.description`](#项目信息) | string | 是 | 用一到三句话说明项目用途、主要输入和主要输出 |
 
 `metadata.name` 是项目的稳定 ID，不是面向用户显示的名称。TrisMind 使用它识别项目及其构建产物；创建项目后通常不应随意修改。`metadata.display_name` 才是界面中展示给用户的项目名称。
 
-项目 ID 必须以小写英文字母开头，后面可以使用小写英文字母、数字和中划线。ID 中不能包含空格、斜杠、反斜杠或连续两个点。例如：
+项目 ID 与其它资源名称使用同一规则：必须以小写英文字母开头，后面只能使用小写英文字母、数字和下划线。ID 中不能包含空格、中划线、点号、斜杠或反斜杠。例如：
 
-- `travel-guide-agent`：有效，适合作为旅游攻略项目的 ID；
+- `travel_guide_agent`：有效，适合作为旅游攻略项目的 ID；
+- `travel-guide-agent`：无效，包含中划线；
 - `Travel Guide`：无效，包含大写字母和空格；
 - `../travel-guide`：无效，包含路径跳转内容。
 
-项目 ID 与资源名称使用不同规则。项目 ID 可以使用中划线；Ability、Node、Skill、Tool、MCP 和 Knowledge 的名称使用小写字母、数字和下划线，详见[资源名称规则](index.md#名称规则)。
+完整规则见[资源名称规则](index.md#名称规则)。
 
 `metadata.description` 应说明项目实际能完成什么，而不是只写“Agent 项目”或“智能助手”。例如，“按目的地、日期和偏好生成包含交通、住宿与活动建议的逐日行程”比“旅游助手”更容易帮助用户和平台理解项目。
 
@@ -99,9 +100,9 @@ env:
 
 | 字段 | 类型 | 是否必填 | 说明 |
 |---|---|---:|---|
-| `provider` | string | 是 | 模型提供商，例如 `anthropic` |
-| `model` | string | 是 | 该提供商实际可用的模型名称 |
-| `max_output_tokens` | integer | 是 | 单次响应最多生成的 token 数，必须大于 `0` |
+| [`provider`](#模型档位) | string | 是 | 模型提供商，例如 `anthropic` |
+| [`model`](#模型档位) | string | 是 | 该提供商实际可用的模型名称 |
+| [`max_output_tokens`](#模型档位) | integer | 是 | 单次响应最多生成的 token 数，必须大于 `0` |
 
 三个档位都必须存在。您可以让不同档位使用不同模型，也可以暂时使用同一模型并设置不同的输出上限。填写的提供商和模型必须能够在当前运行环境中访问。
 
@@ -120,8 +121,8 @@ main_agent:
 
 | 字段 | 类型 | 是否必填 | 说明 |
 |---|---|---:|---|
-| `main_agent.model.provider` | string | 是 | Manager Agent 使用的模型提供商 |
-| `main_agent.model.model` | string | 是 | Manager Agent 使用的具体模型名称 |
+| [`main_agent.model.provider`](#manager-agent-模型) | string | 是 | Manager Agent 使用的模型提供商 |
+| [`main_agent.model.model`](#manager-agent-模型) | string | 是 | Manager Agent 使用的具体模型名称 |
 
 Manager Agent 负责理解用户目标、选择 Ability 并整理最终响应，因此这里直接指定模型，而不是引用 `model_tiers` 中的档位。模型必须能够在当前运行环境中访问。
 
@@ -131,12 +132,12 @@ Manager Agent 负责理解用户目标、选择 Ability 并整理最终响应，
 
 | 字段 | 类型 | 是否必填 | 允许值或限制 |
 |---|---|---:|---|
-| `run.default_ability` | string | 是 | 项目中已经存在的 Ability 名称 |
-| `run.default_plan_control` | string | 是 | `none`、`locked` 或 `editable` |
-| `run.default_workspace_mode` | string | 是 | 默认工作区使用方式：`versioned`、`direct` 或 `readonly` |
-| `run.default_capability_tier` | string | 是 | `fast`、`normal` 或 `advanced` |
-| `run.limits.max_duration` | duration | 是 | 大于 `0` 的整数加时间单位，例如 `30s`、`10m`、`2h` |
-| `run.limits.max_tool_calls` | integer | 是 | 大于或等于 `0`；`0` 表示本次运行不能调用 Tool |
+| [`run.default_ability`](#默认-ability) | string | 是 | 项目中已经存在的 Ability 名称 |
+| [`run.default_plan_control`](#plan-控制方式) | string | 是 | `none`、`locked` 或 `editable` |
+| [`run.default_workspace_mode`](#工作区模式) | string | 是 | 默认工作区使用方式：`versioned`、`direct` 或 `readonly` |
+| [`run.default_capability_tier`](#默认模型档位) | string | 是 | `fast`、`normal` 或 `advanced` |
+| [`run.limits.max_duration`](#运行限制) | duration | 是 | 大于 `0` 的整数加时间单位，例如 `30s`、`10m`、`2h` |
+| [`run.limits.max_tool_calls`](#运行限制) | integer | 是 | 大于或等于 `0`；`0` 表示本次运行不能调用 Tool |
 
 ### 默认 Ability
 
@@ -170,6 +171,10 @@ run:
 | `readonly` | 只允许读取工作区内容，不允许创建、修改或删除文件 |
 
 `versioned` 不会在每次修改后自动创建快照；快照由您通过 Workspace 命令创建。完整操作见 [工作区管理](../cli/4-3-common-commands.md#工作区管理)。工作区模式也不会放宽 Policy。即使使用 `direct`，`workspace.write` 被 Policy 拒绝时仍不能写入文件。
+
+### 默认模型档位
+
+`run.default_capability_tier` 指定本次运行没有单独选择模型档位时使用的默认值。它只能填写 `fast`、`normal` 或 `advanced`，并引用 [`model_tiers`](#模型档位) 中的同名配置。该字段选择档位，不直接填写模型提供商或模型名称。
 
 ### 运行限制
 

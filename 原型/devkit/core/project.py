@@ -60,7 +60,7 @@ def project_name(root: Path, config: Optional[dict] = None) -> str:
             return str(metadata["name"])
         if config.get("name"):
             return str(config["name"])
-    return slugify(Path(root).name) or "trismind-project"
+    return (slugify(Path(root).name).replace("-", "_") or "trismind_project")
 
 
 # ---------------------------------------------------------------------------
@@ -74,36 +74,78 @@ def minimal_project_files(name: str) -> dict[str, str]:
     config = {
         "metadata": {
             "name": name,
+            "display_name": name.replace("_", " ").title(),
             "description": f"{name} is a TrisMind project.",
-            "version": "0.1.0",
         },
-        "runtime": {
+        "model_tiers": {
+            "fast": {
+                "provider": "anthropic",
+                "model": "claude-haiku-4-5",
+                "max_output_tokens": 4000,
+            },
+            "normal": {
+                "provider": "anthropic",
+                "model": "claude-sonnet-4-6",
+                "max_output_tokens": 8000,
+            },
+            "advanced": {
+                "provider": "anthropic",
+                "model": "claude-opus-4-8",
+                "max_output_tokens": 16000,
+            },
+        },
+        "main_agent": {
+            "model": {
+                "provider": "anthropic",
+                "model": "claude-opus-4-8",
+            },
+        },
+        "run": {
             "default_ability": ability_id,
-            "default_model": "normal",
+            "default_plan_control": "none",
+            "default_workspace_mode": "versioned",
+            "default_capability_tier": "normal",
+            "limits": {
+                "max_duration": "30m",
+                "max_tool_calls": 50,
+            },
         },
-        "variables": {},
     }
     policy = {
-        "permissions": {
-            "tools": {"local": "ask", "mcp": "ask"},
-            "network": {"enabled": False},
-            "filesystem": {"project_write": "ask", "workspace": "allow"},
-        }
+        "default": "user_confirm",
+        "capabilities": {
+            "agent.plan": "allow",
+            "user.ask": "allow",
+            "knowledge.read": "allow",
+            "workspace.read": "allow",
+            "workspace.write": "user_confirm",
+            "workspace.delete": "deny",
+            "web.read": "user_confirm",
+            "ticket.create": "user_confirm",
+            "sandbox.execute": "deny",
+            "external.delete": "deny",
+        },
+        "network": {
+            "default": "deny",
+            "allow_hosts": [],
+            "deny_hosts": ["169.254.169.254", "localhost", "127.0.0.1"],
+        },
     }
     ability = {
-        "id": ability_id,
-        "name": "General",
+        "name": ability_id,
         "description": "Default Ability. It contains a minimal respond Node.",
         "entry": node_id,
         "nodes": [
-            {"id": node_id, "name": "Respond", "description": "Answer the user's request."}
+            {"name": node_id, "description": "Answer the user's request."}
         ],
+        "prompt": "Call respond to answer the user's request clearly and concisely.",
     }
     node = {
-        "id": node_id,
-        "name": "Respond",
+        "name": node_id,
         "description": "Answer the user's request using the project prompt.",
-        "prompt": "prompt.md",
+        "prompt": "Answer the user's request clearly and concisely. Ask for clarification when required information is missing.",
+        "requirements": "",
+        "dod": "Return a clear answer that addresses the user's request.",
         "skills": [],
         "tools": [],
         "knowledge": [],
@@ -112,24 +154,10 @@ def minimal_project_files(name: str) -> dict[str, str]:
         "trismind/config.yaml": dump_yaml(config),
         "trismind/policy.yaml": dump_yaml(policy),
         "abilities/general/ability.yaml": dump_yaml(ability),
-        "abilities/general/ability.md": (
-            "# General\n\n"
-            "The Manager Agent selects this Ability, then the entry Node "
-            "`respond` produces the answer.\n"
-        ),
         "abilities/general/nodes/respond/node.yaml": dump_yaml(node),
-        "abilities/general/nodes/respond/prompt.md": (
-            "# Respond\n\n"
-            "You are a helpful TrisMind agent. Answer the user's request clearly "
-            "and concisely. Ask for clarification when required information is missing.\n"
-        ),
-        "abilities/general/nodes/respond/description.md": (
-            "# Respond\n\nProduces the final answer for a request.\n"
-        ),
         "prompts/system.md": (
             "# Manager Agent\n\n"
-            "You coordinate the available Abilities. Select the most suitable "
-            "Ability for the user's request and let its Nodes execute.\n"
+            "理解用户目标，选择最合适的 Ability，并整理最终响应。\n"
         ),
         "test/basic.test.yaml": dump_yaml({
             "id": "basic",
@@ -137,11 +165,6 @@ def minimal_project_files(name: str) -> dict[str, str]:
             "input": "hello",
             "expect_contains": "hello",
         }),
-        "skills/.gitkeep": "",
-        "tools/local/.gitkeep": "",
-        "tools/mcp/.gitkeep": "",
-        "knowledge/.gitkeep": "",
-        "workspace/.gitkeep": "",
     }
 
 
@@ -150,87 +173,95 @@ def demo_project_files(name: str = "Travel Guide") -> dict[str, str]:
     files = minimal_project_files(slugify(name) or "travel-guide-agent")
     ability_id = "guide_planning"
     ability = {
-        "id": ability_id,
-        "name": "Travel Guide Planning",
+        "name": ability_id,
         "description": "Collect the trip brief and generate a day-by-day itinerary.",
         "entry": "collect_info",
         "nodes": [
-            {"id": "collect_info", "name": "Collect information",
+            {"name": "collect_info",
              "description": "Ask for destination, dates, budget and preferences."},
-            {"id": "generate_itinerary", "name": "Generate itinerary",
+            {"name": "generate_itinerary",
              "description": "Produce a day-by-day itinerary with sources and budget."},
         ],
+        "prompt": "Call collect_info first, then generate_itinerary after requirements are complete.",
     }
     collect = {
-        "id": "collect_info",
-        "name": "Collect information",
+        "name": "collect_info",
         "description": "Ask the user for the information required to plan the trip.",
-        "prompt": "prompt.md",
-        "requirements": "requirements.md",
+        "prompt": "Ask concise questions for destination, travel dates, party size, budget and interests. Do not invent missing facts.",
+        "requirements": "Destination, travel dates, party size and budget are required.",
+        "dod": "All required trip information is present or explicitly marked missing.",
         "skills": [],
         "tools": ["weather_query"],
         "knowledge": ["travel_guides"],
     }
     generate = {
-        "id": "generate_itinerary",
-        "name": "Generate itinerary",
+        "name": "generate_itinerary",
         "description": "Generate a day-by-day itinerary that satisfies the DoD.",
-        "prompt": "prompt.md",
-        "dod": "dod.md",
+        "prompt": "Produce a day-by-day itinerary using the travel guides and weather tool. Cite every factual claim.",
+        "requirements": "A complete trip brief is required.",
+        "dod": "Every day has activities, the total is within budget and destination facts cite sources.",
         "skills": ["plan_itinerary"],
         "tools": ["weather_query"],
         "knowledge": ["travel_guides"],
     }
-    knowledge_entry = {
-        "travel_guides": {
-            "path": "knowledge/travel_guides",
-            "formats": ["markdown", "yaml"],
-        }
+    knowledge_config = {
+        "name": "travel_guides",
+        "sources": [
+            {
+                "path": "source/guides",
+                "type": "directory",
+                "format": "markdown",
+            },
+        ],
+        "retrieval": {
+            "top_k": 10,
+            "score_threshold": 0.75,
+            "retrieval_mode": "hybrid",
+            "max_chunks": 5,
+        },
     }
     demo = dict(files)
     demo.update({
         "trismind/config.yaml": dump_yaml({
             "metadata": {
-                "name": "travel-guide-agent",
+                "name": "travel_guide_agent",
+                "display_name": "Travel Guide Agent",
                 "description": "A travel planning agent demo.",
-                "version": "0.1.0",
             },
-            "runtime": {"default_ability": ability_id, "default_model": "normal"},
-            "variables": {"default_currency": "CNY"},
+            "model_tiers": {
+                "fast": {
+                    "provider": "anthropic",
+                    "model": "claude-haiku-4-5",
+                    "max_output_tokens": 4000,
+                },
+                "normal": {
+                    "provider": "anthropic",
+                    "model": "claude-sonnet-4-6",
+                    "max_output_tokens": 8000,
+                },
+                "advanced": {
+                    "provider": "anthropic",
+                    "model": "claude-opus-4-8",
+                    "max_output_tokens": 16000,
+                },
+            },
+            "main_agent": {
+                "model": {
+                    "provider": "anthropic",
+                    "model": "claude-opus-4-8",
+                },
+            },
+            "run": {
+                "default_ability": ability_id,
+                "default_plan_control": "none",
+                "default_workspace_mode": "versioned",
+                "default_capability_tier": "advanced",
+                "limits": {"max_duration": "30m", "max_tool_calls": 50},
+            },
         }),
         f"abilities/{ability_id}/ability.yaml": dump_yaml(ability),
-        f"abilities/{ability_id}/ability.md": (
-            "# Travel Guide Planning\n\n"
-            "1. `collect_info` gathers destination, dates, budget and preferences.\n"
-            "2. `generate_itinerary` produces a day-by-day plan and checks the DoD.\n"
-        ),
         f"abilities/{ability_id}/nodes/collect_info/node.yaml": dump_yaml(collect),
-        f"abilities/{ability_id}/nodes/collect_info/prompt.md": (
-            "# Collect information\n\n"
-            "Ask concise questions for: destination, travel dates, party size, "
-            "budget and interests. Do not invent missing facts.\n"
-        ),
-        f"abilities/{ability_id}/nodes/collect_info/description.md": (
-            "# Collect information\n\nCollects the trip brief.\n"
-        ),
-        f"abilities/{ability_id}/nodes/collect_info/requirements.md": (
-            "# Required information\n\n- destination\n- travel dates\n- party size\n- budget\n"
-        ),
         f"abilities/{ability_id}/nodes/generate_itinerary/node.yaml": dump_yaml(generate),
-        f"abilities/{ability_id}/nodes/generate_itinerary/prompt.md": (
-            "# Generate itinerary\n\n"
-            "Produce a day-by-day itinerary. Use the travel guides and the weather "
-            "tool. Every factual claim must name its source.\n"
-        ),
-        f"abilities/{ability_id}/nodes/generate_itinerary/description.md": (
-            "# Generate itinerary\n\nBuilds the final itinerary.\n"
-        ),
-        f"abilities/{ability_id}/nodes/generate_itinerary/dod.md": (
-            "# Definition of done\n\n"
-            "- Every day has morning/afternoon/evening activities.\n"
-            "- Budget total is within the stated budget.\n"
-            "- At least one source is cited for each destination fact.\n"
-        ),
         "skills/plan_itinerary/SKILL.md": (
             "---\n"
             "name: plan_itinerary\n"
@@ -241,53 +272,43 @@ def demo_project_files(name: str = "Travel Guide") -> dict[str, str]:
             "2. Leave buffer time between activities.\n"
             "3. Keep a daily budget note.\n"
         ),
-        "skills/plan_itinerary/scripts/.gitkeep": "",
         "skills/plan_itinerary/templates/itinerary.md": (
             "# {{destination}} itinerary\n\n"
             "## Day {{day}}\n\n- Morning:\n- Afternoon:\n- Evening:\n"
         ),
-        "skills/plan_itinerary/references/.gitkeep": "",
-        "skills/plan_itinerary/assets/.gitkeep": "",
         "tools/local/weather_query/tool.py": (
-            '"""Prototype weather tool."""\n\n'
-            "from typing import Any\n\n\n"
-            "def weather_query(city: str, date: str) -> dict[str, Any]:\n"
-            '    """Return a deterministic prototype forecast."""\n'
-            "    return {\n"
-            '        "city": city,\n'
-            '        "date": date,\n'
-            '        "summary": "Sunny",\n'
-            '        "temperature_c": 22,\n'
-            '        "source": "prototype",\n'
-            "    }\n"
-        ),
-        "tools/local/weather_query/README.md": (
-            "# weather_query\n\n"
-            "Prototype-only weather lookup. Returns deterministic sample data.\n"
+            "from typing import Any\n\nfrom devkit.decorators import tool\n\n\n"
+            "@tool(\n"
+            '    name="weather_query",\n'
+            '    description="Query a destination forecast.",\n'
+            '    input_schema={"type": "object", "properties": {"query": {"type": "string", "description": "Destination and date."}}, "required": ["query"]},\n'
+            '    output_schema={"type": "object", "properties": {"ok": {"type": "boolean", "description": "Whether the query succeeded."}}, "required": ["ok"]},\n'
+            '    capabilities=["web.read"],\n    timeout="30s",\n    max_retries=0,\n)\n'
+            "def run(query: str) -> dict[str, Any]:\n"
+            '    return {"ok": True}\n'
         ),
         "prompts/system.md": (
             "# Manager Agent\n\n"
             "You manage the travel planning Ability. Pick the workflow that fits "
             "the request and never fabricate destination facts.\n"
         ),
-        "knowledge/travel_guides/kyoto.md": (
+        "source/guides/kyoto.md": (
             "# Kyoto\n\n"
             "- Fushimi Inari is best visited early morning.\n"
             "- Arashiyama is reachable by the JR Sagano line.\n"
         ),
-        "knowledge/travel_guides/tokyo.md": (
+        "source/guides/tokyo.md": (
             "# Tokyo\n\n"
             "- Shinjuku Gyoen is closed on Mondays.\n"
             "- The Yamanote line loops through major districts.\n"
         ),
-        "knowledge/retrieval.yaml": dump_yaml(knowledge_entry),
+        "knowledge/travel_guides/retrieval.yaml": dump_yaml(knowledge_config),
         "test/basic_travel_guide.test.yaml": dump_yaml({
             "id": "basic_travel_guide",
             "name": "Itinerary contains a day plan",
             "input": "Plan a two day trip to Kyoto",
             "expect_contains": "Day",
         }),
-        "workspace/.gitkeep": "",
     })
     # Remove the generic minimal Ability files; the demo has its own.
     for key in list(demo):
@@ -306,11 +327,13 @@ def demo_project_files(name: str = "Travel Guide") -> dict[str, str]:
 # Atomic creation
 # ---------------------------------------------------------------------------
 
-def _write_tree_atomic(root: Path, files: dict[str, str]) -> None:
+def _write_tree_atomic(root: Path, files: dict[str, str], directories: tuple[str, ...] = ()) -> None:
     root.mkdir(parents=True, exist_ok=True)
     tx = FileTransaction(root)
     for rel, content in files.items():
         tx.write_text(root / rel, content)
+    for rel in directories:
+        tx.mkdir(root / rel)
     tx.commit()
 
 
@@ -337,7 +360,11 @@ def create_minimal_project(root: Path, *, name: Optional[str] = None) -> Path:
         )
     if detection.kind == "missing":
         root.mkdir(parents=True, exist_ok=False)
-    _write_tree_atomic(root, minimal_project_files(name or project_name(root)))
+    _write_tree_atomic(
+        root,
+        minimal_project_files(name or project_name(root)),
+        ("skills", "tools/local", "tools/mcp", "knowledge", "workspace"),
+    )
     return root
 
 
@@ -353,7 +380,17 @@ def create_demo_project(root: Path) -> Path:
             "trismind demo requires a completely empty current directory",
             details=[f"directory: {root}", f"entries: {detection.entry_count}"],
         )
-    _write_tree_atomic(root, demo_project_files())
+    _write_tree_atomic(
+        root,
+        demo_project_files(),
+        (
+            "tools/mcp",
+            "workspace",
+            "skills/plan_itinerary/scripts",
+            "skills/plan_itinerary/references",
+            "skills/plan_itinerary/assets",
+        ),
+    )
     return root
 
 

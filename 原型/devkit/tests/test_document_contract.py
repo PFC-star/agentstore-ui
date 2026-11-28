@@ -212,14 +212,15 @@ class DocumentContractTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertFalse((self.temp_root / ".trismind/builds").exists())
 
-    def test_submit_uses_config_version_and_default_note(self):
+    def test_submit_uses_local_history_and_default_note(self):
         self.app.state.logged_in = True
         self.app.state.account = "dev@example.com"
         self.app.state.online = True
         result = self.run_cmd("submit")
         self.assertTrue(result.ok, result.details)
         config = load_yaml(self.temp_root / "trismind/config.yaml")
-        self.assertEqual(config["metadata"]["version"], "0.1.1")
+        self.assertNotIn("version", config["metadata"])
+        self.assertEqual(result.data["version"], "0.1.1")
         submissions = list((self.temp_root / ".trismind/submissions").glob("*.json"))
         self.assertEqual(len(submissions), 1)
         import json

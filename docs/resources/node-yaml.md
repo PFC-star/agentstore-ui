@@ -82,7 +82,7 @@ Ability 的整体调用规则写在 [`ability.yaml`](ability-yaml.md#执行规�
 三个列表都使用资源的 `name`：
 
 - `skills` 引用项目 `skills/<name>/SKILL.md`，详见 [Skill](skill-md.md)。
-- `tools` 可以引用本地 Tool 名称或已启用的 MCP Tool 名称，详见[本地 Tool](tool-py.md)和 [MCP Tool](mcp-config.md#工具清单与权限)。
+- `tools` 可以引用本地 Tool 名称或已启用的 MCP Tool 名称，详见[本地 Tool](tool-py.md)和 [MCP Tool](mcp-config.md#发现并登记工具)。
 - `knowledge` 引用 `knowledge/<name>/retrieval.yaml` 定义的 Knowledge 名称，详见 [Knowledge](retrieval-yaml.md#node-引用)。
 
 没有引用时保留空数组 `[]`。同一列表中不能重复名称。引用不存在、MCP Tool 未启用或资源名称错误时，`validate` 会报告无法解析的引用。

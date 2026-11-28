@@ -65,17 +65,18 @@ class SkillServiceTests(ServiceTestBase):
         meta = yaml.safe_load(text.split("---", 2)[1])
         self.assertEqual(meta["name"], "parse_intent")
         self.assertEqual(meta["description"], "Parse a user's travel intent.")
-        self.assertIn("## Instructions", text)
+        self.assertIn("请在这里编写执行步骤。", text)
         for resource in ("scripts", "templates", "references", "assets"):
-            self.assertTrue((directory / resource / ".gitkeep").is_file())
+            self.assertTrue((directory / resource).is_dir())
+            self.assertEqual(list((directory / resource).iterdir()), [])
 
         report = skill.validate_skills(self.layout, "parse_intent")
         self.assertTrue(report.ok, [issue.as_line() for issue in report.issues])
 
     def test_create_skill_defaults_description(self) -> None:
-        record = skill.create_skill(self.layout, "empty-notes")
-        self.assertTrue(record["description"])
-        self.assertTrue(skill.validate_skills(self.layout, "empty-notes").ok)
+        record = skill.create_skill(self.layout, "empty_notes")
+        self.assertEqual(record["description"], "请说明这个 Skill 做什么，以及何时使用。")
+        self.assertTrue(skill.validate_skills(self.layout, "empty_notes").ok)
 
     def test_create_skill_rejects_duplicate_and_invalid_name(self) -> None:
         skill.create_skill(self.layout, "parse_intent")
@@ -83,7 +84,7 @@ class SkillServiceTests(ServiceTestBase):
             skill.create_skill(self.layout, "parse_intent")
         self.assertEqual(duplicate.exception.code, ErrorCode.ALREADY_EXISTS)
 
-        for bad_name in ("Bad_Name", "../escape", "with/slash", ""):
+        for bad_name in ("Bad_Name", "bad-name", "1bad", "../escape", "with/slash", ""):
             with self.assertRaises(CommandError) as invalid:
                 skill.create_skill(self.layout, bad_name)
             self.assertEqual(invalid.exception.code, ErrorCode.INVALID_VALUE)
@@ -108,7 +109,7 @@ class SkillServiceTests(ServiceTestBase):
         self.assertEqual(records[1]["counts"]["scripts"], 0)
         self.assertEqual(records[1]["used_by"], [])
 
-    def test_validate_detects_bad_frontmatter_and_script_syntax(self) -> None:
+    def test_validate_checks_frontmatter_but_does_not_parse_scripts(self) -> None:
         skill.create_skill(self.layout, "broken", "Broken skill.")
         self.layout.skill_md("broken").write_text("# no frontmatter\n", encoding="utf-8")
         report = skill.validate_skills(self.layout)
@@ -118,9 +119,7 @@ class SkillServiceTests(ServiceTestBase):
         skill.create_skill(self.layout, "scripted", "Scripted skill.")
         self.write("skills/scripted/scripts/bad.py", "def broken(:\n")
         report = skill.validate_skills(self.layout, "scripted")
-        self.assertFalse(report.ok)
-        codes = {issue.code for issue in report.issues}
-        self.assertIn("invalid_syntax", codes)
+        self.assertTrue(report.ok, [issue.as_line() for issue in report.issues])
 
     def test_validate_unknown_name_reports_issue(self) -> None:
         report = skill.validate_skills(self.layout, "missing_skill")
@@ -181,22 +180,24 @@ class KnowledgeServiceTests(ServiceTestBase):
         self.assertEqual(result["name"], "travel_guides")
         self.assertEqual(result["files"], 3)
         self.assertEqual(result["destination"], "source/guides")
-        self.assertEqual(result["retrieval"], "knowledge/retrieval.yaml")
-        # Nothing is copied: the source keeps its own files and no
-        # knowledge/<name>/ directory is created.
+        self.assertEqual(result["retrieval"],
+                         "knowledge/travel_guides/retrieval.yaml")
+        # Nothing is copied: the Knowledge directory only contains config.
         self.assertTrue((source / "index.md").is_file())
         self.assertTrue((source / "nested" / "details.markdown").is_file())
-        self.assertFalse(self.layout.knowledge_base_dir("travel_guides").exists())
+        self.assertTrue(self.layout.knowledge_retrieval("travel_guides").is_file())
 
     def test_add_knowledge_writes_retrieval_entry(self) -> None:
         self.make_source_tree()
         knowledge.add_knowledge(self.layout, "travel_guides", "source/guides")
 
-        retrieval = load_yaml(self.layout.retrieval_path)
-        self.assertEqual(retrieval["travel_guides"], {
-            "path": "source/guides",
-            "formats": ["markdown", "yaml"],
-        })
+        retrieval = load_yaml(self.layout.knowledge_retrieval("travel_guides"))
+        self.assertEqual(retrieval["name"], "travel_guides")
+        self.assertEqual(retrieval["sources"], [
+            {"path": "source/guides", "type": "directory", "format": "markdown"},
+            {"path": "source/guides", "type": "directory", "format": "yaml"},
+        ])
+        self.assertEqual(retrieval["retrieval"], knowledge.DEFAULT_RETRIEVAL)
         report = knowledge.validate_knowledge_bases(
             self.layout, "travel_guides")
         self.assertTrue(report.ok, [issue.as_line() for issue in report.issues])
@@ -204,10 +205,10 @@ class KnowledgeServiceTests(ServiceTestBase):
     def test_add_single_file_and_duplicate(self) -> None:
         self.write("docs/guide.md", "# Guide\n\nContent.\n")
         knowledge.add_knowledge(self.layout, "doc_base", "docs/guide.md")
-        self.assertFalse(self.layout.knowledge_base_dir("doc_base").exists())
-        retrieval = load_yaml(self.layout.retrieval_path)
-        self.assertEqual(retrieval["doc_base"]["path"], "docs/guide.md")
-        self.assertEqual(retrieval["doc_base"]["formats"], ["markdown"])
+        retrieval = load_yaml(self.layout.knowledge_retrieval("doc_base"))
+        self.assertEqual(retrieval["sources"], [{
+            "path": "docs/guide.md", "type": "file", "format": "markdown",
+        }])
 
         with self.assertRaises(CommandError) as duplicate:
             knowledge.add_knowledge(self.layout, "doc_base", "docs/guide.md")
@@ -218,8 +219,8 @@ class KnowledgeServiceTests(ServiceTestBase):
         absolute = str((self.root / "docs" / "guide.md").resolve())
         # An absolute path is registered in place as well.
         knowledge.add_knowledge(self.layout, "abs_inside", absolute)
-        retrieval = load_yaml(self.layout.retrieval_path)
-        self.assertEqual(retrieval["abs_inside"]["path"], "docs/guide.md")
+        retrieval = load_yaml(self.layout.knowledge_retrieval("abs_inside"))
+        self.assertEqual(retrieval["sources"][0]["path"], "docs/guide.md")
         self.assertTrue((self.root / "docs" / "guide.md").is_file())
         for bad in ("docs/../docs/guide.md", "../outside.md"):
             with self.assertRaises(CommandError) as exc:
@@ -242,29 +243,19 @@ class KnowledgeServiceTests(ServiceTestBase):
         result = knowledge.add_knowledge(self.layout, "plain_dir", "source/plain")
         self.assertEqual(result["name"], "plain_dir")
         self.assertEqual(result["files"], 0)
-        entry = load_yaml(self.layout.retrieval_path)["plain_dir"]
-        self.assertEqual(entry["path"], "source/plain")
+        entry = load_yaml(self.layout.knowledge_retrieval("plain_dir"))
+        self.assertEqual(entry["sources"], [
+            {"path": "source/plain", "type": "directory", "format": "markdown"},
+            {"path": "source/plain", "type": "directory", "format": "yaml"},
+        ])
 
     def test_add_knowledge_rollback_leaves_zero_changes(self) -> None:
         self.make_source_tree()
-        retrieval_existed = self.layout.retrieval_path.exists()
-        before_retrieval = (
-            self.layout.retrieval_path.read_text(encoding="utf-8")
-            if retrieval_existed else None
-        )
-
         with mock.patch.object(FileTransaction, "_apply", _explode_after_apply):
             with self.assertRaises(RuntimeError):
                 knowledge.add_knowledge(self.layout, "rollback_kb", "source/guides")
 
         self.assertFalse((self.layout.knowledge_dir / "rollback_kb").exists())
-        if retrieval_existed:
-            self.assertEqual(
-                self.layout.retrieval_path.read_text(encoding="utf-8"),
-                before_retrieval,
-            )
-        else:
-            self.assertFalse(self.layout.retrieval_path.exists())
         self.assertEqual(self.layout.knowledge_names(), [])
         leftovers = [p.name for p in self.root.iterdir() if "stage" in p.name]
         self.assertEqual(leftovers, [])
@@ -281,7 +272,11 @@ class KnowledgeServiceTests(ServiceTestBase):
         self.assertEqual(record["path"], "source/guides")
         self.assertNotIn("external", record)
         self.assertEqual(record["file_count"], 3)
-        self.assertEqual(record["format"], "dir")
+        self.assertEqual(record["format"], "markdown, yaml")
+        self.assertEqual(record["mode"], "hybrid")
+        self.assertEqual(record["top_k"], 10)
+        self.assertEqual(record["config"],
+                         "knowledge/travel_guides/retrieval.yaml")
         self.assertEqual(record["used_by"], ["general/respond"])
         datetime.fromisoformat(record["modified"])
 
@@ -300,9 +295,10 @@ class KnowledgeServiceTests(ServiceTestBase):
 
         self.make_source_tree()
         knowledge.add_knowledge(self.layout, "travel_guides", "source/guides")
-        retrieval = load_yaml(self.layout.retrieval_path)
-        retrieval["travel_guides"]["path"] = "source/missing"
-        self.layout.retrieval_path.write_text(dump_yaml(retrieval), encoding="utf-8")
+        path = self.layout.knowledge_retrieval("travel_guides")
+        retrieval = load_yaml(path)
+        retrieval["sources"][0]["path"] = "source/missing"
+        path.write_text(dump_yaml(retrieval), encoding="utf-8")
         report = knowledge.validate_knowledge_bases(self.layout, "travel_guides")
         self.assertFalse(report.ok)
         self.assertIn("missing_file", {issue.code for issue in report.issues})
@@ -365,9 +361,8 @@ class KnowledgeServiceTests(ServiceTestBase):
         self.assertTrue((self.root / "source/a/one.md").is_file())
         self.assertTrue((self.root / "source/b/two.yaml").is_file())
 
-        retrieval = load_yaml(self.layout.retrieval_path)
-        self.assertNotIn("alpha_kb", retrieval)
-        self.assertIn("beta_kb", retrieval)
+        self.assertFalse(self.layout.knowledge_base_dir("alpha_kb").exists())
+        self.assertTrue(self.layout.knowledge_retrieval("beta_kb").is_file())
         node = load_yaml(self.layout.node_yaml("general", "respond"))
         self.assertEqual(node["knowledge"], [{"ref": "beta_kb"}])
 

@@ -131,6 +131,7 @@ class ListPage:
     """
 
     kind: str
+    ability_id: str = ""
     items: list[dict[str, Any]] = field(default_factory=list)
     index: int = 0
     query: str = ""
@@ -608,6 +609,7 @@ class CanonicalCommands:
         self.panel = None
         self.list_page = ListPage(
             kind=kind,
+            ability_id=self.scope.ability_id if kind == SCOPE_NODE else "",
             items=items,
             on_preview=lambda item: self._page_open_detail(item),
             on_rename=lambda item: self._page_open_rename(item),
@@ -620,7 +622,10 @@ class CanonicalCommands:
         if self.list_page is None:
             return
         try:
-            self.list_page.items = self._list_items(kind)
+            self.list_page.items = self._list_items(
+                kind,
+                ability_id=self.list_page.ability_id,
+            )
         except CommandError:
             pass
         self.list_page.index = min(self.list_page.index, max(0, len(self.list_page.filtered) - 1))
@@ -643,7 +648,7 @@ class CanonicalCommands:
             return f"{delta // 3600} hours ago"
         return f"{delta // 86400} days ago"
 
-    def _list_items(self, kind: str) -> list[dict[str, Any]]:
+    def _list_items(self, kind: str, *, ability_id: str = "") -> list[dict[str, Any]]:
         layout = self._validate_layout()
         if kind == SCOPE_WORKSPACE:
             rows = workspace_service.list_workspaces(
@@ -677,15 +682,14 @@ class CanonicalCommands:
                 ]),
             } for record in ability_service.list_abilities(layout)]
         if kind == SCOPE_NODE:
-            ability_id = self.scope.ability_id
+            ability_id = ability_id or self.scope.ability_id
             entry_node = _entry_node(layout.load_ability(ability_id))
             items = []
             for record in ability_service.list_nodes(layout, ability_id):
-                directory = record.path.parent
                 flags = ["entry" if (record.id == entry_node or record.data.get("entry") is True) else "normal"]
-                if (directory / "requirements.md").is_file():
+                if str(record.data.get("requirements") or "").strip():
                     flags.append("requirements")
-                if (directory / "dod.md").is_file():
+                if str(record.data.get("dod") or "").strip():
                     flags.append("dod")
                 items.append({
                     "name": record.id,
@@ -964,8 +968,20 @@ class CanonicalCommands:
             return [value, f"ability  {ability_id}",
                     f"path     abilities/{ability_id}/nodes/{value}/",
                     "", "同步更新",
-                    f"  • abilities/{ability_id}/ability.yaml",
-                    f"  • abilities/{ability_id}/ability.md"]
+                    f"  • abilities/{ability_id}/ability.yaml"]
+        if kind == SCOPE_KNOWLEDGE:
+            row = next((item for item in knowledge_service.list_knowledge(layout)
+                        if item["name"] == value), {})
+            references = row.get("used_by") or []
+            lines = [value,
+                     f"source      {row.get('path') or '-'}",
+                     f"config      knowledge/{value}/retrieval.yaml"]
+            if references:
+                lines.extend(["", "同步更新"])
+                lines.extend(f"  • {reference}" for reference in references)
+            lines.extend(["", "不会删除",
+                          f"  • {row.get('path') or 'sources[].path'}"])
+            return lines
         path = {
             SCOPE_SKILL: f"skills/{value}/",
             SCOPE_TOOL: f"tools/local/{value}/",
@@ -1060,8 +1076,8 @@ class CanonicalCommands:
             entry = _entry_node(layout.load_ability(ability_id))
             return OperationResult.info("", details=[
                 f"  entry         {'yes' if record.id == entry or record.data.get('entry') is True else 'no'}",
-                f"  requirements  {'present' if (directory / 'requirements.md').is_file() else 'absent'}",
-                f"  dod           {'present' if (directory / 'dod.md').is_file() else 'absent'}",
+                f"  requirements  {'present' if str(record.data.get('requirements') or '').strip() else 'absent'}",
+                f"  dod           {'present' if str(record.data.get('dod') or '').strip() else 'absent'}",
                 f"  path          {display_path(directory, layout.root)}/",
             ])
         if kind == SCOPE_SKILL:
@@ -1082,8 +1098,11 @@ class CanonicalCommands:
             if row is None:
                 return OperationResult.failure(ErrorCode.NOT_FOUND, f"tool not found: {name}")
             return OperationResult.info("", details=[
-                f"  entry     {row.get('entry', '')}",
-                f"  function  {row.get('function', '')}",
+                f"  entry         {row.get('entry', '')}",
+                f"  function      {row.get('function', '')}",
+                f"  timeout       {row.get('timeout') or '-'}",
+                f"  max_retries   {row.get('max_retries') if row.get('max_retries') is not None else '-'}",
+                f"  capabilities  {', '.join(row.get('capabilities') or []) or 'none'}",
             ])
         if kind == SCOPE_MCP:
             row = next((r for r in mcp_service.list_servers(layout)
@@ -1107,8 +1126,11 @@ class CanonicalCommands:
                 f"  files      {self._count(int(row.get('file_count') or 0), 'file')} · "
                 f"{self._human_size(row.get('size_bytes') or 0)}",
                 f"  format     {row['format']}",
+                f"  mode       {row.get('mode') or '-'}",
+                f"  top_k      {row.get('top_k') or '-'}",
                 f"  modified   {row.get('modified') or '-'}",
                 f"  path       {row.get('path', '')}",
+                f"  config     {row.get('config', '')}",
             ])
         if kind == SCOPE_TEST:
             rows = testrunner.history(layout, name)
@@ -1629,12 +1651,9 @@ class CanonicalCommands:
                     out.append("")
                 out.append(f"ability · {ability_id}")
                 out.append(f"  ✅ abilities/{ability_id}/ability.yaml")
-                out.append(f"  ✅ abilities/{ability_id}/ability.md")
                 for node_id in layout.node_ids(ability_id):
                     out.append(f"  node · {node_id}")
                     out.append("    ✅ node.yaml")
-                    out.append("    ✅ prompt.md")
-                    out.append("    ✅ description.md")
             return out or ["(none)"]
         if scope == "skill":
             return CanonicalCommands._tree_entries(
@@ -1677,14 +1696,11 @@ class CanonicalCommands:
         def ability_block(ability_id: str, *, include_nodes: bool = True,
                           only_node: str = "") -> list[str]:
             block = [f"ability · {ability_id}",
-                     file_line(f"abilities/{ability_id}/ability.yaml"),
-                     file_line(f"abilities/{ability_id}/ability.md")]
+                     file_line(f"abilities/{ability_id}/ability.yaml")]
             names = [only_node] if only_node else layout.node_ids(ability_id)
             for node_id in names:
                 block.append(f"  node · {node_id}")
                 block.append("    ✅ node.yaml")
-                block.append("    ✅ prompt.md")
-                block.append("    ✅ description.md")
             return block
 
         if scope in ("project", ""):
@@ -1722,8 +1738,7 @@ class CanonicalCommands:
                     file_line(f"skills/{scope.split('.', 1)[1]}/SKILL.md")]
         if scope.startswith("tool."):
             name = scope.split(".", 1)[1]
-            return [f"tool · {name}", file_line(f"tools/local/{name}/tool.py"),
-                    file_line(f"tools/local/{name}/README.md")]
+            return [f"tool · {name}", file_line(f"tools/local/{name}/tool.py")]
         if scope.startswith("mcp."):
             name = scope.split(".", 1)[1]
             return [f"mcp · {name}", file_line(f"tools/mcp/{name}/config.yaml")]
@@ -1736,7 +1751,7 @@ class CanonicalCommands:
         if scope == "policy":
             return ["project", file_line("trismind/policy.yaml")]
         if scope == "config":
-            return ["project", file_line("trismind/config.yaml")]
+            return ["config", file_line("trismind/config.yaml")]
         if scope == "prompt":
             return ["prompt", file_line("prompts/system.md")]
         return [f"✅ {scope}"]
@@ -1802,7 +1817,7 @@ class CanonicalCommands:
             record = layout.load_ability(ability_id)
             nodes = layout.node_ids(ability_id)
             suffix = f"{len(nodes)} node" if len(nodes) == 1 else f"{len(nodes)} nodes"
-            options.append((ability_id, f"{record.name}  {suffix}", ability_id))
+            options.append((ability_id, f"{record.description or '-'}  {suffix}", ability_id))
         options.append(("+ New Ability", "create a new Ability", "new"))
 
         def selected(value: Any) -> Optional[OperationResult]:
@@ -1814,7 +1829,7 @@ class CanonicalCommands:
 
         if not abilities:
             return self._choose(
-                "Select Ability",
+                "Select ability",
                 [("New Ability", "create the first Ability", "new")],
                 selected,
             )
@@ -1833,7 +1848,7 @@ class CanonicalCommands:
         return OperationResult.success(
             f"created ability {record.id}",
             details=[f"path   {display_path(record.path.parent, layout.root)}/",
-                     "files  ability.yaml · ability.md"],
+                     "file   ability.yaml"],
         )
 
     def enter_skill(self, parsed: ParsedCommand) -> OperationResult:
@@ -1983,6 +1998,7 @@ class CanonicalCommands:
             f"  tools      {tools} local · {mcp} MCP",
             f"  knowledge  {counts.get('knowledge', 0)}",
             f"  prompts    {counts.get('prompts', 0)}",
+            f"  tests      {counts.get('tests', 0)}",
             "",
             "output",
             f"  manifest   {result['manifest']}",
@@ -2043,9 +2059,7 @@ class CanonicalCommands:
                     details=stages + ["", "fix the errors above, then run `submit` again"],
                 )
 
-            config = load_yaml(layout.config_path, default={}) or {}
-            metadata = config.get("metadata") if isinstance(config, dict) else {}
-            current = str((metadata or {}).get("version") or "0.1.0")
+            current = build_service.project_version(layout)
             new_version = version or submit_service.bump_version(
                 current, bump or "patch"
             )
@@ -2262,7 +2276,7 @@ class CanonicalCommands:
         for nid in node_ids:
             record = layout.load_node(ability_id, nid)
             tag = "  entry" if nid == entry_node else ""
-            options.append((nid, f"{record.name}{tag}", nid))
+            options.append((nid, f"{record.description or '-'}{tag}", nid))
         options.append(("+ New Node", "create a Node in this Ability", "new"))
 
         def selected(value: Any) -> Optional[OperationResult]:
@@ -2382,7 +2396,7 @@ class CanonicalCommands:
         record = layout.load_node(ability_id, node_id)
         lines = [
             f"directory       {display_path(record.path.parent, layout.root)}",
-            "references      will be removed from ability.yaml and ability.md",
+            "references      will be removed from ability.yaml",
         ]
 
         def confirmed() -> Optional[OperationResult]:
@@ -2691,6 +2705,7 @@ class CanonicalCommands:
             f"added Knowledge {result['name']}",
             details=[f"source      {result['destination']}",
                      f"files       {self._count(file_count, 'file')} · {size}",
+                     f"format      {', '.join(result.get('formats', [])) or '-'}",
                      f"config      {result['retrieval']}"],
             data=result,
         )
@@ -2736,7 +2751,7 @@ class CanonicalCommands:
         source = next((row.get("path") for row in rows if row["name"] == name), "")
         lines = [
             f"source          {source or '-'}",
-            "config          knowledge/retrieval.yaml",
+            f"config          knowledge/{name}/retrieval.yaml",
             f"references      {', '.join(used_by) if used_by else '(none)'}",
         ]
 
@@ -2844,9 +2859,11 @@ class CanonicalCommands:
         layout = self._validate_layout()
         key = str(parsed.get("key") or "")
         value = parsed.get("value")
-        if not is_dot_key(key):
-            return OperationResult.failure(ErrorCode.INVALID_INPUT, f"invalid Config key: {key}")
         if value is None:
+            try:
+                config_service.get_config(layout, key)
+            except CommandError as exc:
+                return exc.as_result()
             return self._input(
                 f"Config {key}", "value:",
                 lambda raw: self._apply_config(layout, key, raw),

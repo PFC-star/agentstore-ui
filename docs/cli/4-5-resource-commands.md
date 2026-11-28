@@ -236,7 +236,7 @@ created node review
 | 字段 | 含义 |
 |---|---|
 | 标题行 | Node 的 name，只在本 Ability 内唯一 |
-| `entry` | 是否为入口 Node；入口 Node 由 Ability 首先调用 |
+| `entry` | 是否为显式入口 Node；未设置入口时，Ability 根据 `prompt` 和上下文选择首个 Node |
 | `requirements` | `node.yaml` 是否声明 `requirements` |
 | `dod` | `node.yaml` 是否声明 `dod` |
 | `path` | Node 目录 |
@@ -285,7 +285,7 @@ Ability(guide_planning) ▸
 
 ## Skill
 
-Skill 是项目级的可复用流程或规则，可以被不同 Ability 和 Node 引用。
+Skill 是项目级的可复用流程或规则，可以被不同 Ability 下的 Node 引用。
 
 ### 进入 Skill
 
@@ -346,7 +346,7 @@ created skill parse_intent
 
 ### 删除 Skill
 
-删除是列表页动作。执行 `list` 打开 Skill 列表页，选中条目后按 `Ctrl+D`。确认界面显示整个 `skills/<name>/` 目录，以及需要同步清理引用的 Ability 和 Node。
+删除是列表页动作。执行 `list` 打开 Skill 列表页，选中条目后按 `Ctrl+D`。确认界面显示整个 `skills/<name>/` 目录，以及需要同步清理引用的 Node。
 
 确认后删除 Skill 目录，并从相关配置中移除该 Skill。资源删除和引用修复全部成功后才写入；失败时所有文件保持原样。列表自动刷新，仍停在 `Skill ▸`：
 
@@ -424,7 +424,7 @@ Tool 可以包含多个 Python 文件，但入口固定为 `tool.py`。CLI 不�
 
 删除是 Tool 列表页动作。执行 `list` 打开列表页，选中本地 Tool 后按 `Ctrl+D`。只删除 `tools/local/<name>/`，不会触碰 `tools/mcp/`。
 
-确认界面列出 Tool 目录，以及需要同步清理引用的 Ability 和 Node。确认后删除 Tool，并从相关配置中移除它的引用。全部修改成功后输出：
+确认界面列出 Tool 目录，以及需要同步清理引用的 Node。确认后删除 Tool，并从相关 Node 配置中移除它的引用。全部修改成功后输出：
 
 ```text
 deleted weather_query
@@ -473,10 +473,10 @@ MCP ▸
 
 | 类型 | 需要输入 |
 |---|---|
-| `remote` | HTTPS URL；可选请求头和认证方式 |
-| `local` | 可执行命令与参数；可选环境变量 |
+| `remote` | HTTPS URL |
+| `local` | 可执行命令与参数，在同一行输入 |
 
-remote URL 必须以 HTTPS 开头。
+remote URL 必须以 HTTPS 开头。`add` 向导不收集请求头、认证信息或环境变量；需要 token 时，创建后按 [MCP 认证配置](../resources/mcp-config.md#认证配置)编辑 `auth.token_env`。
 
 确认后生成 `tools/mcp/<name>/config.yaml`，状态为 `not_connected`。具体字段见 [MCP 配置](../resources/mcp-config.md)。
 
@@ -528,7 +528,7 @@ MCP ▸ add local_docs
 ```text
 MCP ▸ add
   Add MCP server
-  服务器名称：weather
+  Server name: weather
   Enter confirm · Esc cancel
 ```
 
@@ -546,10 +546,10 @@ MCP 有两个常用操作：
 ```text
 MCP ▸ discover github
 discovered github
-  found     12 tools
+  found     3 tools
   added     3
-  updated   1
-  disabled  12
+  updated   0
+  disabled  3
 ```
 
 `connect <name>` 需要 OAuth 时自动打开浏览器；超过 3 秒未打开时显示可点击链接。使用 token 的 MCP 通过 `auth.token_env` 引用 `trismind/config.yaml` 中同名的 `env` 配置，详见 [MCP 认证配置](../resources/mcp-config.md#认证配置)。连接成功后输出 MCP 名称和连接状态：
@@ -570,11 +570,11 @@ connected github
   github
 
     type      remote
-    endpoint  https://mcp.github.example
+    endpoint  https://mcp.github.example/mcp
     state     connected
-    auth      authenticated
-    tools     12 tools
-    enabled   3 tools
+    auth      none
+    tools     3 tools
+    enabled   0 tools
 
   Esc back to list
 ```
@@ -593,7 +593,7 @@ connected github
 
 ### 删除 MCP 服务器
 
-删除是 MCP 列表页动作。执行 `list` 打开列表页，选中服务器后按 `Ctrl+D`。确认界面显示服务器目录，以及需要同步清理引用的 Ability、Node 和 Policy。确认后删除 `tools/mcp/<name>/`，并从相关配置中移除这个服务器提供的工具引用。
+删除是 MCP 列表页动作。执行 `list` 打开列表页，选中服务器后按 `Ctrl+D`。确认界面显示服务器目录，以及需要同步清理引用的 Node。确认后删除 `tools/mcp/<name>/`，并从 Node 的 `tools` 列表中移除服务器名及其提供的工具引用。
 
 全部修改成功后才写入；失败时服务器目录和引用文件保持原样。列表自动刷新，仍停在 `MCP ▸`。
 
@@ -716,7 +716,7 @@ Knowledge ▸ preview travel_guides --query "东京交通"
 
 ### 删除 Knowledge
 
-删除是 Knowledge 列表页动作。执行 `list` 打开列表页，选中条目后按 `Ctrl+D`。确认界面显示源路径、`knowledge/<name>/retrieval.yaml`，以及需要同步清理引用的 Ability 和 Node。
+删除是 Knowledge 列表页动作。执行 `list` 打开列表页，选中条目后按 `Ctrl+D`。确认界面显示源路径、`knowledge/<name>/retrieval.yaml`，以及需要同步清理引用的 Node。
 
 确认后删除该 Knowledge 目录并移除相关引用，**不会删除配置中 `sources[].path` 指向的源文件或目录**。所有修改成功后才写入；失败时文件保持原样。列表自动刷新，仍停在 `Knowledge ▸`。
 
@@ -807,13 +807,20 @@ Policy ▸
 Policy ▸ list
 
       key                                   value
-      capabilities.knowledge.read            allow
+      capabilities.agent.plan               allow
+      capabilities.external.delete          deny
+      capabilities.knowledge.read           allow
+      capabilities.sandbox.execute           deny
+      capabilities.ticket.create             user_confirm
+      capabilities.user.ask                  allow
       capabilities.web.read                  user_confirm
       capabilities.workspace.delete          deny
       capabilities.workspace.read            allow
       capabilities.workspace.write           user_confirm
       default                                user_confirm
+      network.allow_hosts                    api.github.com, docs.github.com, github.com, anthropic.com
       network.default                        deny
+      network.deny_hosts                     169.254.169.254, localhost, 127.0.0.1
 ```
 
 | 字段 | 含义 |
@@ -881,12 +888,29 @@ Config ▸
 ```text
 Config ▸ list
 
-      key                            value
-      metadata.name                  travel-guide-agent
-      metadata.description           按目的地与偏好生成可执行的逐日行程。
-      run.default_ability            main
-      run.default_capability_tier    advanced
-      run.default_plan_control       none
+      key                                     value
+      env.BING_API_KEY                        ${local_secure_store:BING_API_KEY}
+      env.WEATHER_API_KEY                     ${local_secure_store:WEATHER_API_KEY}
+      main_agent.model.model                  claude-opus-4-8
+      main_agent.model.provider               anthropic
+      metadata.description                    旅游攻略生成器：按目的地与偏好生成可执行的逐日行程。
+      metadata.display_name                   旅游攻略生成器
+      metadata.name                           travel_guide_agent
+      model_tiers.advanced.max_output_tokens  16000
+      model_tiers.advanced.model              claude-opus-4-8
+      model_tiers.advanced.provider           anthropic
+      model_tiers.fast.max_output_tokens      4000
+      model_tiers.fast.model                  claude-haiku-4-5
+      model_tiers.fast.provider               anthropic
+      model_tiers.normal.max_output_tokens    8000
+      model_tiers.normal.model                claude-sonnet-4-6
+      model_tiers.normal.provider             anthropic
+      run.default_ability                     main
+      run.default_capability_tier             advanced
+      run.default_plan_control                none
+      run.default_workspace_mode              versioned
+      run.limits.max_duration                 30m
+      run.limits.max_tool_calls               50
 ```
 
 | 字段 | 含义 |
@@ -902,7 +926,7 @@ Config ▸ list
 
 ```text
 Config ▸ get metadata.name
-▸  metadata.name  travel-guide-agent
+▸  metadata.name  travel_guide_agent
 ```
 
 `key` 使用点号表示 YAML 层级，例如 `metadata.name`、`run.default_ability`。`get` 支持 `Tab` 补全已有 key。字段结构和允许值见 [config.yaml](../resources/config-yaml.md)。

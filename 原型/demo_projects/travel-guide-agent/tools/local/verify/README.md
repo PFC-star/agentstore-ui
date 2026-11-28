@@ -1,3 +1,0 @@
-# verify
-
-Migrated local Tool.

@@ -11,6 +11,7 @@ leaves the file byte-for-byte identical.
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Any, Optional
@@ -39,13 +40,21 @@ CONFIG_SOURCE = "trismind/config.yaml"
 # ---------------------------------------------------------------------------
 
 def _require_key(key: str) -> str:
-    if not isinstance(key, str) or not is_dot_key(key):
+    segments = key.split(".") if isinstance(key, str) else []
+    lower_segment = lambda segment: bool(re.fullmatch(r"[a-z][a-z0-9_]*", segment))
+    valid = bool(segments) and lower_segment(segments[0])
+    if valid:
+        valid = all(
+            bool(re.fullmatch(r"[A-Z][A-Z0-9_]*", segment))
+            if segments[0] == "env" and index == 1 else lower_segment(segment)
+            for index, segment in enumerate(segments[1:], start=1)
+        )
+    if not valid:
         raise CommandError(
             ErrorCode.INVALID_VALUE,
             f"invalid config key: {key!r}",
             remediation=[
-                "use dot-separated segments of lowercase letters, digits and underscores; "
-                "each segment must start with a letter",
+                "use dot-separated field names; env keys may contain uppercase letters",
             ],
         )
     return key
@@ -122,6 +131,10 @@ def _candidate_report(
             config_path = tmp_path
             policy_path = tmp_path
 
+            @staticmethod
+            def ability_ids() -> list[str]:
+                return layout.ability_ids()
+
         report = _validate_config_document(_CandidateLayout())  # type: ignore[arg-type]
         for issue in report.issues:
             if issue.path == str(tmp_path):
@@ -152,7 +165,10 @@ def _raise_validation_failure(report: ValidationReport) -> None:
 def list_config(layout: ProjectLayout) -> list[dict[str, Any]]:
     """Return flattened Config leaves."""
     data = _read_config(layout)
-    return [{"key": key, "value": value} for key, value in flatten(data)]
+    return [
+        {"key": key, "value": value}
+        for key, value in sorted(flatten(data), key=lambda item: item[0])
+    ]
 
 
 def get_config(layout: ProjectLayout, key: str) -> dict[str, Any]:
@@ -166,22 +182,31 @@ def set_config(
     key: str,
     value: Any = None,
 ) -> dict[str, Any]:
-    """Create or update one Config item.
+    """Update one existing scalar Config item.
 
     ``value is None`` never writes; it reports that the UI must prompt.
-    Existing fields keep their scalar/container type; new fields are parsed
-    with the documented JSON-like rules.
+    Missing fields and container values must be edited in the IDE.
     """
     _require_key(key)
     if value is None:
         return {"needs_input": True}
 
     data = _read_config(layout)
-    _prepare_path(data, key)
     found, existing = _peek(data, key)
-    parsed = _coerce_value(existing, value) if found else (
-        parse_scalar(value) if isinstance(value, str) else value
-    )
+    if not found:
+        raise CommandError(
+            ErrorCode.NOT_FOUND,
+            f"config key not found: {key}",
+            remediation=["use `config list` to see existing scalar keys",
+                         "use `ide trismind/config.yaml` to add a field"],
+        )
+    if isinstance(existing, (list, dict)):
+        raise CommandError(
+            ErrorCode.INVALID_VALUE,
+            f"config set only modifies scalar fields: {key}",
+            remediation=["use `ide trismind/config.yaml` to edit lists or mappings"],
+        )
+    parsed = _coerce_value(existing, value)
     previous, new_value = set_path(data, key, parsed)
 
     report = _candidate_report(layout, data)

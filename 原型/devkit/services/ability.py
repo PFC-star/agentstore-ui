@@ -15,19 +15,13 @@ from .base import ensure_absent, require_id
 
 def _ability_files(ability_id: str, name: str, description: str) -> dict[str, str]:
     ability = {
-        "id": ability_id,
-        "name": name,
+        "name": ability_id,
         "description": description,
-        "entry": "",
         "nodes": [],
+        "prompt": "",
     }
     return {
         f"abilities/{ability_id}/ability.yaml": dump_yaml(ability),
-        f"abilities/{ability_id}/ability.md": (
-            f"# {name}\n\n{description}\n\n"
-            "Describe here how the Manager Agent should select and orchestrate "
-            "this Ability's Nodes.\n"
-        ),
     }
 
 
@@ -49,16 +43,16 @@ def create_ability(layout: ProjectLayout, ability_id: str,
     require_id(ability_id, kind="Ability")
     directory = layout.ability_dir(ability_id)
     ensure_absent(directory, message=f"Ability already exists: {ability_id}")
-    display = name.strip() or ability_id.replace("_", " ").title()
-    desc = description.strip() or f"{display} Ability."
+    display = name.strip() or ability_id
+    desc = description.strip() or ability_id
     tx = FileTransaction(layout.root)
     for rel, content in _ability_files(ability_id, display, desc).items():
         tx.write_text(layout.root / rel, content)
     # The first Ability becomes the default so the project stays runnable.
     config = load_yaml(layout.config_path, default={}) or {}
-    runtime = config.setdefault("runtime", {}) if isinstance(config, dict) else {}
-    if isinstance(runtime, dict) and not runtime.get("default_ability"):
-        runtime["default_ability"] = ability_id
+    run = config.setdefault("run", {}) if isinstance(config, dict) else {}
+    if isinstance(run, dict) and not run.get("default_ability"):
+        run["default_ability"] = ability_id
         tx.write_text(layout.config_path, dump_yaml(config))
     tx.commit()
     return layout.load_ability(ability_id)
@@ -73,12 +67,12 @@ def delete_ability(layout: ProjectLayout, ability_id: str) -> dict[str, Any]:
         f"nodes           {len(nodes)}",
     ]
     tx = FileTransaction(layout.root)
-    runtime = config.get("runtime") if isinstance(config, dict) else None
-    if isinstance(runtime, dict) and runtime.get("default_ability") == ability_id:
+    run = config.get("run") if isinstance(config, dict) else None
+    if isinstance(run, dict) and run.get("default_ability") == ability_id:
         remaining = [aid for aid in layout.ability_ids() if aid != ability_id]
-        runtime["default_ability"] = remaining[0] if remaining else ""
+        run["default_ability"] = remaining[0] if remaining else ""
         tx.write_text(layout.config_path, dump_yaml(config))
-        details.append(f"config updated  runtime.default_ability -> {runtime['default_ability'] or '(none)'}")
+        details.append(f"config updated  run.default_ability -> {run['default_ability'] or '(none)'}")
     tx.delete(layout.ability_dir(ability_id), tree=True)
     tx.commit()
     return {"ability": record.id, "nodes": [n.id for n in nodes], "details": details}
@@ -90,22 +84,16 @@ def delete_ability(layout: ProjectLayout, ability_id: str) -> dict[str, Any]:
 
 def _node_files(node_id: str, name: str, description: str) -> dict[str, str]:
     node = {
-        "id": node_id,
-        "name": name,
+        "name": node_id,
         "description": description,
-        "prompt": "prompt.md",
+        "prompt": "",
+        "requirements": "",
+        "dod": "",
         "skills": [],
         "tools": [],
         "knowledge": [],
     }
-    return {
-        "node.yaml": dump_yaml(node),
-        "prompt.md": (
-            f"# {name}\n\n{description}\n\n"
-            "Describe the Node's instruction to the model here.\n"
-        ),
-        "description.md": f"# {name}\n\n{description}\n",
-    }
+    return {"node.yaml": dump_yaml(node)}
 
 
 def list_nodes(layout: ProjectLayout, ability_id: str) -> list[ResourceRecord]:
@@ -128,8 +116,8 @@ def create_node(layout: ProjectLayout, ability_id: str, node_id: str,
     require_id(node_id, kind="Node")
     directory = layout.node_dir(ability_id, node_id)
     ensure_absent(directory, message=f"Node already exists in this Ability: {node_id}")
-    display = name.strip() or node_id.replace("_", " ").title()
-    desc = description.strip() or f"{display} Node."
+    display = name.strip() or node_id
+    desc = description.strip() or node_id
     ability_path = layout.ability_yaml(ability_id)
     ability = load_yaml(ability_path, default={}) or {}
     tx = FileTransaction(layout.root)
@@ -137,7 +125,7 @@ def create_node(layout: ProjectLayout, ability_id: str, node_id: str,
         tx.write_text(directory / filename, content)
     nodes = ability.setdefault("nodes", []) if isinstance(ability, dict) else []
     if isinstance(nodes, list):
-        nodes.append({"id": node_id, "name": display, "description": desc})
+        nodes.append({"name": node_id, "description": desc})
     if isinstance(ability, dict) and not ability.get("entry"):
         ability["entry"] = node_id
     tx.write_text(ability_path, dump_yaml(ability))
@@ -153,29 +141,14 @@ def delete_node(layout: ProjectLayout, ability_id: str, node_id: str) -> dict[st
     tx = FileTransaction(layout.root)
     remaining: list[dict[str, Any]] = []
     for entry in ability.get("nodes") or []:
-        entry_id = entry.get("id") if isinstance(entry, dict) else entry
+        entry_id = entry.get("name") if isinstance(entry, dict) else entry
         if entry_id != node_id:
-            remaining.append(entry if isinstance(entry, dict) else {"id": entry})
+            remaining.append(entry if isinstance(entry, dict) else {"name": entry, "description": entry})
     ability["nodes"] = remaining
     if ability.get("entry") == node_id:
-        ability["entry"] = remaining[0]["id"] if remaining else ""
+        ability["entry"] = remaining[0]["name"] if remaining else ""
         details.append(f"entry updated   {ability['entry'] or '(none)'}")
     tx.write_text(ability_path, dump_yaml(ability))
-    # Remove the Node from the Ability markdown orchestration notes.
-    ability_md = layout.ability_md(ability_id)
-    if ability_md.is_file():
-        import re
-
-        text = ability_md.read_text(encoding="utf-8")
-        token = re.compile(r"(?<![A-Za-z0-9_-])" + re.escape(node_id) + r"(?![A-Za-z0-9_-])")
-        kept = [
-            line for line in text.splitlines()
-            if line.lstrip().startswith("#") or not token.search(line)
-        ]
-        filtered = "\n".join(kept)
-        if filtered != text:
-            tx.write_text(ability_md, filtered + ("\n" if filtered and not filtered.endswith("\n") else ""))
-            details.append(f"ability.md      removed reference to {node_id}")
     tx.delete(layout.node_dir(ability_id, node_id), tree=True)
     tx.commit()
     return {"ability": ability_id, "node": node_id, "details": details}

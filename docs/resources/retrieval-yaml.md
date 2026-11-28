@@ -19,6 +19,9 @@ sources:
   - path: source/guides
     type: directory
     format: markdown
+  - path: source/guides
+    type: directory
+    format: yaml
 
 retrieval:
   top_k: 10

@@ -16,7 +16,7 @@ from ..core.result import CommandError, ErrorCode
 from ..core.txn import FileTransaction
 from ..core.validation import validate_project
 from ..core.yamlio import dump_yaml, load_yaml
-from .build import BuildArtifacts, preflight, prepare_build
+from .build import BuildArtifacts, preflight, prepare_build, project_version
 
 
 def version_tuple(value: str) -> tuple[int, int, int]:
@@ -109,11 +109,7 @@ def submit(layout: ProjectLayout, *, bump: str = "patch", version: str = "",
         raise CommandError(ErrorCode.INVALID_INPUT,
                            "--bump and --version are mutually exclusive")
 
-    config = load_yaml(layout.config_path, default={}) or {}
-    if not isinstance(config, dict):
-        config = {}
-    metadata = config.get("metadata") if isinstance(config.get("metadata"), dict) else {}
-    current = str(metadata.get("version") or "0.1.0")
+    current = project_version(layout)
     new_version = version or bump_version(current, bump or "patch")
     version_tuple(new_version)
     note = note or "Update"
@@ -136,21 +132,18 @@ def submit(layout: ProjectLayout, *, bump: str = "patch", version: str = "",
                 details=blockers,
             )
         # The manifest and package must agree on the new version before upload.
-        config.setdefault("metadata", {})["version"] = new_version
         artifacts.manifest.setdefault("project", {})["version"] = new_version
         artifacts.version = new_version
         artifacts.final_manifest = layout.builds_dir / "manifest.yaml"
         artifacts.final_package = layout.builds_dir / f"{artifacts.slug}-{new_version}.zip"
-        artifacts.package_bytes, artifacts.manifest_text = _rebuild_package(
-            artifacts, dump_yaml(config)
-        )
+        artifacts.package_bytes, artifacts.manifest_text = _rebuild_package(artifacts)
         client = store or StoreClient()
         remote = client.submit(artifacts.manifest, artifacts.package_bytes, note)
         if not remote.get("accepted"):
             raise CommandError(ErrorCode.REMOTE_ERROR,
                                "store did not accept the submission")
-        # Commit Config, manifest, package and the local submission record in a
-        # single transaction after remote acceptance.
+        # Commit manifest, package and the local submission record in one
+        # transaction after remote acceptance. Config never stores a version.
         record = SubmissionRecord(
             id=remote["id"],
             project=artifacts.project,
@@ -165,7 +158,6 @@ def submit(layout: ProjectLayout, *, bump: str = "patch", version: str = "",
         artifacts.final_manifest.parent.mkdir(parents=True, exist_ok=True)
         tx = FileTransaction(layout.root)
         tx.write_bytes(artifacts.final_package, artifacts.package_bytes)
-        tx.write_text(layout.config_path, dump_yaml(config))
         tx.write_text(artifacts.final_manifest, artifacts.manifest_text)
         tx.write_text(record_path, json.dumps(record.__dict__, indent=2, ensure_ascii=False))
         try:
@@ -197,18 +189,11 @@ def submit(layout: ProjectLayout, *, bump: str = "patch", version: str = "",
         raise
 
 
-def _rebuild_package(artifacts: BuildArtifacts, config_text: str) -> tuple[bytes, str]:
-    """Rewrite the archived Config and manifest so both carry the new version."""
-    import hashlib
+def _rebuild_package(artifacts: BuildArtifacts) -> tuple[bytes, str]:
+    """Rewrite only the archived manifest with the submission version."""
     import io
     import zipfile
 
-    config_bytes = config_text.encode("utf-8")
-    for entry in artifacts.manifest.get("files", []):
-        if entry.get("path") == "trismind/config.yaml":
-            entry["sha256"] = hashlib.sha256(config_bytes).hexdigest()
-            entry["size"] = len(config_bytes)
-            break
     manifest_text = dump_yaml(artifacts.manifest)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -217,8 +202,5 @@ def _rebuild_package(artifacts: BuildArtifacts, config_text: str) -> tuple[bytes
             for name in original.namelist():
                 if name == "manifest.yaml":
                     continue
-                if name == "trismind/config.yaml":
-                    archive.writestr(name, config_bytes)
-                else:
-                    archive.writestr(name, original.read(name))
+                archive.writestr(name, original.read(name))
     return buffer.getvalue(), manifest_text

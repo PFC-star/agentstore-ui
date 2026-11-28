@@ -72,3 +72,18 @@ nav:
       - 4.3 账号、工作区、会话与编辑器: cli/4-3-common-commands.md
       - 4.4 项目生命周期命令: cli/4-4-project-commands.md
       - 4.5 资源管理命令: cli/4-5-resource-commands.md
+  - 资源字段:
+      - 概述: resources/index.md
+      - Ability 与 Node:
+          - ability.yaml: resources/ability-yaml.md
+          - node.yaml: resources/node-yaml.md
+      - 配置与治理:
+          - config.yaml: resources/config-yaml.md
+          - policy.yaml: resources/policy-yaml.md
+          - MCP 配置: resources/mcp-config.md
+      - 开发资源:
+          - SKILL.md: resources/skill-md.md
+          - 本地 Tool: resources/tool-py.md
+          - retrieval.yaml: resources/retrieval-yaml.md
+          - 项目级 Prompt: resources/prompts.md
+          - 测试用例: resources/test-yaml.md

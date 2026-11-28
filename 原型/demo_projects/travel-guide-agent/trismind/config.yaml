@@ -1,5 +1,5 @@
 metadata:
-  name: travel-guide-agent
+  name: travel_guide_agent
   display_name: 旅游攻略生成器
   description: 旅游攻略生成器：按目的地与偏好生成可执行的逐日行程。
 

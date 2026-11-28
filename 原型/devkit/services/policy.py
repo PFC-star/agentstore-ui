@@ -28,13 +28,7 @@ from ..core.yamlio import dump_yaml, flatten, get_path, load_yaml, parse_scalar,
 POLICY_SOURCE = "trismind/policy.yaml"
 
 # Values the documented policy grammar accepts for a permission decision.
-_DECISIONS = frozenset({"allow", "ask", "deny"})
-
-# The prototype also accepted richer control words.  ``test_policy`` normalises
-# them to the canonical tri-state so callers always get a deterministic answer.
-_ALLOW_WORDS = frozenset({"allow", "auto_permissions", "auto", "permit", "granted"})
-_ASK_WORDS = frozenset({"ask", "user_confirm", "confirm", "confirmation", "require_confirmation"})
-_DENY_WORDS = frozenset({"deny", "denied", "block", "blocked", "reject"})
+_DECISIONS = frozenset({"allow", "user_confirm", "deny", "auto"})
 
 
 # ---------------------------------------------------------------------------
@@ -64,6 +58,28 @@ def _read_policy(layout: ProjectLayout) -> dict[str, Any]:
             f"{POLICY_SOURCE} must be a mapping",
         )
     return data
+
+
+def _get_policy_path(data: dict[str, Any], key: str) -> Any:
+    if key.startswith("capabilities."):
+        capability = key.removeprefix("capabilities.")
+        capabilities = data.get("capabilities")
+        if isinstance(capabilities, dict) and capability in capabilities:
+            return capabilities[capability]
+        raise CommandError(ErrorCode.NOT_FOUND, f"key not found: {key}")
+    return get_path(data, key)
+
+
+def _set_policy_path(data: dict[str, Any], key: str, value: Any) -> Any:
+    if key.startswith("capabilities."):
+        capability = key.removeprefix("capabilities.")
+        capabilities = data.get("capabilities")
+        if not isinstance(capabilities, dict) or capability not in capabilities:
+            raise CommandError(ErrorCode.NOT_FOUND, f"key not found: {key}")
+        capabilities[capability] = value
+        return value
+    _, result = set_path(data, key, value)
+    return result
 
 
 def _candidate_report(layout: ProjectLayout, candidate: dict[str, Any]) -> ValidationReport:
@@ -107,49 +123,6 @@ def _raise_validation_failure(report: ValidationReport) -> None:
     )
 
 
-def _lookup_permission(data: dict[str, Any], capability: str) -> tuple[bool, Any]:
-    """Find a capability decision, preferring the documented ``permissions`` map."""
-    for root_name in ("permissions", "capability_permissions"):
-        root = data.get(root_name)
-        found, value = _lookup_in_mapping(root, capability)
-        if found:
-            return True, value
-    # Some prototype policies put capability keys at the document root.
-    found, value = _lookup_in_mapping(data, capability)
-    return found, value
-
-
-def _lookup_in_mapping(root: Any, capability: str) -> tuple[bool, Any]:
-    if not isinstance(root, dict):
-        return False, None
-    # Policies written by the prototype use dotted keys verbatim.
-    if capability in root:
-        return True, root[capability]
-    current: Any = root
-    for part in capability.split("."):
-        if not isinstance(current, dict) or part not in current:
-            return False, None
-        current = current[part]
-    return True, current
-
-
-def _normalise_decision(raw: Any) -> Optional[str]:
-    if isinstance(raw, dict):
-        raw = raw.get("decision", raw.get("control"))
-    if not isinstance(raw, str):
-        return None
-    value = raw.strip().lower()
-    if value in _ALLOW_WORDS:
-        return "allow"
-    if value in _ASK_WORDS:
-        return "ask"
-    if value in _DENY_WORDS:
-        return "deny"
-    if value in _DECISIONS:
-        return value
-    return None
-
-
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -173,15 +146,22 @@ def list_policy(layout: ProjectLayout) -> list[dict[str, Any]]:
 def get_policy(layout: ProjectLayout, key: str) -> dict[str, Any]:
     _require_key(key)
     data = _read_policy(layout)
-    return {"key": key, "value": get_path(data, key)}
+    return {"key": key, "value": _get_policy_path(data, key)}
 
 
 def set_policy(layout: ProjectLayout, key: str, value: Any) -> dict[str, Any]:
-    """Create or update one Policy item after validating the whole document."""
+    """Update one existing scalar Policy item after validating the document."""
     _require_key(key)
     data = _read_policy(layout)
+    previous = _get_policy_path(data, key)
+    if isinstance(previous, (dict, list)):
+        raise CommandError(
+            ErrorCode.INVALID_VALUE,
+            f"Policy set only supports existing scalar fields: {key}",
+            remediation=["edit mappings and lists in the IDE"],
+        )
     parsed = parse_scalar(value) if isinstance(value, str) else value
-    previous, new_value = set_path(data, key, parsed)
+    new_value = _set_policy_path(data, key, parsed)
 
     report = _candidate_report(layout, data)
     if not report.ok:
@@ -205,9 +185,9 @@ def validate_policy(layout: ProjectLayout) -> ValidationReport:
 def test_policy(layout: ProjectLayout, capability: str) -> dict[str, Any]:
     """Return a deterministic, side-effect-free prototype decision.
 
-    The capability path is looked up in ``permissions`` first, then in
-    ``capability_permissions``; an unknown capability falls back to ``ask``.
-    This is explicitly a sandbox simulation and never executes a capability.
+    This compatibility helper reads only the documented ``capabilities`` map.
+    Unknown capabilities use ``default``. ``auto`` remains unresolved because
+    a real platform risk context is required to produce a final decision.
     """
     if not isinstance(capability, str) or not capability.strip():
         raise CommandError(
@@ -216,16 +196,17 @@ def test_policy(layout: ProjectLayout, capability: str) -> dict[str, Any]:
         )
     capability = capability.strip()
     data = _read_policy(layout)
-    found, raw = _lookup_permission(data, capability)
-    decision = _normalise_decision(raw) if found else None
-    fallback = decision is None
-    if fallback:
-        decision = "ask"
+    capabilities = data.get("capabilities")
+    found = isinstance(capabilities, dict) and capability in capabilities
+    decision = capabilities.get(capability) if found else data.get("default")
+    fallback = not found
+    if decision not in _DECISIONS:
+        decision = "deny"
     return {
         "capability": capability,
         "decision": decision,
         "allowed": decision == "allow",
-        "requires_confirmation": decision == "ask",
+        "requires_confirmation": decision == "user_confirm",
         "source": POLICY_SOURCE,
         "fallback": fallback,
         "sandbox": True,

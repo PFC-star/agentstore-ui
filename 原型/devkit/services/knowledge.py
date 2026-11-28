@@ -1,8 +1,8 @@
 """Knowledge base resource service.
 
-A Knowledge base is a directory under ``knowledge/<name>/`` plus an entry in
-``knowledge/retrieval.yaml``.  Files may be Markdown or YAML; adding a
-directory source preserves its internal structure.
+A Knowledge base is a directory under ``knowledge/<name>/`` containing its
+own ``retrieval.yaml``. Files may be Markdown or YAML, and every configured
+source is referenced in place rather than copied into the Knowledge directory.
 
 Mutations are staged and applied through a single
 :class:`~devkit.core.txn.FileTransaction`.  Source files are read and checked
@@ -148,15 +148,23 @@ def _files_for_source(source: Path) -> list[Path]:
     return []
 
 
+DEFAULT_RETRIEVAL = {
+    "top_k": 10,
+    "score_threshold": 0.75,
+    "retrieval_mode": "hybrid",
+    "max_chunks": 5,
+}
+
+
 def _retrieval_entry(layout: ProjectLayout, name: str) -> dict[str, Any]:
-    data = _load_retrieval(layout.retrieval_path)
-    entry = data.get(name)
-    return entry if isinstance(entry, dict) else {}
+    return _load_retrieval(layout.knowledge_retrieval(name))
 
 
 def _source_for_entry(layout: ProjectLayout, name: str) -> Path | None:
     entry = _retrieval_entry(layout, name)
-    raw = entry.get("path")
+    sources = entry.get("sources")
+    first = sources[0] if isinstance(sources, list) and sources else {}
+    raw = first.get("path") if isinstance(first, dict) else None
     if not raw:
         return None
     path = Path(str(raw)).expanduser()
@@ -180,10 +188,9 @@ def list_knowledge(layout: ProjectLayout) -> list[dict[str, Any]]:
     service = ProjectService(layout.root)
     records: list[dict[str, Any]] = []
     for name in layout.knowledge_names():
+        config = _retrieval_entry(layout, name)
         source = _source_for_entry(layout, name)
-        if source is None:
-            source = layout.knowledge_base_dir(name)
-        files = _files_for_source(source) if source is not None else []
+        files = _files_for_config(layout, config)
         modified = ""
         size_bytes = 0
         if files:
@@ -200,7 +207,10 @@ def list_knowledge(layout: ProjectLayout) -> list[dict[str, Any]]:
             "path": display_path(source, layout.root) if source is not None else "-",
             "file_count": len(files),
             "size_bytes": size_bytes,
-            "format": _format_name(source),
+            "format": ", ".join(_config_formats(config)) or "-",
+            "mode": (config.get("retrieval") or {}).get("retrieval_mode", "-"),
+            "top_k": (config.get("retrieval") or {}).get("top_k", "-"),
+            "config": display_path(layout.knowledge_retrieval(name), layout.root),
             "modified": modified,
             "used_by": service.refs_to("knowledge", name),
         })
@@ -237,13 +247,19 @@ def add_knowledge(layout: ProjectLayout, name: str,
     # Directories are registered even when they contain no recognised file yet:
     # the source is referenced in place and may gain files later.
 
-    relative_files = [path.relative_to(source) if source.is_dir() else Path(path.name)
-                      for path in files]
-    retrieval_path = layout.retrieval_path
-    retrieval = _load_retrieval(retrieval_path)
-    retrieval[name] = {
+    detected_formats = _formats(files)
+    if source.is_dir() and not detected_formats:
+        detected_formats = ["markdown", "yaml"]
+    sources = [{
         "path": display_path(source, layout.root),
-        "formats": _formats(relative_files),
+        "type": "directory" if source.is_dir() else "file",
+        "format": format_name,
+    } for format_name in detected_formats]
+    retrieval_path = layout.knowledge_retrieval(name)
+    retrieval = {
+        "name": name,
+        "sources": sources,
+        "retrieval": dict(DEFAULT_RETRIEVAL),
     }
     tx = FileTransaction(layout.root)
     tx.write_text(retrieval_path, dump_yaml(retrieval))
@@ -254,6 +270,8 @@ def add_knowledge(layout: ProjectLayout, name: str,
         "size_bytes": sum(path.stat().st_size for path in files),
         "destination": display_path(source, layout.root),
         "retrieval": display_path(retrieval_path, layout.root),
+        "formats": detected_formats,
+        "retrieval_config": dict(DEFAULT_RETRIEVAL),
     }
 
 
@@ -380,9 +398,15 @@ def preview_knowledge(layout: ProjectLayout, name: str, query: str = "",
     if limit <= 0:
         return []
 
-    source = _source_for_entry(layout, name) or layout.knowledge_base_dir(name)
+    config = _retrieval_entry(layout, name)
+    retrieval = config.get("retrieval") if isinstance(config.get("retrieval"), dict) else {}
+    configured_limit = int(retrieval.get("max_chunks", DEFAULT_RETRIEVAL["max_chunks"]))
+    top_k = int(retrieval.get("top_k", DEFAULT_RETRIEVAL["top_k"]))
+    score_threshold = float(retrieval.get(
+        "score_threshold", DEFAULT_RETRIEVAL["score_threshold"]))
+    limit = min(limit, configured_limit, top_k)
     texts: list[tuple[Path, str]] = []
-    for path in _files_for_source(source) if source is not None else []:
+    for path in _files_for_config(layout, config):
         if path.suffix.lower() not in SUPPORTED_KNOWLEDGE_SUFFIXES:
             continue
         text = _try_read_text(path)
@@ -415,7 +439,7 @@ def preview_knowledge(layout: ProjectLayout, name: str, query: str = "",
         relative = display_path(path, layout.root)
         for start, end, chunk in _paragraph_chunks(text):
             score = _score(chunk, tokens)
-            if score <= 0:
+            if score < score_threshold:
                 continue
             results.append({
                 "file": relative,
@@ -440,16 +464,11 @@ def delete_knowledge(layout: ProjectLayout, name: str) -> dict[str, Any]:
                            f"Knowledge base not found: {name}")
 
     owners = ProjectService(layout.root).refs_to("knowledge", name)
-    retrieval_path = layout.retrieval_path
-    retrieval = _load_retrieval(retrieval_path)
-    has_entry = name in retrieval
-    if has_entry:
-        retrieval.pop(name)
+    retrieval_path = layout.knowledge_retrieval(name)
 
     tx = FileTransaction(layout.root)
     touched = _remove_refs(tx, layout, name)
-    if has_entry:
-        tx.write_text(retrieval_path, dump_yaml(retrieval))
+    tx.delete(layout.knowledge_base_dir(name), tree=True)
     # The source is registered in place: deleting a Knowledge base must never
     # remove files from it.
     tx.commit()
@@ -471,13 +490,12 @@ def rename_knowledge(layout: ProjectLayout, name: str, new_name: str) -> dict[st
     if new_name in layout.knowledge_names():
         raise CommandError(ErrorCode.ALREADY_EXISTS,
                            f"Knowledge base already exists: {new_name}")
-    retrieval_path = layout.retrieval_path
+    retrieval_path = layout.knowledge_retrieval(name)
     retrieval = _load_retrieval(retrieval_path)
+    retrieval["name"] = new_name
     tx = FileTransaction(layout.root)
-    if name in retrieval:
-        entry = retrieval.pop(name)
-        retrieval[new_name] = entry
-        tx.write_text(retrieval_path, dump_yaml(retrieval))
+    tx.write_text(layout.knowledge_retrieval(new_name), dump_yaml(retrieval))
+    tx.delete(layout.knowledge_base_dir(name), tree=True)
     touched: list[str] = []
     for ability in layout.abilities():
         for node in layout.nodes(ability.id):
@@ -502,3 +520,35 @@ def rename_knowledge(layout: ProjectLayout, name: str, new_name: str) -> dict[st
                 touched.append(display_path(node.path, layout.root))
     tx.commit()
     return {"name": new_name, "previous": name, "details": sorted(touched)}
+
+
+def _config_formats(config: dict[str, Any]) -> list[str]:
+    sources = config.get("sources")
+    if not isinstance(sources, list):
+        return []
+    return sorted({
+        str(source.get("format")) for source in sources
+        if isinstance(source, dict) and source.get("format")
+    })
+
+
+def _files_for_config(layout: ProjectLayout, config: dict[str, Any]) -> list[Path]:
+    suffixes = {
+        "markdown": MARKDOWN_SUFFIXES,
+        "yaml": YAML_SUFFIXES,
+    }
+    found: dict[Path, None] = {}
+    sources = config.get("sources")
+    if not isinstance(sources, list):
+        return []
+    for item in sources:
+        if not isinstance(item, dict) or not item.get("path"):
+            continue
+        source = Path(str(item["path"])).expanduser()
+        if not source.is_absolute():
+            source = layout.root / source
+        allowed = suffixes.get(str(item.get("format")), set())
+        for path in _files_for_source(source.resolve()):
+            if path.suffix.lower() in allowed:
+                found[path] = None
+    return sorted(found)

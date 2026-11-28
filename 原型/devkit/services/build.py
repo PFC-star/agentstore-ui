@@ -73,6 +73,21 @@ def _resource_counts(layout: ProjectLayout) -> dict[str, int]:
     }
 
 
+def project_version(layout: ProjectLayout) -> str:
+    """Return the highest locally recorded submission version."""
+    versions = [(0, 1, 0)]
+    if layout.submissions_dir.is_dir():
+        for path in layout.submissions_dir.glob("*.json"):
+            try:
+                value = str(json.loads(path.read_text(encoding="utf-8")).get("version") or "")
+                parts = tuple(int(part) for part in value.split("."))
+                if len(parts) == 3:
+                    versions.append(parts)
+            except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                continue
+    return ".".join(str(part) for part in max(versions))
+
+
 def prepare_build(layout: ProjectLayout) -> BuildArtifacts:
     report = validate_project(layout)
     if not report.ok:
@@ -85,7 +100,7 @@ def prepare_build(layout: ProjectLayout) -> BuildArtifacts:
     metadata = config.get("metadata") if isinstance(config, dict) else {}
     name = str((metadata or {}).get("name") or layout.root.name)
     safe_name = re.sub(r"[^\w.-]+", "-", name, flags=re.UNICODE).strip(".-") or "project"
-    version = str((metadata or {}).get("version") or "0.1.0")
+    version = project_version(layout)
     description = str((metadata or {}).get("description") or "")
     counts = _resource_counts(layout)
 
@@ -190,9 +205,7 @@ def build(layout: ProjectLayout) -> dict[str, Any]:
 def preflight(layout: ProjectLayout, package_bytes: bytes, version: str) -> list[str]:
     """Return blocking preflight problems for a submission."""
     blockers: list[str] = []
-    config = load_yaml(layout.config_path, default={}) or {}
-    metadata = config.get("metadata") if isinstance(config, dict) else {}
-    current = str((metadata or {}).get("version") or "0.1.0")
+    current = project_version(layout)
     try:
         from .submit import version_tuple
 

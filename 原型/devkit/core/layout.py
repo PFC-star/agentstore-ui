@@ -132,9 +132,8 @@ class ProjectLayout:
         return require_inside(self.knowledge_dir / name,
                               self.knowledge_dir, label="Knowledge directory")
 
-    @property
-    def retrieval_path(self) -> Path:
-        return self.knowledge_dir / "retrieval.yaml"
+    def knowledge_retrieval(self, name: str) -> Path:
+        return self.knowledge_base_dir(name) / "retrieval.yaml"
 
     @property
     def tests_dir(self) -> Path:
@@ -248,26 +247,14 @@ class ProjectLayout:
         return result
 
     def knowledge_names(self) -> list[str]:
-        """Knowledge names come from ``retrieval.yaml``; a directory is not required.
-
-        Knowledge is registered in place, so a name normally has no directory
-        under ``knowledge/`` at all.  Directories are still accepted so older
-        projects keep listing their Knowledge bases.
-        """
-        names: set[str] = set()
-        if self.knowledge_dir.is_dir():
-            names.update(
-                p.name for p in self.knowledge_dir.iterdir()
-                if p.is_dir() and p.name not in {".git"} and not p.name.startswith(".")
-            )
-        if self.retrieval_path.is_file():
-            try:
-                data = load_yaml(self.retrieval_path, default={}) or {}
-            except Exception:
-                data = {}
-            if isinstance(data, dict):
-                names.update(str(key) for key in data if not str(key).startswith("."))
-        return sorted(names)
+        """Return directories containing an independent ``retrieval.yaml``."""
+        if not self.knowledge_dir.is_dir():
+            return []
+        return sorted(
+            path.name for path in self.knowledge_dir.iterdir()
+            if path.is_dir() and not path.name.startswith(".")
+            and (path / "retrieval.yaml").is_file()
+        )
 
     def test_case_ids(self) -> list[str]:
         if not self.tests_dir.is_dir():

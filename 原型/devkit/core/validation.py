@@ -18,7 +18,12 @@ from .paths import is_relative_to
 from .result import CommandError
 from .yamlio import load_yaml
 
-REQUIRED_CONFIG_KEYS = ("metadata",)
+REQUIRED_CONFIG_KEYS = ("metadata", "model_tiers", "main_agent", "run")
+CONFIG_KEYS = set(REQUIRED_CONFIG_KEYS) | {"env"}
+RESOURCE_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
+ENV_NAME_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]*$")
+SECURE_STORE_PATTERN = re.compile(r"^\$\{local_secure_store:([A-Z][A-Z0-9_]*)\}$")
+DURATION_PATTERN = re.compile(r"^[1-9]\d*(?:s|m|h)$")
 SUPPORTED_KNOWLEDGE_SUFFIXES = {".md", ".markdown", ".yaml", ".yml"}
 TEMPLATE_PATTERN = re.compile(r"{{\s*([a-zA-Z_][a-zA-Z0-9_\.]*)\s*}}")
 
@@ -99,32 +104,113 @@ def validate_config(layout: ProjectLayout, report: Optional[ValidationReport] = 
         report.checks += 1
         if key not in data:
             report.add("missing_field", path, f"required field missing: {key}", field_name=key)
+    for key in data:
+        if key not in CONFIG_KEYS:
+            report.add("unknown_field", path, f"unknown Config field: {key}", field_name=key)
     metadata = data.get("metadata")
     if isinstance(metadata, dict):
-        report.checks += 1
+        for field in ("name", "display_name", "description"):
+            report.checks += 1
+            if not isinstance(metadata.get(field), str) or not metadata[field].strip():
+                report.add("missing_field", path, f"metadata.{field} is required",
+                           field_name=f"metadata.{field}")
         name_value = str(metadata.get("name") or "")
-        if not name_value.strip():
-            report.add("missing_field", path, "metadata.name is required", field_name="metadata.name")
-        elif ("/" in name_value or "\\" in name_value
-              or ".." in name_value or name_value.startswith(".")):
+        if name_value and not RESOURCE_NAME_PATTERN.fullmatch(name_value):
             report.add("invalid_value", path,
-                       "metadata.name must not contain path separators or '..'",
+                       "metadata.name must start with a lowercase letter and contain only lowercase letters, digits and underscores",
                        field_name="metadata.name")
-        version = metadata.get("version")
-        report.checks += 1
-        if version is None:
-            report.add("missing_field", path, "metadata.version is required", field_name="metadata.version")
-        elif not isinstance(version, str) or not re.match(r"^\d+\.\d+\.\d+$", version):
-            report.add("invalid_value", path, "metadata.version must be x.y.z",
-                       field_name="metadata.version")
     elif metadata is not None:
         report.add("invalid_type", path, "metadata must be a mapping", field_name="metadata")
-    runtime = data.get("runtime")
-    if runtime is not None and not isinstance(runtime, dict):
-        report.add("invalid_type", path, "runtime must be a mapping", field_name="runtime")
-    variables = data.get("variables")
-    if variables is not None and not isinstance(variables, dict):
-        report.add("invalid_type", path, "variables must be a mapping", field_name="variables")
+
+    tiers = data.get("model_tiers")
+    if not isinstance(tiers, dict):
+        report.add("invalid_type", path, "model_tiers must be a mapping",
+                   field_name="model_tiers")
+    else:
+        for tier in ("fast", "normal", "advanced"):
+            value = tiers.get(tier)
+            if not isinstance(value, dict):
+                report.add("missing_field", path, f"model_tiers.{tier} is required",
+                           field_name=f"model_tiers.{tier}")
+                continue
+            for field in ("provider", "model"):
+                if not isinstance(value.get(field), str) or not value[field].strip():
+                    report.add("missing_field", path,
+                               f"model_tiers.{tier}.{field} is required",
+                               field_name=f"model_tiers.{tier}.{field}")
+            tokens = value.get("max_output_tokens")
+            if not isinstance(tokens, int) or isinstance(tokens, bool) or tokens <= 0:
+                report.add("invalid_value", path,
+                           f"model_tiers.{tier}.max_output_tokens must be a positive integer",
+                           field_name=f"model_tiers.{tier}.max_output_tokens")
+
+    main_agent = data.get("main_agent")
+    model = main_agent.get("model") if isinstance(main_agent, dict) else None
+    if not isinstance(model, dict):
+        report.add("missing_field", path, "main_agent.model is required",
+                   field_name="main_agent.model")
+    else:
+        for field in ("provider", "model"):
+            if not isinstance(model.get(field), str) or not model[field].strip():
+                report.add("missing_field", path, f"main_agent.model.{field} is required",
+                           field_name=f"main_agent.model.{field}")
+
+    run = data.get("run")
+    if not isinstance(run, dict):
+        report.add("invalid_type", path, "run must be a mapping", field_name="run")
+    else:
+        ability = run.get("default_ability")
+        if not isinstance(ability, str) or not ability:
+            report.add("missing_field", path, "run.default_ability is required",
+                       field_name="run.default_ability")
+        elif hasattr(layout, "ability_ids") and ability not in layout.ability_ids():
+            report.add("unresolved_reference", path,
+                       f"default Ability does not exist: {ability}",
+                       field_name="run.default_ability")
+        if run.get("default_plan_control") not in ("none", "locked", "editable"):
+            report.add("invalid_value", path,
+                       "run.default_plan_control must be none, locked or editable",
+                       field_name="run.default_plan_control")
+        if run.get("default_workspace_mode") not in ("versioned", "direct", "readonly"):
+            report.add("invalid_value", path,
+                       "run.default_workspace_mode must be versioned, direct or readonly",
+                       field_name="run.default_workspace_mode")
+        if run.get("default_capability_tier") not in ("fast", "normal", "advanced"):
+            report.add("invalid_value", path,
+                       "run.default_capability_tier must be fast, normal or advanced",
+                       field_name="run.default_capability_tier")
+        limits = run.get("limits")
+        if not isinstance(limits, dict):
+            report.add("missing_field", path, "run.limits is required",
+                       field_name="run.limits")
+        else:
+            duration = limits.get("max_duration")
+            if not isinstance(duration, str) or not DURATION_PATTERN.fullmatch(duration):
+                report.add("invalid_value", path,
+                           "run.limits.max_duration must be a positive duration such as 30s, 10m or 2h",
+                           field_name="run.limits.max_duration")
+            calls = limits.get("max_tool_calls")
+            if not isinstance(calls, int) or isinstance(calls, bool) or calls < 0:
+                report.add("invalid_value", path,
+                           "run.limits.max_tool_calls must be a non-negative integer",
+                           field_name="run.limits.max_tool_calls")
+
+    env = data.get("env")
+    if env is not None:
+        if not isinstance(env, dict):
+            report.add("invalid_type", path, "env must be a mapping", field_name="env")
+        else:
+            for key, value in env.items():
+                field = f"env.{key}"
+                if not isinstance(key, str) or not ENV_NAME_PATTERN.fullmatch(key):
+                    report.add("invalid_value", path, f"invalid environment variable name: {key}",
+                               field_name=field)
+                    continue
+                match = SECURE_STORE_PATTERN.fullmatch(value) if isinstance(value, str) else None
+                if match is None or match.group(1) != key:
+                    report.add("invalid_value", path,
+                               f"{field} must be ${{local_secure_store:{key}}}",
+                               field_name=field)
     return report
 
 
@@ -143,47 +229,83 @@ def validate_policy(layout: ProjectLayout, report: Optional[ValidationReport] = 
     if not isinstance(data, dict):
         report.add("invalid_type", path, "policy.yaml must be a mapping", field_name="<root>")
         return report
-    permissions = data.get("permissions")
-    if permissions is not None:
+    decisions = {"allow", "user_confirm", "deny", "auto"}
+    capabilities_allowed = {
+        "agent.plan", "user.ask", "knowledge.read", "workspace.read",
+        "workspace.write", "workspace.delete", "web.read", "ticket.create",
+        "sandbox.execute", "external.delete",
+    }
+    required = {"default", "capabilities", "network"}
+    for field in sorted(required - set(data)):
         report.checks += 1
-        if not isinstance(permissions, dict):
-            report.add("invalid_type", path, "permissions must be a mapping", field_name="permissions")
-        else:
-            for key, value in permissions.items():
-                if isinstance(value, dict):
-                    for child, decision in value.items():
-                        prefix = f"permissions.{key}.{child}"
-                        report.checks += 1
-                        if isinstance(decision, bool) and child == "enabled":
-                            continue  # documented boolean switch
-                        if isinstance(decision, (list, dict)):
-                            report.add("invalid_type", path,
-                                       f"{prefix} must be allow|ask|deny, got {type(decision).__name__}",
-                                       field_name=prefix)
-                        elif not isinstance(decision, str):
-                            report.add("invalid_type", path,
-                                       f"{prefix} must be allow|ask|deny",
-                                       field_name=prefix)
-                        elif decision not in ("allow", "ask", "deny"):
-                            report.add("invalid_value", path,
-                                       f"{prefix} must be allow|ask|deny, got {decision!r}",
-                                       field_name=prefix)
-                elif isinstance(value, bool):
-                    report.checks += 1
-                    if key != "enabled":
-                        report.add("invalid_type", path,
-                                   f"permissions.{key} must be allow|ask|deny",
-                                   field_name=f"permissions.{key}")
-                elif isinstance(value, (list, dict)):
-                    report.checks += 1
-                    report.add("invalid_type", path,
-                               f"permissions.{key} must be a mapping or allow|ask|deny",
-                               field_name=f"permissions.{key}")
-                elif isinstance(value, str) and value not in ("allow", "ask", "deny"):
-                    report.checks += 1
+        report.add("missing_field", path, f"required field missing: {field}", field_name=field)
+    for field in sorted(set(data) - required):
+        report.checks += 1
+        report.add("unknown_field", path, f"unknown top-level field: {field}", field_name=field)
+
+    def check_decision(field: str, value: Any) -> None:
+        report.checks += 1
+        if not isinstance(value, str):
+            report.add("invalid_type", path,
+                       f"{field} must be allow|user_confirm|deny|auto",
+                       field_name=field)
+        elif value not in decisions:
+            report.add("invalid_value", path,
+                       f"{field} must be allow|user_confirm|deny|auto, got {value!r}",
+                       field_name=field)
+
+    if "default" in data:
+        check_decision("default", data["default"])
+
+    capabilities = data.get("capabilities")
+    report.checks += 1
+    if not isinstance(capabilities, dict):
+        if "capabilities" in data:
+            report.add("invalid_type", path, "capabilities must be a mapping",
+                       field_name="capabilities")
+    else:
+        for capability, decision in capabilities.items():
+            field = f"capabilities.{capability}"
+            report.checks += 1
+            if capability not in capabilities_allowed:
+                report.add("invalid_value", path,
+                           f"unknown capability: {capability}", field_name=field)
+            check_decision(field, decision)
+
+    network = data.get("network")
+    report.checks += 1
+    if not isinstance(network, dict):
+        if "network" in data:
+            report.add("invalid_type", path, "network must be a mapping", field_name="network")
+    else:
+        network_fields = {"default", "allow_hosts", "deny_hosts"}
+        for field in sorted(network_fields - set(network)):
+            report.add("missing_field", path, f"required field missing: network.{field}",
+                       field_name=f"network.{field}")
+        for field in sorted(set(network) - network_fields):
+            report.add("unknown_field", path, f"unknown network field: {field}",
+                       field_name=f"network.{field}")
+        if "default" in network:
+            check_decision("network.default", network["default"])
+        host_pattern = re.compile(
+            r"^(?:localhost|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*|(?:\d{1,3}\.){3}\d{1,3})$"
+        )
+        for list_name in ("allow_hosts", "deny_hosts"):
+            hosts = network.get(list_name)
+            field = f"network.{list_name}"
+            report.checks += 1
+            if not isinstance(hosts, list):
+                if list_name in network:
+                    report.add("invalid_type", path, f"{field} must be a list of host names",
+                               field_name=field)
+                continue
+            for index, host in enumerate(hosts):
+                host_field = f"{field}[{index}]"
+                report.checks += 1
+                if not isinstance(host, str) or not host_pattern.fullmatch(host):
                     report.add("invalid_value", path,
-                               f"permissions.{key} must be allow|ask|deny",
-                               field_name=f"permissions.{key}")
+                               f"{host_field} must contain only a host name",
+                               field_name=host_field)
     return report
 
 
@@ -205,18 +327,6 @@ def validate_prompt(layout: ProjectLayout, report: Optional[ValidationReport] = 
     report.checks += 1
     if not text.strip():
         report.add("invalid_value", path, "prompt is empty")
-    report.checks += 1
-    config = _load_mapping(layout.config_path)
-    allowed = set((config.get("variables") or {}).keys()) if isinstance(config.get("variables"), dict) else set()
-    for match in TEMPLATE_PATTERN.finditer(text):
-        variable = match.group(1)
-        report.checks += 1
-        if variable not in allowed and not variable.startswith("env."):
-            report.add("unresolved_reference", path,
-                       f"template variable is not defined in Config variables: {variable}",
-                       line=text[: match.start()].count("\n") + 1, field_name=variable)
-    if "{{" in text and "}}" not in text:
-        report.add("invalid_syntax", path, "unterminated template expression")
     return report
 
 
@@ -224,11 +334,10 @@ def validate_ability(layout: ProjectLayout, ability_id: str,
                      report: Optional[ValidationReport] = None) -> ValidationReport:
     report = report or ValidationReport(f"ability.{ability_id}")
     directory = layout.ability_dir(ability_id)
-    for filename in ("ability.yaml", "ability.md"):
-        report.checks += 1
-        if not (directory / filename).is_file():
-            report.add("missing_file", directory / filename, f"required file missing: {filename}",
-                       resource=ability_id)
+    report.checks += 1
+    if not (directory / "ability.yaml").is_file():
+        report.add("missing_file", directory / "ability.yaml", "required file missing: ability.yaml",
+                   resource=ability_id)
     report.checks += 1
     if not layout.nodes_dir(ability_id).is_dir():
         report.add("missing_file", layout.nodes_dir(ability_id), "nodes/ directory is required",
@@ -236,15 +345,27 @@ def validate_ability(layout: ProjectLayout, ability_id: str,
     data = _read_mapping(layout.ability_yaml(ability_id), report)
     if data is None:
         return report
-    for key in ("id", "name", "description"):
+    allowed_fields = {"name", "description", "entry", "nodes", "prompt"}
+    for key in ("name", "description", "nodes", "prompt"):
         report.checks += 1
-        if not str(data.get(key) or "").strip():
+        value = data.get(key)
+        if key in ("nodes",) and value == []:
+            continue
+        if key == "prompt" and isinstance(value, str):
+            continue
+        if not value:
             report.add("missing_field", layout.ability_yaml(ability_id),
                        f"required field missing: {key}", field_name=key, resource=ability_id)
-    if data.get("id") and data.get("id") != ability_id:
+    for key in sorted(set(data) - allowed_fields):
+        report.add("unknown_field", layout.ability_yaml(ability_id),
+                   f"unknown field: {key}", field_name=key, resource=ability_id)
+    if data.get("name") and data.get("name") != ability_id:
         report.add("invalid_value", layout.ability_yaml(ability_id),
-                   f"id {data.get('id')!r} does not match directory {ability_id!r}",
-                   field_name="id", resource=ability_id)
+                   f"name {data.get('name')!r} does not match directory {ability_id!r}",
+                   field_name="name", resource=ability_id)
+    if not RESOURCE_NAME_PATTERN.fullmatch(ability_id):
+        report.add("invalid_value", layout.ability_yaml(ability_id),
+                   f"invalid Ability name: {ability_id}", field_name="name", resource=ability_id)
     declared = data.get("nodes")
     declared_ids: list[str] = []
     if declared is None:
@@ -254,10 +375,26 @@ def validate_ability(layout: ProjectLayout, ability_id: str,
         report.add("invalid_type", layout.ability_yaml(ability_id),
                    "nodes must be a list", field_name="nodes", resource=ability_id)
     else:
-        for entry in declared:
-            node_id = entry.get("id") if isinstance(entry, dict) else entry
+        for index, entry in enumerate(declared):
+            if not isinstance(entry, dict):
+                report.add("invalid_type", layout.ability_yaml(ability_id),
+                           f"nodes[{index}] must be a mapping", field_name=f"nodes[{index}]",
+                           resource=ability_id)
+                continue
+            node_id = entry.get("name")
+            description = entry.get("description")
             if isinstance(node_id, str) and node_id:
                 declared_ids.append(node_id)
+                if not RESOURCE_NAME_PATTERN.fullmatch(node_id):
+                    report.add("invalid_value", layout.ability_yaml(ability_id),
+                               f"invalid Node name: {node_id}", field_name=f"nodes[{index}].name")
+            else:
+                report.add("missing_field", layout.ability_yaml(ability_id),
+                           f"nodes[{index}].name is required", field_name=f"nodes[{index}].name")
+            if not isinstance(description, str) or not description.strip():
+                report.add("missing_field", layout.ability_yaml(ability_id),
+                           f"nodes[{index}].description is required",
+                           field_name=f"nodes[{index}].description")
         duplicates = {nid for nid in declared_ids if declared_ids.count(nid) > 1}
         for node_id in sorted(duplicates):
             report.add("duplicate_id", layout.ability_yaml(ability_id),
@@ -272,9 +409,14 @@ def validate_ability(layout: ProjectLayout, ability_id: str,
     for node_id in on_disk:
         report.extend(validate_node(layout, ability_id, node_id))
     entry = data.get("entry")
-    if entry and entry not in declared_ids and entry not in on_disk:
+    if entry is not None and (not isinstance(entry, str) or not entry.strip()):
+        report.add("invalid_value", layout.ability_yaml(ability_id),
+                   "entry must be a non-empty Node name when provided", field_name="entry",
+                   resource=ability_id)
+    elif entry and entry not in declared_ids:
         report.add("unresolved_reference", layout.ability_yaml(ability_id),
-                   f"entry Node does not exist: {entry}", field_name="entry", resource=ability_id)
+                   f"entry must reference a Node declared in nodes: {entry}",
+                   field_name="entry", resource=ability_id)
     return report
 
 
@@ -287,54 +429,61 @@ def validate_node(layout: ProjectLayout, ability_id: str, node_id: str,
         report.add("missing_file", directory / "node.yaml", "required file missing: node.yaml",
                    resource=f"{ability_id}/{node_id}")
         return report
-    for filename in ("prompt.md", "description.md"):
-        report.checks += 1
-        if not (directory / filename).is_file():
-            report.add("missing_file", directory / filename, f"required file missing: {filename}",
-                       resource=f"{ability_id}/{node_id}")
     data = _read_mapping(directory / "node.yaml", report)
     if data is None:
         return report
-    for key in ("id", "name", "description", "prompt"):
+    allowed_fields = {"name", "description", "prompt", "requirements", "dod",
+                      "skills", "tools", "knowledge"}
+    for key in ("name", "description", "prompt", "skills", "tools", "knowledge"):
         report.checks += 1
-        if not str(data.get(key) or "").strip():
+        value = data.get(key)
+        if key == "prompt" and isinstance(value, str):
+            continue
+        if key in ("skills", "tools", "knowledge") and isinstance(value, list):
+            continue
+        if not value:
             report.add("missing_field", directory / "node.yaml",
                        f"required field missing: {key}", field_name=key,
                        resource=f"{ability_id}/{node_id}")
-    if data.get("id") and data.get("id") != node_id:
+    for key in sorted(set(data) - allowed_fields):
+        report.add("unknown_field", directory / "node.yaml", f"unknown field: {key}",
+                   field_name=key, resource=f"{ability_id}/{node_id}")
+    if data.get("name") and data.get("name") != node_id:
         report.add("invalid_value", directory / "node.yaml",
-                   f"id {data.get('id')!r} does not match directory {node_id!r}", field_name="id")
-    prompt = data.get("prompt")
-    if isinstance(prompt, str) and prompt:
-        candidate = (directory / prompt).resolve()
-        if not is_relative_to(candidate, directory.resolve()):
-            report.add("invalid_path", directory / "node.yaml",
-                       f"prompt path escapes the Node directory: {prompt}", field_name="prompt")
-        elif not candidate.is_file():
-            report.add("unresolved_reference", directory / "node.yaml",
-                       f"prompt file does not exist: {prompt}", field_name="prompt")
+                   f"name {data.get('name')!r} does not match directory {node_id!r}",
+                   field_name="name")
+    if not RESOURCE_NAME_PATTERN.fullmatch(node_id):
+        report.add("invalid_value", directory / "node.yaml",
+                   f"invalid Node name: {node_id}", field_name="name")
     for optional_key in ("requirements", "dod"):
         value = data.get(optional_key)
-        if value:
-            candidate = (directory / str(value)).resolve()
-            report.checks += 1
-            if not is_relative_to(candidate, directory.resolve()):
-                report.add("invalid_path", directory / "node.yaml",
-                           f"{optional_key} path escapes the Node directory: {value}",
-                           field_name=optional_key)
-            elif not candidate.is_file():
-                report.add("unresolved_reference", directory / "node.yaml",
-                           f"{optional_key} file does not exist: {value}", field_name=optional_key)
+        report.checks += 1
+        if value is not None and not isinstance(value, str):
+            report.add("invalid_type", directory / "node.yaml",
+                       f"{optional_key} must be a string", field_name=optional_key)
     for section, kind in (("skills", "skill"), ("tools", "tool"), ("knowledge", "knowledge")):
-        for ref in node_refs(data, section):
+        value = data.get(section)
+        if value is not None and not isinstance(value, list):
+            report.add("invalid_type", directory / "node.yaml",
+                       f"{section} must be a list", field_name=section)
+            continue
+        if isinstance(value, list):
+            for index, item in enumerate(value):
+                if not isinstance(item, str) or not item:
+                    report.add(
+                        "invalid_type", directory / "node.yaml",
+                        f"{section}[{index}] must be a non-empty resource name string",
+                        field_name=f"{section}[{index}]",
+                    )
+        refs = node_refs(data, section)
+        if len(refs) != len(set(refs)):
+            report.add("duplicate_id", directory / "node.yaml",
+                       f"{section} contains duplicate names", field_name=section)
+        for ref in refs:
             report.checks += 1
             if not _reference_exists(layout, kind, ref):
                 report.add("unresolved_reference", directory / "node.yaml",
                            f"{kind} reference does not exist: {ref}", field_name=section)
-    policy = data.get("permissions")
-    if policy is not None and not isinstance(policy, dict):
-        report.add("invalid_type", directory / "node.yaml",
-                   "permissions must be a mapping", field_name="permissions")
     return report
 
 
@@ -364,6 +513,9 @@ def validate_skill(layout: ProjectLayout, name: str,
         if not isinstance(meta, dict):
             report.add("invalid_type", path, "frontmatter must be a mapping", field_name="<frontmatter>")
         else:
+            for key in sorted(set(meta) - {"name", "description"}):
+                report.add("unknown_field", path, f"unknown frontmatter field: {key}",
+                           field_name=key)
             for key in ("name", "description"):
                 report.checks += 1
                 if not str(meta.get(key) or "").strip():
@@ -373,36 +525,11 @@ def validate_skill(layout: ProjectLayout, name: str,
                 report.add("invalid_value", path,
                            f"frontmatter name {meta.get('name')!r} does not match directory {name!r}",
                            field_name="name")
-            for key in ("scripts", "templates", "references", "assets"):
-                values = meta.get(key) or []
-                if isinstance(values, str):
-                    values = [values]
-                elif not isinstance(values, list):
-                    report.add("invalid_type", path,
-                               f"{key} must be a list of relative paths",
-                               field_name=key)
-                    continue
-                for value in values:
-                    report.checks += 1
-                    target = (directory / str(value)).resolve()
-                    if not is_relative_to(target, directory.resolve()):
-                        report.add("invalid_path", path,
-                                   f"{key} path escapes the Skill directory: {value}", field_name=key)
-                    elif not target.exists():
-                        report.add("unresolved_reference", path,
-                                   f"{key} path does not exist: {value}", field_name=key)
+            if not RESOURCE_NAME_PATTERN.fullmatch(name):
+                report.add("invalid_value", path, f"invalid Skill name: {name}",
+                           field_name="name")
     if not body.strip():
         report.add("invalid_value", path, "SKILL.md body is empty")
-    scripts_dir = directory / "scripts"
-    if scripts_dir.is_dir():
-        for script in scripts_dir.rglob("*.py"):
-            report.checks += 1
-            try:
-                ast.parse(script.read_text(encoding="utf-8"), filename=str(script))
-            except SyntaxError as exc:
-                report.add("invalid_syntax", script, f"Python syntax error: {exc.msg}", line=exc.lineno or 0)
-            except (OSError, UnicodeDecodeError) as exc:
-                report.add("load_error", script, str(exc))
     return report
 
 
@@ -410,14 +537,10 @@ def validate_tool(layout: ProjectLayout, name: str,
                   report: Optional[ValidationReport] = None) -> ValidationReport:
     report = report or ValidationReport(f"tool.{name}")
     tool_py = layout.tool_py(name)
-    readme = layout.tool_readme(name)
     report.checks += 1
     if not tool_py.is_file():
         report.add("missing_file", tool_py, "tool.py is required", resource=name)
         return report
-    report.checks += 1
-    if not readme.is_file():
-        report.add("missing_file", readme, "README.md is required", resource=name)
     try:
         source = tool_py.read_text(encoding="utf-8")
         tree = ast.parse(source, filename=str(tool_py))
@@ -428,22 +551,87 @@ def validate_tool(layout: ProjectLayout, name: str,
         report.add("load_error", tool_py, str(exc))
         return report
     functions = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-    decorated = [
-        n for n in functions
-        if any(_decorator_name(d) in ("tool", "mcp_tool") for d in n.decorator_list)
-    ]
-    callable_nodes = decorated or functions
+    decorated = [n for n in functions
+                 if any(_decorator_name(d) == "tool" for d in n.decorator_list)]
     report.checks += 1
-    if not callable_nodes:
-        report.add("missing_field", tool_py, "no callable function found", field_name="function")
-        return report
-    function = callable_nodes[0]
-    declared = _decorator_tool_name(function) or function.name
-    if declared != name:
+    if len(decorated) != 1:
         report.add("invalid_value", tool_py,
-                   f"tool id {declared!r} does not match directory {name!r}",
-                   line=function.lineno, field_name="id")
-    args = list(function.args.args)
+                   "tool.py must contain exactly one function decorated with @tool",
+                   field_name="function")
+        return report
+    function = decorated[0]
+    decorator = next((item for item in function.decorator_list
+                      if isinstance(item, ast.Call) and _decorator_name(item) == "tool"), None)
+    metadata: dict[str, Any] = {}
+    if decorator is not None:
+        for keyword_arg in decorator.keywords:
+            if not keyword_arg.arg:
+                continue
+            try:
+                metadata[keyword_arg.arg] = ast.literal_eval(keyword_arg.value)
+            except (ValueError, TypeError):
+                report.add("invalid_value", tool_py,
+                           f"@tool field must be a literal: {keyword_arg.arg}",
+                           line=function.lineno, field_name=keyword_arg.arg)
+    expected_fields = {"name", "description", "input_schema", "output_schema",
+                       "capabilities", "timeout", "max_retries"}
+    for field in sorted(expected_fields - set(metadata)):
+        report.add("missing_field", tool_py, f"@tool field missing: {field}",
+                   line=function.lineno, field_name=field)
+    for field in sorted(set(metadata) - expected_fields):
+        report.add("unknown_field", tool_py, f"unknown @tool field: {field}",
+                   line=function.lineno, field_name=field)
+    if metadata.get("name") != name:
+        report.add("invalid_value", tool_py,
+                   f"tool name {metadata.get('name')!r} does not match directory {name!r}",
+                   line=function.lineno, field_name="name")
+    if not isinstance(metadata.get("description"), str) or not metadata.get("description", "").strip():
+        report.add("invalid_value", tool_py, "description must be a non-empty string",
+                   line=function.lineno, field_name="description")
+
+    def validate_schema(schema: Any, field: str) -> tuple[set[str], set[str]]:
+        if not isinstance(schema, dict) or schema.get("type") != "object":
+            report.add("invalid_value", tool_py, f"{field} must be an object schema",
+                       line=function.lineno, field_name=field)
+            return set(), set()
+        properties = schema.get("properties")
+        required = schema.get("required")
+        if not isinstance(properties, dict):
+            report.add("invalid_type", tool_py, f"{field}.properties must be a mapping",
+                       line=function.lineno, field_name=f"{field}.properties")
+            properties = {}
+        if not isinstance(required, list) or not all(isinstance(item, str) for item in required):
+            report.add("invalid_type", tool_py, f"{field}.required must be a list of field names",
+                       line=function.lineno, field_name=f"{field}.required")
+            required = []
+        for prop_name, prop in properties.items():
+            prop_field = f"{field}.properties.{prop_name}"
+            if not isinstance(prop, dict):
+                report.add("invalid_type", tool_py, f"{prop_field} must be a mapping",
+                           line=function.lineno, field_name=prop_field)
+                continue
+            if not isinstance(prop.get("type"), str) or not prop.get("type"):
+                report.add("missing_field", tool_py, f"{prop_field}.type is required",
+                           line=function.lineno, field_name=f"{prop_field}.type")
+            if not isinstance(prop.get("description"), str) or not prop.get("description", "").strip():
+                report.add("missing_field", tool_py, f"{prop_field}.description is required",
+                           line=function.lineno, field_name=f"{prop_field}.description")
+            if prop.get("type") == "array" and not isinstance(prop.get("items"), dict):
+                report.add("missing_field", tool_py, f"{prop_field}.items is required for arrays",
+                           line=function.lineno, field_name=f"{prop_field}.items")
+            if prop.get("type") == "object" and not isinstance(prop.get("properties"), dict):
+                report.add("missing_field", tool_py, f"{prop_field}.properties is required for objects",
+                           line=function.lineno, field_name=f"{prop_field}.properties")
+        unknown_required = set(required) - set(properties)
+        if unknown_required:
+            report.add("unresolved_reference", tool_py,
+                       f"{field}.required names unknown fields: {', '.join(sorted(unknown_required))}",
+                       line=function.lineno, field_name=f"{field}.required")
+        return set(properties), set(required)
+
+    input_properties, input_required = validate_schema(metadata.get("input_schema"), "input_schema")
+    validate_schema(metadata.get("output_schema"), "output_schema")
+    args = list(function.args.args) + list(function.args.kwonlyargs)
     missing = [a.arg for a in args if a.annotation is None]
     if missing:
         report.add("missing_field", tool_py,
@@ -452,6 +640,38 @@ def validate_tool(layout: ProjectLayout, name: str,
     if function.returns is None:
         report.add("missing_field", tool_py, "return type annotation is required",
                    line=function.lineno, field_name="return")
+    parameter_names = {argument.arg for argument in args}
+    if parameter_names != input_properties:
+        report.add("invalid_value", tool_py,
+                   "function parameters must match input_schema.properties",
+                   line=function.lineno, field_name="input_schema.properties")
+    positional_required_count = len(function.args.args) - len(function.args.defaults)
+    required_parameters = {argument.arg for argument in function.args.args[:positional_required_count]}
+    required_parameters.update(argument.arg for argument, default in
+                               zip(function.args.kwonlyargs, function.args.kw_defaults)
+                               if default is None)
+    if required_parameters != input_required:
+        report.add("invalid_value", tool_py,
+                   "input_schema.required must match parameters without defaults",
+                   line=function.lineno, field_name="input_schema.required")
+    capabilities = metadata.get("capabilities")
+    allowed_capabilities = {"agent.plan", "user.ask", "knowledge.read", "workspace.read",
+                            "workspace.write", "workspace.delete", "web.read", "ticket.create",
+                            "sandbox.execute", "external.delete"}
+    if not isinstance(capabilities, list) or not all(isinstance(item, str) for item in capabilities):
+        report.add("invalid_type", tool_py, "capabilities must be a list of strings",
+                   line=function.lineno, field_name="capabilities")
+    elif any(item not in allowed_capabilities for item in capabilities):
+        report.add("invalid_value", tool_py, "capabilities contains an unknown capability",
+                   line=function.lineno, field_name="capabilities")
+    timeout = metadata.get("timeout")
+    if not isinstance(timeout, str) or not DURATION_PATTERN.fullmatch(timeout):
+        report.add("invalid_value", tool_py, "timeout must be a positive duration such as 30s",
+                   line=function.lineno, field_name="timeout")
+    max_retries = metadata.get("max_retries")
+    if isinstance(max_retries, bool) or not isinstance(max_retries, int) or max_retries < 0:
+        report.add("invalid_value", tool_py, "max_retries must be a non-negative integer",
+                   line=function.lineno, field_name="max_retries")
     # Path confinement: reject obvious escapes in string constants.
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -519,7 +739,7 @@ def validate_mcp(layout: ProjectLayout, name: str,
 def validate_knowledge(layout: ProjectLayout, name: str,
                        report: Optional[ValidationReport] = None) -> ValidationReport:
     report = report or ValidationReport(f"knowledge.{name}")
-    retrieval_path = layout.retrieval_path
+    retrieval_path = layout.knowledge_retrieval(name)
     report.checks += 1
     try:
         retrieval = load_yaml(retrieval_path, default={})
@@ -530,44 +750,98 @@ def validate_knowledge(layout: ProjectLayout, name: str,
         report.add("invalid_type", retrieval_path, "retrieval.yaml must be a mapping",
                    field_name="<root>")
         retrieval = {}
-    entry = retrieval.get(name)
-    if not isinstance(entry, dict):
-        report.add("unresolved_reference", retrieval_path,
-                   f"retrieval.yaml has no entry for {name}", field_name=name)
-        return report
-
-    raw_path = entry.get("path")
-    report.checks += 1
-    if not raw_path:
+    configured_name = retrieval.get("name")
+    if configured_name != name:
+        report.add("invalid_value", retrieval_path,
+                   f"name {configured_name!r} does not match directory {name!r}",
+                   field_name="name")
+    sources = retrieval.get("sources")
+    if not isinstance(sources, list) or not sources:
         report.add("missing_field", retrieval_path,
-                   "Knowledge requires a source path", field_name=name)
+                   "sources must contain at least one source", field_name="sources")
         return report
-    source = Path(str(raw_path)).expanduser()
-    if not source.is_absolute():
-        source = layout.root / source
-    source = source.resolve()
-    if not source.exists():
-        report.add("missing_file", source, "Knowledge source does not exist", resource=name)
-        return report
+    for index, entry in enumerate(sources):
+        prefix = f"sources[{index}]"
+        if not isinstance(entry, dict):
+            report.add("invalid_type", retrieval_path, f"{prefix} must be a mapping",
+                       field_name=prefix)
+            continue
+        raw_path = entry.get("path")
+        source_type = entry.get("type")
+        source_format = entry.get("format")
+        if not raw_path:
+            report.add("missing_field", retrieval_path, f"{prefix}.path is required",
+                       field_name=f"{prefix}.path")
+            continue
+        if source_type not in ("file", "directory"):
+            report.add("invalid_value", retrieval_path,
+                       f"{prefix}.type must be file or directory",
+                       field_name=f"{prefix}.type")
+        if source_format not in ("markdown", "yaml"):
+            report.add("invalid_value", retrieval_path,
+                       f"{prefix}.format must be markdown or yaml",
+                       field_name=f"{prefix}.format")
+        source = Path(str(raw_path)).expanduser()
+        if not source.is_absolute():
+            if ".." in source.parts:
+                report.add("invalid_path", retrieval_path,
+                           f"{prefix}.path must not leave the project with '..'",
+                           field_name=f"{prefix}.path")
+                continue
+            source = layout.root / source
+        source = source.resolve()
+        if not source.exists():
+            report.add("missing_file", source, "Knowledge source does not exist",
+                       resource=name)
+            continue
+        actual_type = "file" if source.is_file() else "directory" if source.is_dir() else ""
+        if actual_type != source_type:
+            report.add("invalid_value", retrieval_path,
+                       f"{prefix}.type is {source_type!r}, source is {actual_type or 'unsupported'}",
+                       field_name=f"{prefix}.type")
+        files = [source] if source.is_file() else _collect_knowledge_files(source)
+        expected = ({".md", ".markdown"} if source_format == "markdown"
+                    else {".yaml", ".yml"})
+        for file_path in files:
+            if file_path.suffix.lower() not in expected:
+                continue
+            report.checks += 1
+            try:
+                file_path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                report.add("invalid_value", file_path, "file must be UTF-8")
+            except OSError as exc:
+                report.add("load_error", file_path, str(exc))
 
-    if source.is_file():
-        if source.suffix.lower() not in SUPPORTED_KNOWLEDGE_SUFFIXES:
-            report.add("invalid_value", source,
-                       "Knowledge source must be Markdown or YAML", resource=name)
-            return report
-        files = [source]
-    else:
-        # A directory is registered in place even when it holds no supported
-        # files yet; later additions become searchable without re-registering.
-        files = _collect_knowledge_files(source, supported_only=True)
-    for file_path in files:
-        report.checks += 1
-        try:
-            file_path.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            report.add("invalid_value", file_path, "file must be UTF-8")
-        except OSError as exc:
-            report.add("load_error", file_path, str(exc))
+    settings = retrieval.get("retrieval")
+    if not isinstance(settings, dict):
+        report.add("missing_field", retrieval_path,
+                   "retrieval must be a mapping", field_name="retrieval")
+        return report
+    top_k = settings.get("top_k")
+    max_chunks = settings.get("max_chunks")
+    threshold = settings.get("score_threshold")
+    mode = settings.get("retrieval_mode")
+    if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k <= 0:
+        report.add("invalid_value", retrieval_path, "top_k must be a positive integer",
+                   field_name="retrieval.top_k")
+    if not isinstance(max_chunks, int) or isinstance(max_chunks, bool) or max_chunks <= 0:
+        report.add("invalid_value", retrieval_path,
+                   "max_chunks must be a positive integer",
+                   field_name="retrieval.max_chunks")
+    elif isinstance(top_k, int) and max_chunks > top_k:
+        report.add("invalid_value", retrieval_path,
+                   "max_chunks must be less than or equal to top_k",
+                   field_name="retrieval.max_chunks")
+    if (not isinstance(threshold, (int, float)) or isinstance(threshold, bool)
+            or not 0 <= threshold <= 1):
+        report.add("invalid_value", retrieval_path,
+                   "score_threshold must be between 0 and 1",
+                   field_name="retrieval.score_threshold")
+    if mode not in ("semantic", "keyword", "hybrid"):
+        report.add("invalid_value", retrieval_path,
+                   "retrieval_mode must be semantic, keyword or hybrid",
+                   field_name="retrieval.retrieval_mode")
     return report
 
 
@@ -605,15 +879,34 @@ def validate_test(layout: ProjectLayout, case_id: str,
     data = _read_mapping(path, report)
     if data is None:
         return report
-    for key in ("id", "name", "input"):
+    allowed_fields = {"id", "name", "input", "expect_contains"}
+    for key in sorted(set(data) - allowed_fields):
+        report.add("unknown_field", path, f"unknown test field: {key}", field_name=key)
+    for key in ("id", "name", "input", "expect_contains"):
         report.checks += 1
         if key not in data:
             report.add("missing_field", path, f"required field missing: {key}", field_name=key)
     if data.get("id") and data.get("id") != case_id:
         report.add("invalid_value", path,
                    f"id {data.get('id')!r} does not match file {case_id!r}", field_name="id")
-    if "expect_contains" not in data and "expect" not in data and "assert" not in data:
-        report.add("missing_field", path, "test case needs expect_contains, expect or assert",
+    if not RESOURCE_NAME_PATTERN.fullmatch(case_id):
+        report.add("invalid_value", path, f"invalid test id: {case_id}", field_name="id")
+    for key in ("name", "input"):
+        if key in data and (not isinstance(data[key], str) or not data[key].strip()):
+            report.add("invalid_value", path, f"{key} must be a non-empty string", field_name=key)
+    expected = data.get("expect_contains")
+    if isinstance(expected, str):
+        if not expected:
+            report.add("invalid_value", path, "expect_contains must not be empty",
+                       field_name="expect_contains")
+    elif isinstance(expected, list):
+        if not expected or not all(isinstance(item, str) and item for item in expected):
+            report.add("invalid_value", path,
+                       "expect_contains must contain one or more non-empty strings",
+                       field_name="expect_contains")
+    elif "expect_contains" in data:
+        report.add("invalid_type", path,
+                   "expect_contains must be a string or list of strings",
                    field_name="expect_contains")
     return report
 

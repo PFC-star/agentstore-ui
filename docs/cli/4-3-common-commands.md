@@ -115,7 +115,7 @@ Workspace ▸
 没有工作区时，列表页显示 `(none)`。命令只读取磁盘状态，不会修复、清理或重建任何内容。
 
 按 `Ctrl+V` 打开详情页，显示目录、创建和修改时间、文件统计、快照，以及绑定到它的会话。
-
+【快照回滚等逻辑移动到run下，与用户使用需求挂钩-并行与串行记录树】
 ```text
   guide
 
@@ -124,10 +124,11 @@ Workspace ▸
     modified   2026-10-24 16:40
     files      18 files · 2.4 MB
     snapshots
-      id        created            message
+      id        created            message【改成note】
       snap_001  2026-10-24 09:15   initial
       snap_002  2026-10-24 13:30   before-refactor
       snap_003  2026-10-24 16:40   final-draft
+      【调研大文件追踪，diff工作区】
     sessions
       project                  name
       travel-guide-agent       tokyo_trip
@@ -367,7 +368,7 @@ IDE ▸
 
 进入后可以使用 `status`、`config` 和 `exit`。离开时执行 [`exit`](#退出编辑器管理)。
 
-### 打开文件
+### 打开文件 【不用给路径，而是给出层级关系即可例如 ability.node】
 
 不需要进入编辑器管理，直接给出文件即可打开：
 

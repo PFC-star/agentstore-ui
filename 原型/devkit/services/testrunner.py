@@ -185,7 +185,7 @@ def run_cases(layout: ProjectLayout, case_id: str = "",
 
 
 def _checks(data: dict[str, Any]) -> list[tuple[str, str]]:
-    """Extract supported assertions from the documented test shapes."""
+    """Extract the documented contains assertions."""
     checks: list[tuple[str, str]] = []
 
     def add(kind: str, value: Any) -> None:
@@ -193,30 +193,15 @@ def _checks(data: dict[str, Any]) -> list[tuple[str, str]]:
             checks.append((kind, value))
         elif isinstance(value, list):
             checks.extend((kind, str(item)) for item in value)
-        elif isinstance(value, dict):
-            for nested_kind in ("contains", "equals", "not_contains"):
-                if nested_kind in value:
-                    add({"contains": "contains", "equals": "equals",
-                         "not_contains": "not_contains"}[nested_kind], value[nested_kind])
-
-    for key in ("expect_contains", "expect"):
-        if key in data:
-            add("contains", data[key])
-    if "assert" in data:
-        add("contains", data["assert"])
+    if "expect_contains" in data:
+        add("contains", data["expect_contains"])
     return checks
 
 
 def _failures(checks: list[tuple[str, str]], actual: str) -> list[tuple[str, str]]:
     failures = []
     for kind, value in checks:
-        if kind == "equals":
-            if actual.strip() != value.strip():
-                failures.append((kind, value))
-        elif kind == "not_contains":
-            if value in actual:
-                failures.append((kind, value))
-        elif value not in actual:
+        if value not in actual:
             failures.append((kind, value))
     return failures
 

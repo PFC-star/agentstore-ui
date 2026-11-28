@@ -17,7 +17,7 @@ nodes: []
 prompt: ""
 ```
 
-创建后，您需要把 `description` 改成 Manager Agent 可以据此判断适用场景的说明。添加第一个 Node 后，再把它登记到 `nodes` 并设置 `entry`。具体命令见 [Ability 命令](../cli/4-5-resource-commands.md#ability)。
+创建后，您需要把 `description` 改成 Manager Agent 可以据此判断适用场景的说明。添加 Node 后，把它登记到 `nodes`；如果希望固定首个调用的 Node，再设置可选的 `entry`。具体命令见 [Ability 命令](../cli/4-5-resource-commands.md#ability)。
 
 ## 完整示例
 
@@ -63,7 +63,7 @@ prompt: |
 |---|---|---:|---|
 | [`name`](#名称) | string | 是 | Ability 的唯一名称，与目录名相同 |
 | [`description`](#用途说明) | string | 是 | 供 Manager Agent 判断何时选择这个 Ability |
-| [`entry`](#入口-node) | string | 有 Node 时是 | Ability 首先调用的 Node 名称 |
+| [`entry`](#入口-node) | string | 否 | 可选的首个调用 Node 名称 |
 | [`nodes`](#node-清单) | list | 是 | 当前 Ability 拥有并可以调用的 Node |
 | [`prompt`](#执行规则) | string | 是 | Ability 选择、调用和组合 Node 时遵循的规则 |
 
@@ -87,13 +87,13 @@ name: main
 
 ## 入口 Node
 
-`entry` 是 Manager Agent 选中这个 Ability 后首先调用的 Node：
+`entry` 可选。填写时，它表示 Manager Agent 选中这个 Ability 后首先调用的 Node：
 
 ```yaml
 entry: classify_intent
 ```
 
-`entry` 必须引用 `nodes` 中已经登记的名称，并且对应的 `nodes/<name>/node.yaml` 必须存在。新建 Ability 尚无 Node 时可以暂不填写；添加 Node 后，运行前必须设置入口。
+填写的 `entry` 必须引用 `nodes` 中已经登记的名称，并且对应的 `nodes/<name>/node.yaml` 必须存在。未填写时，Ability 根据用户请求、当前上下文和 `prompt` 选择最合适的首个 Node。
 
 入口只决定第一步，不会把 Ability 固定成一条线性流程。入口 Node 返回结果后，Ability 根据 `prompt`、用户请求和当前上下文决定是否调用其它 Node，以及调用顺序。
 
@@ -109,8 +109,8 @@ nodes:
 
 | 字段 | 类型 | 是否必填 | 说明 |
 |---|---|---:|---|
-| `nodes[].name` | string | 是 | Node 名称，与 `nodes/<name>/` 目录名相同 |
-| `nodes[].description` | string | 是 | 说明这个 Node 负责什么，以及它会产出什么结果 |
+| [`nodes[].name`](#node-清单) | string | 是 | Node 名称，与 `nodes/<name>/` 目录名相同 |
+| [`nodes[].description`](#node-清单) | string | 是 | 说明这个 Node 负责什么，以及它会产出什么结果 |
 
 Node 名称遵循与 Ability 相同的字符规则，但只需要在当前 Ability 内唯一。不同 Ability 可以拥有同名 Node。`description` 应保持单一、明确，让 Ability 能根据当前任务判断是否需要调用它。
 
@@ -138,6 +138,6 @@ Node 名称遵循与 Ability 相同的字符规则，但只需要在当前 Abili
 
 - 必填字段和字段类型是否正确；
 - Ability 名称是否有效并与目录名一致；
-- `entry` 是否引用清单中存在的 Node；
+- 可选的 `entry` 是否引用清单中存在的 Node；
 - Node 名称是否有效、是否重复，并与各自目录一致；
 - 清单中引用的 Node 文件是否存在。
